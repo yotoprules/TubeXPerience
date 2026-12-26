@@ -263,7 +263,7 @@ Function un.AskPage
   !insertmacro MUI_HEADER_TEXT "Uninstall ${APP}" "Remove ${APP} from this computer."
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 36u "This removes TubeXPerience, its logs, and the yt-dlp and MPlayer that it downloaded, from:$\r$\n$INSTDIR"
+  ${NSD_CreateLabel} 0 0 100% 36u "This removes TubeXPerience, its logs, and the yt-dlp, MPlayer and mpv that it downloaded, from:$\r$\n$INSTDIR"
   Pop $0
   ${NSD_CreateCheckbox} 0 46u 100% 12u "Also remove my settings, sign-in and watch positions"
   Pop $ForgetBox
@@ -300,7 +300,10 @@ Section "Uninstall"
     ${Next}
   !macroend
   !insertmacro TOOL "yt-dlp_x86_winXP"
+  !insertmacro TOOL "yt-dlp_win7"
+  !insertmacro TOOL "yt-dlp_win"
   !insertmacro TOOL "mplayer"
+  !insertmacro TOOL "mpv"
   RMDir /r "$INSTDIR\logs"
   ${If} $Forget = 1
     Delete "$INSTDIR\${APP}.ini"

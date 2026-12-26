@@ -46,7 +46,7 @@ enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_SIDECLOSE, IDC_SORT, IDC_WRITE, IDC_SEND, IDC_NOREPLY,
        IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
-       WM_UPDATE };
+       WM_UPDATE, WM_FILM_REFUSED };
 enum { TIMER_TICK = 1, TIMER_MOUSE, TIMER_REDRAW, TIMER_POLL, TIMER_SKIP };
 enum Job { JOB_NONE, JOB_SEARCH, JOB_LINKS, JOB_RENEW };   // the last gets a new link for the sound
 
@@ -61,16 +61,21 @@ struct Video { Str id, duration, channel, title, views, age; Picture thumb, avat
     DWORD listed = 0;          // when it said so
     bool face = false; };     // the channel picture comes by way of faces.h
 
-// The H.264 streams that YouTube offers over HLS, by yt-dlp format number.
-struct Format { const wchar_t* id; int height, fps; const wchar_t* name; };
+// The streams that YouTube offers, by yt-dlp format number. H.264 comes over HLS, the others as one file.
+// Of AV1 there is only one for each height, at 30 or 60 fps.
+struct Format { const wchar_t* id; int height, fps /* 0: the video says */; wchar_t codec; };
 static const Format FORMATS[] = {
-    { L"269", 144, 30, L"144p" },   { L"229", 240, 30, L"240p" },     { L"230", 360, 30, L"360p" },
-    { L"231", 480, 30, L"480p" },   { L"232", 720, 30, L"720p" },     { L"311", 720, 60, L"720p60" },
-    { L"270", 1080, 30, L"1080p" }, { L"312", 1080, 60, L"1080p60" },
+    { L"269", 144, 30, L'h' }, { L"229", 240, 30, L'h' }, { L"230", 360, 30, L'h' }, { L"231", 480, 30, L'h' },
+    { L"232", 720, 30, L'h' }, { L"311", 720, 60, L'h' }, { L"270", 1080, 30, L'h' }, { L"312", 1080, 60, L'h' },
+    { L"278", 144, 30, L'v' }, { L"242", 240, 30, L'v' }, { L"243", 360, 30, L'v' }, { L"244", 480, 30, L'v' },
+    { L"247", 720, 30, L'v' }, { L"302", 720, 60, L'v' }, { L"248", 1080, 30, L'v' }, { L"303", 1080, 60, L'v' },
+    { L"271", 1440, 30, L'v' }, { L"308", 1440, 60, L'v' }, { L"313", 2160, 30, L'v' }, { L"315", 2160, 60, L'v' },
+    { L"394", 144, 30, L'a' }, { L"395", 240, 30, L'a' }, { L"396", 360, 30, L'a' }, { L"397", 480, 30, L'a' },
+    { L"398", 720, 0, L'a' }, { L"399", 1080, 0, L'a' }, { L"400", 1440, 0, L'a' }, { L"401", 2160, 0, L'a' },
 };
 enum { FORMAT_COUNT = sizeof FORMATS / sizeof FORMATS[0] };
 struct Sound { int format; Str url, info; };
-struct Stream { Str name, url, info; int width, height, fps; };
+struct Stream { Str name, url, info; int width, height, fps; wchar_t codec; };       // codec: h, v or a as in FORMATS
 
 // Passes a program's output to the window line by line.
 struct Reader { HANDLE pipe; int serial; UINT lineMsg, exitMsg; };
@@ -99,7 +104,8 @@ static HANDLE g_ytIn;              // input of a copy that has not been given it
 static Job g_job;                  // what the current copy is working on
 static DWORD g_ytLaunched, g_busySince;
 static bool g_ytReady;
-static std::vector<Stream> g_streams;   // what the current video offers, lowest first
+static std::vector<Stream> g_offered;   // what the current video offers
+static std::vector<Stream> g_streams;   // one of these for each resolution, lowest first
 static Str g_picked;                    // the resolution picked for this video only
 static int g_stream;                    // the one that is playing
 static std::vector<Sound> g_sounds;     // what it offers for sound
@@ -130,6 +136,8 @@ static int g_playerSerial, g_length, g_pos;
 static Str g_playTitle;
 static bool g_ended;               // the video is over but stays open, because the panel next to it is in use
 static bool g_noPicture;           // MPlayer could not set up the graphics card for this video
+static int g_filmRefusals;             // how often YouTube has refused the VP9 or AV1 file of this video
+static int g_filmSerial;
 static bool g_shrink;              // so from now on large videos are made smaller first
 static WINDOWPLACEMENT g_place = { sizeof(WINDOWPLACEMENT), 0, 0, {0,0}, {0,0}, {0,0,0,0} };
 static WNDPROC g_seekProc;
@@ -615,6 +623,8 @@ static bool RunYtDlp(Job job, const Str& address, const Str& busy) {
     return true;
 }
 
+#include "mpv.h"
+
 // ---------------------------------------------------------------- player
 
 static void Layout();
@@ -642,7 +652,9 @@ static void HistoryAt(double now);
 static void HistoryPaused();
 static void HistoryEnd();
 
+static void MpvGaveUp();
 static void PlayerCmd(const Str& s) {
+    if (g_mpv) { MpvCommand(s); return; }
     if (!g_playerIn) return;
     std::string a = ToUtf8(s + L"\n");
     DWORD n;
@@ -734,6 +746,7 @@ static void BackToResults(const Str& status) {
 
 static void ShowInfo() {
     Str s = g_streams.empty() ? Str() : g_streams[g_stream].info;
+    if (!g_hardware.empty() && !s.empty()) s += L", decoded by the graphics card";
     if (g_sound >= 0 && !g_streams.empty() && g_streams[g_stream].height) s += L"   |   " + g_sounds[g_sound].info;
     if (!g_views.empty()) s += L"   |   " + g_views;
     SetWindowTextW(g_info, s.c_str());
@@ -747,6 +760,11 @@ static void StartPlayer(int from) {
         return;
     }
     StopPlayer();
+    // mpv is for videos with a sound of their own. Live ones and the rare others stay with MPlayer.
+    Str mpv = g_streams[g_stream].height && (g_streams[g_stream].codec != L'h' || OptionOn(L"Hardware")) ? MpvToUse() : Str();
+    g_mpv = !mpv.empty();
+    if (g_mpv) exe = mpv;
+    g_hardware.clear();
     g_pos = from;
     if (!from) SponsorUserSeek(0);
     const Stream& st = g_streams[g_stream];
@@ -775,17 +793,29 @@ static void StartPlayer(int from) {
     // No -audiofile-cache: with it, MPlayer can hang after the second seek.
     if (g_sound >= 0 && st.height)
         cmd += L" -audiofile " + Quote(g_relayed ? g_relay : g_sounds[g_sound].url);
+    Str sound = g_relayed ? g_relay : g_sound >= 0 ? g_sounds[g_sound].url : Str();
     // Of a live video only the next seconds exist, so MPlayer follows that by itself.
-    cmd += L" " + Quote(st.height && !g_live && !g_relay.empty() ? FromUtf8(RelayVideo(ToUtf8(st.url))) : st.url);
+    Str video = st.url;
+    if (st.codec != L'h') video = FromUtf8(RelayFilm(ToUtf8(st.url), g_main, WM_FILM_REFUSED, ++g_filmSerial));
+    else if (st.height && !g_live && !g_relay.empty()) video = FromUtf8(RelayVideo(ToUtf8(st.url)));
+    if (g_mpv) {
+        cmd = Quote(exe) + L" " + MpvOptions() + L" --wid=" + Num((int)(INT_PTR)g_video) +
+            L" --volume=" + Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0));
+        if (from > 0) cmd += L" --start=" + Num(from);
+        if (!sound.empty()) cmd += L" " + Quote(L"--audio-file=" + sound);
+    }
+    cmd += L" " + Quote(video);
     Log(cmd);
 
     HANDLE out;
     DWORD err;
     g_playerJob = NewKillJob();
     if (!Start(cmd, exe.substr(0, exe.find_last_of(L'\\') + 1), g_playerJob, &out, &g_playerIn, &g_playerProc, &err)) {
+        if (g_mpv) { Log(L"mpv did not start: " + LastErrorText(err)); MpvGaveUp(); return; }
         BackToResults(L"MPlayer did not start: " + LastErrorText(err));
         return;
     }
+    if (g_mpv) MpvConnect();
     StartReader(out, g_playerSerial, WM_PLAYER_LINE, WM_PLAYER_EXIT);
     g_noPicture = false;
     ShowInfo();
@@ -848,6 +878,26 @@ static void SetVolume(int v) {
     PlayerCmd(L"pausing_keep volume " + Num(v) + L" 1");
 }
 
+static void ChooseStreams();
+static void ListQualities();
+
+// Goes on with H.264, in MPlayer if it was mpv that failed.
+static void UseH264(const wchar_t* why) {
+    Log(L"Using H.264");
+    int from = g_pos ? g_pos : g_resume;
+    ChooseStreams();
+    if (g_streams.empty()) { BackToResults(why); return; }
+    ListQualities();
+    EnablePlayerControls(false);
+    SetWindowTextW(g_pause, L"Pause");
+    StartPlayer(from);
+}
+
+static void MpvGaveUp() {
+    g_mpvFailed = true;
+    UseH264(L"mpv could not play this video. Details are in the logs folder.");
+}
+
 static void OnPlayerLine(const std::string& raw) {
     Str s = FromUtf8(raw);
     if (raw.compare(0, 4, "ANS_") == 0) g_asked = false;
@@ -860,8 +910,16 @@ static void OnPlayerLine(const std::string& raw) {
         SponsorAt(now);
         return;
     }
+    if (raw.compare(0, 13, "ANS_hardware=") == 0) {
+        g_hardware = s.substr(13);
+        Log(g_hardware.empty() ? Str(L"mpv decodes on the processor") : L"mpv decodes on the graphics card: " + g_hardware);
+        ShowInfo();
+        return;
+    }
     if (raw.compare(0, 4, "ANS_") == 0 || raw.compare(0, 11, "Cache fill:") == 0) return;
-    Log(L"mplayer: " + s);
+    if (raw == "MPV_SILENT") { Log(L"mpv does not answer"); MpvGaveUp(); return; }
+    if (g_mpv && !MpvNews(s)) return;
+    Log((g_mpv ? L"mpv: " : L"mplayer: ") + s);
     if (raw.find("Cannot initialize video driver") != std::string::npos) {
         g_noPicture = true;
         if (!g_shrink && g_streams[g_stream].width > 1280) {
@@ -876,7 +934,12 @@ static void OnPlayerLine(const std::string& raw) {
         g_attempts = 1;
         g_busyText.clear();
         EnablePlayerControls(true);
-        Log(L"MPlayer started playing after " + Since(g_busySince));
+        Log((g_mpv ? L"mpv" : L"MPlayer") + Str(L" started playing after ") + Since(g_busySince));
+        if (g_mpv) {                   // the volume may have been changed before it could hear us
+            PlayerCmd(L"volume " + Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)));
+            PlayerCmd(L"hardware");
+            MpvFit();                  // the same for its size
+        }
         Status(PlayingText());
     }
 }
@@ -888,6 +951,7 @@ static void OnPlayerExit() {
         BackToResults(L"The graphics card cannot show " + g_streams[g_stream].name + L". Please choose a lower resolution.");
         return;
     }
+    if (!played && g_mpv && g_attempts > 1) { MpvGaveUp(); return; }
     if (!played && LookUpAgain(3)) return;
     if (played && g_sideMode && !g_live) {     // someone may still be reading or writing comments
         Str title = g_playTitle;
@@ -922,6 +986,7 @@ static Str VideoIdFromLink(const Str& s) {
 static bool LookUp() {
     StopPlayer();
     CloseSound();
+    g_offered.clear();
     g_streams.clear();
     g_sounds.clear();
     g_sound = -1;
@@ -944,7 +1009,8 @@ static void Play(const Str& id, const Str& title) {
     g_picked.clear();
     ResetSide();
     ExtrasNewVideo();
-    g_attempts = g_renewals = 0;
+    g_attempts = g_renewals = g_filmRefusals = 0;
+    g_mpvFailed = false;
     g_resume = ResumePosition();
     g_views.clear();
     ShowInfo();
@@ -1921,6 +1987,8 @@ static Str BitRate(const Str& kbits) {
 }
 
 static Str VideoCodec(const Str& c) {
+    if (c.compare(0, 3, L"vp9") == 0 || c.compare(0, 4, L"vp09") == 0) return L"VP9";
+    if (c.compare(0, 4, L"av01") == 0) return L"AV1";
     if (c.compare(0, 4, L"avc1") != 0) return c;
     Str profile = c.size() > 6 ? c.substr(5, 2) : Str();
     return Str(L"H.264") + (profile == L"42" ? L" Baseline" : profile == L"4D" || profile == L"4d" ? L" Main" :
@@ -1945,19 +2013,45 @@ static void AddStream(const std::vector<Str>& r) {
     st.name = L"Auto";            // picture and sound in one stream, for videos without the usual ones
     st.url = r[6];
     st.height = st.fps = 0;
+    st.codec = L'h';
     st.width = _wtoi(r[9].c_str());
     for (int i = 0; i < FORMAT_COUNT; i++) if (n == FORMATS[i].id) {
-        st.name = FORMATS[i].name;
         st.height = FORMATS[i].height;
-        st.fps = FORMATS[i].fps;
+        st.codec = FORMATS[i].codec;
+        st.fps = FORMATS[i].fps ? FORMATS[i].fps : wcstod(r[11].c_str(), NULL) > 31 ? 60 : 30;
+        st.name = Num(st.height) + (st.fps > 30 ? L"p60" : L"p");
     }
-    if (st.height == 0 && !g_streams.empty()) return;
+    if (st.height == 0 && !g_offered.empty()) return;
     st.info = VideoCodec(r[7]);
     if (st.width) st.info += L", " + r[9] + L"x" + r[10];
     if (_wtoi(r[11].c_str())) st.info += L", " + Num((int)(wcstod(r[11].c_str(), NULL) + 0.5)) + L" fps";
     st.info += rate;
     if (!st.height) st.info += L"   |   " + audio;
-    g_streams.push_back(st);
+    g_offered.push_back(st);
+}
+
+// How much the user wants a codec: 0 for not at all. H.264 always comes last, because every video has it.
+// Only mpv can play the others: MPlayer cannot go to another place in them without losing the picture.
+static int CodecRank(wchar_t codec) {
+    Str want = Ini(L"Playback", L"Codec", L"h264");
+    if (codec == L'h') return 1;
+    if (codec == L'v') return want == L"vp9" || want == L"av1" ? 2 : 0;
+    return want == L"av1" ? 3 : 0;
+}
+
+// Takes the best codec for each resolution. If there is nothing in those that the user wants, any will do.
+static void ChooseStreams() {
+    bool films = g_filmRefusals < 2 && !MpvToUse().empty();
+    g_streams.clear();
+    for (int pass = 0; pass < 2 && g_streams.empty(); pass++) for (size_t i = 0; i < g_offered.size(); i++) {
+        const Stream& s = g_offered[i];
+        int rank = CodecRank(s.codec);
+        if (s.codec != L'h' && (!films || (!rank && !pass))) continue;
+        size_t at = 0;
+        while (at < g_streams.size() && (g_streams[at].height < s.height || (g_streams[at].height == s.height && g_streams[at].fps < s.fps))) at++;
+        if (at < g_streams.size() && g_streams[at].name == s.name) { if (rank > CodecRank(g_streams[at].codec)) g_streams[at] = s; }
+        else g_streams.insert(g_streams.begin() + at, s);
+    }
 }
 
 // Fills the list and picks the resolution that the user wants, or else the next lower one.
@@ -2048,6 +2142,17 @@ static void RenewSound() {
     else { g_busyText = L"Buffering"; Status(L"Buffering..."); }
 }
 
+// YouTube refuses the file of a VP9 or AV1 video. New links may help once, after that it has to be H.264.
+static void OnFilmRefused(int status) {
+    Log(L"YouTube did not give the video: " + Num(status));
+    if (g_ended || g_job != JOB_NONE) return;
+    if (g_pos) g_resume = g_pos;
+    EnablePlayerControls(false);
+    SetWindowTextW(g_pause, L"Pause");
+    if (++g_filmRefusals == 1) { Log(L"Asking for new links"); LookUp(); return; }
+    UseH264(L"YouTube refuses this video. Please try again.");
+}
+
 static void OnSoundReady(int status) {
     if (!g_relayed) g_busyText.clear();
     if (!status) {
@@ -2082,15 +2187,17 @@ static void FinishYtDlp() {
         ShowList();
         return;
     }
+    ChooseStreams();
     if (g_streams.empty()) {
-        BackToResults(g_ytError.empty() ? L"This video has no H.264 stream." : g_ytError);
+        BackToResults(g_ytError.empty() ? L"This video has no stream that can be played." : g_ytError);
         return;
     }
     // No new copy is started here: loading it could make the video stutter.
     ListQualities();
     CheckResume();
     Str all;
-    for (size_t i = 0; i < g_streams.size(); i++) all += g_streams[i].name + L" ";
+    for (size_t i = 0; i < g_offered.size(); i++)
+        all += (i && g_offered[i].codec == g_offered[i - 1].codec ? Str() : VideoCodec(g_offered[i].info.substr(0, g_offered[i].info.find(L','))) + L": ") + g_offered[i].name + L" ";
     Log(L"Length " + Clock(g_length) + L", offered: " + all);
     PickSound();
 }
@@ -2181,6 +2288,7 @@ static void Layout() {
         MoveWindow(g_bar, p.x, p.y, g_barWidth, BAR_HEIGHT, TRUE);
     }
     MoveWindow(g_video, 0, 0, vw, vh, TRUE);
+    MpvFit();
     if (side) LayoutSide(vw, 0, side, !bars && vw < T(640) ? vh - BAR_HEIGHT : vh);
     if (!bars) w = g_barWidth;
     MoveWindow(g_back, T(8), y, T(70), S(26), TRUE);
@@ -2499,6 +2607,9 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_SOUND_READY:
         if ((int)wp == g_soundSerial) OnSoundReady((int)lp);
         return 0;
+    case WM_FILM_REFUSED:
+        if ((int)wp == g_filmSerial) OnFilmRefused((int)lp);
+        return 0;
     case WM_YTDLP_LINE:
         if ((int)wp == g_ytSerial) OnYtDlpLine(*(std::string*)lp);
         delete (std::string*)lp;
@@ -2633,6 +2744,7 @@ static void StartLog() {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     g_inst = inst;
     InitializeCriticalSection(&g_startLock);
+    InitializeCriticalSection(&g_mpvLock);
     wchar_t path[MAX_PATH];
     GetModuleFileNameW(NULL, path, MAX_PATH);
     g_dir = path;

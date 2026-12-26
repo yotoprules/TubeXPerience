@@ -140,6 +140,7 @@ static void OnExtra(Fetch* f) {
 static double AfterSponsor(double now, double to) {
     int last = LastSeek();
     if (to > last) to = last;
+    if (g_mpv) return to - now > 1 ? to : -1;      // it goes exactly where we want
     double from, next;
     if (!RelayPieceAt(to, &from, &next)) return to - now > 6 ? to : -1;
     if (next - to <= 1 && next + 0.1 <= last && next > now + 1) return next + 0.1;

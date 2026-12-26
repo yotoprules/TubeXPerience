@@ -4,6 +4,8 @@
 // yt-dlp: always the newest build for the Windows that we run on, see ytdlp.h. YouTube changes often, so an
 // old one stops working. MPlayer: only the build that PATCHES in main.cpp was made for, never a newer one.
 //
+// mpv: only for those who picked something that needs it, see mpv.h. Always the same version.
+//
 // TubeXPerience itself: see selfupdate.h. It goes on running as it is until the user starts it again.
 //
 // Nothing is fetched before the user has said yes. What was fetched is unpacked next to the old one, which
@@ -12,9 +14,11 @@
 static const char MPLAYER_URL[] = "https://downloads.sourceforge.net/project/mplayer-win32/MPlayer%20and%20MEncoder/"
     "r38677%2Bg1bce40cb73/MPlayer-generic-r38677%2Bg1bce40cb73.7z";
 static const char MPLAYER_SUM[] = "b6e3b2ee09a5758e17d0cf577f0774fee23d5b5e131a497e5d3748773721bde6";
+static const char MPV_URL[] = "https://downloads.sourceforge.net/project/mpv-player-windows/release/mpv-0.41.0-x86_64.7z";
+static const char MPV_SUM[] = "ef86fde0959d789d77a3ad7c3c2dca51c6999695363f493a6154f2c518634c0f";
 enum { MPLAYER_SIZE = 45853710 };      // of mplayer.exe
 
-enum { YTDLP = 1, MPLAYER = 2, SELF = 4 };     // used as flags
+enum { YTDLP = 1, MPLAYER = 2, SELF = 4, MPV = 8, LAST_TOOL = MPV };     // used as flags
 
 #include "selfupdate.h"
 
@@ -29,6 +33,7 @@ struct Update {
     bool selfOnline;                   // and for a new TubeXPerience
     int offer, missing;                // what there is to install, and which of it is not there at all
     Str ytPath, mpPath;                // where they are now
+    bool wantsMpv;                     // the user wants it and it is not there
     bool ytUnfit;                      // there is a yt-dlp, but for another Windows
     Str ytHave;                        // its version
     std::string ytNew, ytSum;          // the newest version, and the checksum of its zip
@@ -53,8 +58,8 @@ static DWORD g_updateAt;               // when to look for the first time, 0 for
 static volatile LONG g_updateDone, g_updateTotal;      // in KB
 static volatile LONG g_updateUnpacks, g_updateStop;
 
-static const wchar_t* ToolName(int tool) { return tool == YTDLP ? L"yt-dlp" : tool == MPLAYER ? L"MPlayer" : L"TubeXPerience"; }
-static Str ToolFolder(int tool) { return g_dir + (tool == YTDLP ? RightYtDlp().folder : tool == MPLAYER ? L"mplayer" : L"TubeXPerience"); }
+static const wchar_t* ToolName(int tool) { return tool == YTDLP ? L"yt-dlp" : tool == MPLAYER ? L"MPlayer" : tool == MPV ? L"mpv" : L"TubeXPerience"; }
+static Str ToolFolder(int tool) { return g_dir + (tool == YTDLP ? RightYtDlp().folder : tool == MPLAYER ? L"mplayer" : tool == MPV ? L"mpv" : L"TubeXPerience"); }
 static Str ToolArchive(int tool) { return ToolFolder(tool) + L".download"; }
 
 static void UpdateLog(const std::string& s) {          // from the thread
@@ -144,6 +149,7 @@ static void CheckTools(Update* u, Net* n) {
     if (u->mpPath.empty()) u->missing |= MPLAYER;
     else if (!RightMPlayer(u->mpPath)) u->offer |= MPLAYER;
     u->offer |= u->missing;
+    if (u->wantsMpv) u->offer |= MPV;
     if (!u->ytPath.empty()) {
         u->ytHave = FileVersion(u->ytPath);
         UpdateLog("yt-dlp here: " + (u->ytHave.empty() ? std::string("unknown version") : ToUtf8(u->ytHave)));
@@ -180,7 +186,7 @@ static void CheckSelf(Update* u, Net* n) {
 
 static bool Enough(int tool) {
     ULARGE_INTEGER avail;
-    return !GetDiskFreeSpaceExW(g_dir.c_str(), &avail, NULL, NULL) || avail.QuadPart >> 20 >= (tool == YTDLP ? 100 : tool == MPLAYER ? 130 : 20);
+    return !GetDiskFreeSpaceExW(g_dir.c_str(), &avail, NULL, NULL) || avail.QuadPart >> 20 >= (tool == YTDLP ? 100 : tool == MPLAYER ? 130 : tool == MPV ? 170 : 20);
 }
 
 // Puts the new folder in the place of the old one. A folder cannot be renamed while something in it runs,
@@ -224,15 +230,15 @@ static void NameYtDlp(const Str& folder) {
 }
 
 static bool Install(Update* u, Net* n) {
-    static const char* const UNWANTED[] = { "mencoder.exe", "vfw2menc.exe", NULL };       // 44 MB that we never use
-    bool yt = u->tool == YTDLP, self = u->tool == SELF;
+    static const char* const UNWANTED[] = { "mencoder.exe", "vfw2menc.exe", "mpv.com", NULL };       // 44 MB that we never use
+    bool yt = u->tool == YTDLP, self = u->tool == SELF, mpv = u->tool == MPV;
     Str archive = ToolArchive(u->tool), fresh = ToolFolder(u->tool) + L".new";
     if (!Enough(u->tool)) { u->error = "there is not enough room on the disk"; return false; }
     if (!n) { u->error = "no network"; return false; }
     g_updateDone = g_updateTotal = g_updateUnpacks = 0;
     if (!Download(n, yt ? ReleaseFile(RightYtDlp().repo, u->ytNew, RightYtDlp().file) :
-                  self ? ReleaseFile(SELF_REPO, u->selfNew, SelfFile(u->selfNew)) : MPLAYER_URL, archive.c_str(),
-                  yt ? u->ytSum : self ? u->selfSum : MPLAYER_SUM, Progress, NULL, &u->error)) return false;
+                  self ? ReleaseFile(SELF_REPO, u->selfNew, SelfFile(u->selfNew)) : mpv ? MPV_URL : MPLAYER_URL, archive.c_str(),
+                  yt ? u->ytSum : self ? u->selfSum : mpv ? MPV_SUM : MPLAYER_SUM, Progress, NULL, &u->error)) return false;
     // Unpacking needs the processor and up to 110 MB of memory, and a video that is playing needs them more.
     while (g_playerView && !g_updateStop) Sleep(500);
     g_updateDone = g_updateTotal = 0;
@@ -240,11 +246,11 @@ static bool Install(Update* u, Net* n) {
     DeleteTree(fresh);
     UnpackOptions o;
     o.progress = Progress;
-    if (!yt) { o.dropTop = true; o.skip = UNWANTED; }
+    if (!yt) { o.dropTop = !mpv; o.skip = UNWANTED; }
     bool ok = Unpack(archive.c_str(), fresh.c_str(), o, &u->error);
     DeleteFileW(archive.c_str());
     if (ok && yt) NameYtDlp(fresh);
-    Str exe = fresh + (yt ? L"\\yt-dlp.exe" : self ? L"\\TubeXPerience.exe" : L"\\mplayer.exe");
+    Str exe = fresh + (yt ? L"\\yt-dlp.exe" : self ? L"\\TubeXPerience.exe" : mpv ? L"\\mpv.exe" : L"\\mplayer.exe");
     if (ok && (!Exists(exe) || !(yt ? YtDlpFits(exe) : RunsHere(exe)))) { ok = false; u->error = "it does not run on this Windows"; }
     if (ok && self) {
         // A release with the wrong program in it would be offered again and again.
@@ -271,7 +277,7 @@ static DWORD WINAPI UpdateThread(void* p) {
     HANDLE only = CreateMutexW(NULL, FALSE, name.c_str());
     DWORD w = only ? WaitForSingleObject(only, 0) : WAIT_FAILED;
     bool mine = w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
-    if (mine) for (int t = YTDLP; t <= SELF; t <<= 1) {         // left over if we were closed in the middle
+    if (mine) for (int t = YTDLP; t <= LAST_TOOL; t <<= 1) {         // left over if we were closed in the middle
         DeleteFileW(ToolArchive(t).c_str());
         DeleteTree(ToolFolder(t) + L".new");
     }
@@ -283,7 +289,7 @@ static DWORD WINAPI UpdateThread(void* p) {
         if (!(todo & YTDLP)) u->error.clear();         // it was about yt-dlp
         stage = STAGE_DONE;
         if (!mine) u->error = "another copy of TubeXPerience is just doing that";
-        else for (int t = YTDLP; t <= SELF; t <<= 1) if (todo & t) {
+        else for (int t = YTDLP; t <= LAST_TOOL; t <<= 1) if (todo & t) {
             if (t == YTDLP && u->ytSum.empty()) continue;      // u->error says why
             std::string before;
             before.swap(u->error);
@@ -335,10 +341,20 @@ static void CheckForUpdates(int agreed, bool asked) {
     u->ytPath = ToolHere(L"YtDlp", YtDlpGuesses(), &unfit);
     u->ytUnfit = u->ytPath.empty() && !unfit.empty();
     u->mpPath = ToolHere(L"MPlayer", MPlayerGuesses());
+    u->wantsMpv = MpvWanted() && MpvHere().empty();
     u->selfOnline = g_selfInstalled.empty() &&
         (asked || (OptionOn(L"CheckSelf") && Ini(L"Updates", L"LastSelfCheck", L"") != CheckDay()));
     u->online = asked || (OptionOn(L"CheckYtDlp") && Ini(L"Updates", L"LastCheck", L"") != CheckDay());
     RunUpdate(u);
+}
+
+// The options about decoding were changed.
+static void OfferMpv() {
+    WritePrivateProfileStringW(L"Updates", L"NotMpv", NULL, g_ini.c_str());
+    if (!MpvWanted() || !MpvHere().empty()) return;
+    if (g_updateRunning) { Status(L"mpv is offered once the update that is running is over. Check now in Options asks at once."); return; }
+    CheckForUpdates(0, true);
+    Status(L"Looking for updates...");
 }
 
 // At the start. Only what is missing is urgent, the rest waits until the first list is there.
@@ -391,6 +407,8 @@ static void AskToUpdate() {
         s += u->missing & MPLAYER ? L"\n        It plays the videos." :
              L"\n        Yours is a different build. Opus sound and exact seeking only work with this one.";
     }
+    if (u->offer & MPV)
+        s += L"\n    mpv 0.41, 30 MB\n        You chose something in Options that MPlayer cannot do: VP9, AV1 or decoding on the graphics card.";
     if (u->offer & SELF)
         s += L"\n    TubeXPerience " + SelfVersion(u) + L", 2 MB\n        You have " + OwnVersion() +
              L". Your settings and sign-in stay as they are.\n        What is new: github.com/" + FromUtf8(SELF_REPO) + L"/releases";
@@ -410,6 +428,7 @@ static void AskToUpdate() {
     // The same is not offered again by itself. What is missing is, because nothing works without it.
     if (u->offer & ~u->missing & YTDLP) WritePrivateProfileStringW(L"Updates", L"NotYtDlp", FromUtf8(u->ytNew).c_str(), g_ini.c_str());
     if (u->offer & ~u->missing & MPLAYER) WritePrivateProfileStringW(L"Updates", L"NotMPlayer", L"38677", g_ini.c_str());
+    if (u->offer & MPV) WritePrivateProfileStringW(L"Updates", L"NotMpv", L"1", g_ini.c_str());
     if (u->offer & SELF) WritePrivateProfileStringW(L"Updates", L"NotSelf", FromUtf8(u->selfNew).c_str(), g_ini.c_str());
     EndUpdate();
 }
@@ -423,6 +442,7 @@ static void OnChecked() {
     if (!u->asked) {
         if (!(u->missing & YTDLP) && Ini(L"Updates", L"NotYtDlp", L"") == FromUtf8(u->ytNew)) u->offer &= ~YTDLP;
         if (!(u->missing & MPLAYER) && !Ini(L"Updates", L"NotMPlayer", L"").empty()) u->offer &= ~MPLAYER;
+        if (!Ini(L"Updates", L"NotMpv", L"").empty()) u->offer &= ~MPV;
         if (Ini(L"Updates", L"NotSelf", L"") == FromUtf8(u->selfNew)) u->offer &= ~SELF;
     }
     if ((u->offer & YTDLP) && u->ytSum.empty()) {              // we do not know what to fetch
@@ -452,11 +472,11 @@ static void OnChecked() {
 static void OnInstalled() {
     Update* u = g_update;
     Str names;
-    for (int t = YTDLP; t <= SELF; t <<= 1) if (u->installed & t) {
+    for (int t = YTDLP; t <= LAST_TOOL; t <<= 1) if (u->installed & t) {
         // An address in the ini file would lead to the old one.
-        if (t != SELF) WritePrivateProfileStringW(L"Paths", t == YTDLP ? L"YtDlp" : L"MPlayer", L"", g_ini.c_str());
+        if (t != SELF) WritePrivateProfileStringW(L"Paths", t == YTDLP ? L"YtDlp" : t == MPV ? L"Mpv" : L"MPlayer", L"", g_ini.c_str());
         names += (names.empty() ? L"" : L" and ") + Str(ToolName(t)) +
-                 (t == YTDLP ? L" " + FromUtf8(u->ytNew) : t == MPLAYER ? Str(L" 38677") : L" " + SelfVersion(u));
+                 (t == YTDLP ? L" " + FromUtf8(u->ytNew) : t == MPLAYER ? Str(L" 38677") : t == MPV ? Str(L" 0.41") : L" " + SelfVersion(u));
     }
     if (u->installed & MPLAYER) { g_opusPlayer.clear(); PrepareOpus(); }
     if (u->installed & YTDLP) WritePrivateProfileStringW(L"Updates", L"LastCheck", CheckDay().c_str(), g_ini.c_str());

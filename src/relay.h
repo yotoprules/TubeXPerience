@@ -2,7 +2,7 @@
 // Sound: YouTube often refuses it for some seconds at first. We wait for it, and go on where we
 // were if the connection breaks.
 // Video: it comes in pieces of about five seconds. MPlayer asks for each when it needs it, and the
-// picture stops until it arrives. We have the next ones ready.
+// picture stops until it arrives. We have the next ones ready. VP9 and AV1 come as one file, like the sound.
 #pragma once
 #include <windows.h>
 #include <string>
@@ -12,6 +12,9 @@
 std::string RelayStart(HWND window, UINT logMsg);
 // Prepares an HLS video (url is its playlist) and returns the address to give to MPlayer.
 std::string RelayVideo(const std::string& url);
+// The same for a video that is one large file. If YouTube keeps refusing it, msg is posted to window once, with
+// serial as wParam and the error number as lParam (-1 if there was no answer).
+std::string RelayFilm(const std::string& url, HWND window, UINT msg, int serial);
 void RelayStopVideo();
 // The piece of the video that has the second at in it: from when until when. False if that is not known.
 bool RelayPieceAt(double at, double* from, double* to);
@@ -22,5 +25,5 @@ bool RelayPieceAt(double at, double* from, double* to);
 // trying until it gets another link for the same sound (RelayRenew) or other sound (RelayOpen).
 void RelayOpen(const std::string& url, HWND window, UINT msg, int serial);
 void RelayRenew(const std::string& url);
-// To be called every second: whether the sound that is playing is close to its end.
+// To be called every second: whether what is playing is close to its end.
 void RelaySoundEnds(bool ends);

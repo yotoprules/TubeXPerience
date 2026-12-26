@@ -92,6 +92,7 @@ Signing in
 Options
   The Options button is at the top right of the start page.
   - Default resolution, and whether one that you pick during a video becomes the default.
+  - Video codec: H.264, VP9 or AV1, see VP9, AV1 and the graphics card.
   - Sound codec: Opus or AAC.
   - Avoid 60 fps, and faster decoding with a slightly less clean picture. Both help slow PCs.
   - Continue long videos where you stopped, and add videos to your YouTube history, both on
@@ -110,6 +111,22 @@ Options
   first 4 digits of a checksum of the video's id, not the id itself. Return YouTube
   Dislike gets the id. Both see your IP address, neither gets your account.
   Sponsor times: SponsorBlock data, CC BY-NC-SA 4.0.
+
+VP9, AV1 and the graphics card
+  YouTube has H.264 up to 1080p, and VP9 and AV1 up to 4K. These look better at the same
+  resolution or need less data, but take more work to decode. With VP9 or AV1 in Options,
+  resolutions up to 2160p60 are in the list next to the volume. If a video does not have
+  the codec that you picked, the next best is used: VP9 for AV1, and H.264 after that.
+  They need 64-bit Windows 10 or 11, and a second player, mpv. When you pick one of them,
+  TubeXPerience offers to download it (30 MB, 120 MB on the disk) into the mpv folder. It is
+  mpv 0.41 from https://sourceforge.net/projects/mpv-player-windows. On other Windows these
+  options are grey, and MPlayer plays H.264 as always.
+  mpv decodes on the graphics card if that can do it for the codec, and otherwise on the
+  processor. The line under the controls then says "decoded by the graphics card". AV1 needs
+  a fairly new card, such as a GeForce RTX 30, a Radeon RX 6000 or newer. VP9 and H.264 work
+  with many older ones.
+  "Decode H.264 on the graphics card as well" uses mpv for H.264 too. Live videos are always
+  played by MPlayer. If mpv does not work or YouTube refuses the VP9 or AV1 video, H.264 is used.
 
 Updates of yt-dlp and MPlayer
   About 20 seconds after the start, once a day, TubeXPerience asks GitHub for the version of the
@@ -139,7 +156,7 @@ Keys while playing
   F            full screen (or double-click the video)
   Move the mouse near the bottom in full screen to show the controls.
   The list next to the volume sets the resolution, and is remembered (see Options). Only
-  H.264 streams that the video really has are listed.
+  those that the video really has are listed.
   Videos made at 60 fps have no 30 fps version above 480p. They play at 480p unless
   you pick 720p60 or 1080p60 yourself, which is remembered too. With Avoid60fps=0
   in TubeXPerience.ini, 60 fps is used whenever it is the best fit.

@@ -11,7 +11,10 @@ struct Option {
 
 static const Choice RESOLUTIONS[] = {
     { L"144p", L"144p" }, { L"240p", L"240p" }, { L"360p", L"360p" }, { L"480p", L"480p" }, { L"720p", L"720p" },
-    { L"720p60", L"720p, 60 fps" }, { L"1080p", L"1080p" }, { L"1080p60", L"1080p, 60 fps" }, { NULL, NULL } };
+    { L"720p60", L"720p, 60 fps" }, { L"1080p", L"1080p" }, { L"1080p60", L"1080p, 60 fps" },
+    { L"1440p", L"1440p" }, { L"1440p60", L"1440p, 60 fps" }, { L"2160p", L"2160p (4K)" }, { L"2160p60", L"2160p (4K), 60 fps" }, { NULL, NULL } };
+static const Choice CODECS[] = {
+    { L"h264", L"H.264, up to 1080p" }, { L"vp9", L"VP9, up to 4K" }, { L"av1", L"AV1, up to 4K" }, { NULL, NULL } };
 static const Choice SOUNDS[] = {
     { L"251,234,233", L"Opus (best sound)" }, { L"234,233", L"AAC" },
     { L"233,234", L"AAC, low quality (less data)" }, { NULL, NULL } };
@@ -21,9 +24,12 @@ static const Option OPTIONS[] = {
     { NULL, NULL, NULL, L"Video and sound", NULL },
     { L"Playback", L"Resolution", L"480p", L"Default resolution:", RESOLUTIONS },
     { L"Playback", L"RememberResolution", L"1", L"Make the resolution I pick during a video the default", NULL },
+    { L"Playback", L"Codec", L"h264", L"Video codec:", CODECS },
     { L"Playback", L"Audio", L"251,234,233", L"Sound codec:", SOUNDS },
     { L"Playback", L"Avoid60fps", L"1", L"Avoid 60 fps, for slow PCs", NULL },
     { L"Playback", L"FastPicture", L"1", L"Faster H.264 decoding, slightly less clean picture", NULL },
+    { L"Playback", L"Hardware", L"0", L"Decode H.264 on the graphics card as well", NULL },
+    { NULL, L"", NULL, L"VP9, AV1 and the graphics card need mpv and 64-bit Windows 10 or 11.", NULL },
     { NULL, NULL, NULL, L"History", NULL },
     { L"History", L"Resume", L"1", L"Continue long videos where I stopped", NULL },
     { L"History", L"YouTubeHistory", L"1", L"Add videos I play to my YouTube history, when signed in", NULL },
@@ -79,6 +85,8 @@ static void DressButtons(HWND window);
 static LRESULT DrawButton(const DRAWITEMSTRUCT* d);
 static void ExtrasChanged();
 static bool UpdateRunning();
+static bool MpvPossible();             // see mpv.h
+static void OfferMpv();                // see updates.h
 static void PressCheckNow();
 static bool g_resumeOn, g_historyOn;    // see history.h
 static void ReadOptions() {
@@ -102,6 +110,7 @@ static void ApplyOptions(const std::vector<Str>& changed) {
     }
     for (size_t i = 0; i < changed.size(); i++)
         if (changed[i] == L"SkipSponsors" || changed[i] == L"DislikeEstimate") { ExtrasChanged(); break; }
+    for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"Hardware" || changed[i] == L"Codec") { OfferMpv(); break; }
 }
 
 static HWND OptionControl(HWND d, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id) {
@@ -167,6 +176,7 @@ static void CreateOptionControls(HWND d) {
         if (!o.choices) {
             HWND c = OptionControl(d, L"BUTTON", o.text, BS_AUTOCHECKBOX | WS_TABSTOP, x, y, w, line + S(5), id);
             SendMessageW(c, BM_SETCHECK, now != L"0" ? BST_CHECKED : BST_UNCHECKED, 0);
+            if (!lstrcmpW(o.key, L"Hardware")) EnableWindow(c, MpvPossible());
             y += row;
             continue;
         }
@@ -182,6 +192,7 @@ static void CreateOptionControls(HWND d) {
             at = n;
         }
         SendMessageW(c, CB_SETCURSEL, at, 0);
+        if (!lstrcmpW(o.key, L"Codec")) EnableWindow(c, MpvPossible());
         y += row + S(6);
     }
     int right = left + w + 2 * in;
