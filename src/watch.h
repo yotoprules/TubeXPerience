@@ -1,0 +1,53 @@
+// What belongs to one video: similar videos, comments, and what the user thinks of it.
+// This file knows what to ask and how to read the answers; side.h shows them.
+#pragma once
+#include <string>
+#include <vector>
+#include "account.h"
+
+// The answer to each comes from YouTube's TV app, the only one that accepts a TV sign-in.
+enum Rating { RATE_NONE, RATE_LIKE, RATE_DISLIKE };
+
+struct VideoAsk {                  // one request, before the account's key is added
+    std::string path, what, mask;
+    bool web = false;              // as the website and without an account, see WebRequest
+};
+VideoAsk WatchAsk(const std::string& video);
+VideoAsk SimilarAsk(const std::string& more);
+VideoAsk CommentsAsk(const std::string& mark);         // also for replies and for the next part of either
+VideoAsk RateAsk(const std::string& video, Rating rating);
+// parent: the comment that is replied to, or empty. text: with \n between lines.
+VideoAsk WriteAsk(const std::string& video, const std::string& parent, const std::string& text);
+
+struct WatchInfo {
+    Rating rating;
+    std::string more;              // YouTube's mark for further similar videos
+    std::string top, newest;       // its marks for the comments. Empty if there are none
+    std::string count;             // how many comments, as "2.4M"
+    std::string title, views, date, likes, description;        // as YouTube words them, such as "19 million likes"
+    std::string owner, ownerId, ownerPhoto, subscribers;       // the channel
+};
+WatchInfo ReadWatch(const std::string& json);
+std::string ReadSimilarMore(const std::string& json);
+
+struct CommentText {
+    std::string id, name, photo, age, likes, text, badge;
+    std::string mark;              // for its replies
+    int replies;
+    bool liked;                    // by the user
+};
+// Liking a comment takes two steps: YouTube makes up a key for it on the page with its replies, and
+// that key is then sent back. mark: the one for the replies.
+VideoAsk LikeKeyAsk(const std::string& mark);
+std::string ReadLikeKey(const std::string& json, bool like);     // like: or take the like back
+VideoAsk CommentLikeAsk(const std::string& key);
+bool ReadCommentLiked(const std::string& json);
+
+// next: the mark for what comes after these, or empty. False if the answer has no comments part.
+bool ReadComments(const std::string& json, std::vector<CommentText>* all, std::string* next);
+
+enum Written { WRITTEN, WRITE_REFUSED, WRITE_UNSURE };
+// id: the new comment, if YouTube names it. reason: for the user only, not for the log.
+Written ReadWritten(const std::string& json, int status, std::string* id, std::string* reason);
+// The names of the parts of an answer, for the log. No contents.
+std::string AnswerParts(const std::string& json);

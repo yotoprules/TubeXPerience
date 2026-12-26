@@ -1,0 +1,279 @@
+#include <windows.h>
+#include "json.h"
+#include "watch.h"
+
+#define REPLIES "detailViewEndpoint.showEngagementPanelEndpoint.engagementPanel.engagementPanelSectionListRenderer." \
+    "content.sectionListRenderer.contents.itemSectionRenderer.continuations.reloadContinuationData.continuation"
+#define COMMENT "commentRenderer(commentId,authorText,authorThumbnail.thumbnails.url,contentText(simpleText,runs.text)," \
+    "publishedTimeText,voteCount.simpleText,isLiked,replyCount,pinnedCommentBadge.pinnedCommentBadgeRenderer.label," REPLIES ")"
+
+static std::string Quoted(const std::string& s) {
+    std::string r = "\"";
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == '\n') { r += "\\n"; continue; }
+        if (s[i] == '\t') { r += "\\t"; continue; }
+        if (s[i] == '"' || s[i] == '\\') r += '\\';
+        if ((unsigned char)s[i] >= 32) r += s[i];
+    }
+    return r + "\"";
+}
+
+VideoAsk WatchAsk(const std::string& video) {
+    VideoAsk a;
+    a.path = "next";
+    a.what = "\"videoId\":" + Quoted(video);
+    a.mask = "contents.singleColumnWatchNextResults.pivot.sectionListRenderer" SHELVES ","
+        "transportControls.transportControlsRenderer.buttons.button.likeButtonRenderer.likeStatus,"
+        "engagementPanels.engagementPanelSectionListRenderer(panelIdentifier,"
+        "header.engagementPanelTitleHeaderRenderer(contextualInfo,menu.sortFilterSubMenuRenderer.subMenuItems."
+        "continuation.reloadContinuationData.continuation),"
+        "content(sectionListRenderer.contents.itemSectionRenderer.continuations.reloadContinuationData.continuation,"
+        "structuredDescriptionContentRenderer.items(videoDescriptionHeaderRenderer(title(simpleText,runs.text),"
+        "views.simpleText,publishDate.simpleText,factoid.factoidRenderer.accessibilityText),"
+        "expandableVideoDescriptionBodyRenderer.descriptionBodyText(simpleText,runs.text)))),"
+        "contents.singleColumnWatchNextResults.results.results.contents.itemSectionRenderer.contents.videoMetadataRenderer."
+        "owner.videoOwnerRenderer(title(simpleText,runs.text),thumbnail.thumbnails.url,subscriberCountText.simpleText,"
+        "navigationEndpoint.browseEndpoint.browseId)";
+    return a;
+}
+
+VideoAsk SimilarAsk(const std::string& more) {
+    VideoAsk a;
+    a.path = "next";
+    a.what = "\"continuation\":" + Quoted(more);
+    a.mask = "continuationContents.sectionListContinuation" SHELVES;
+    return a;
+}
+
+VideoAsk CommentsAsk(const std::string& mark) {
+    VideoAsk a;
+    a.path = "next";
+    a.what = "\"continuation\":" + Quoted(mark);
+    a.mask = "continuationContents.itemSectionContinuation(continuations,contents(" COMMENT
+        ",commentThreadRenderer.comment." COMMENT "))";
+    return a;
+}
+
+VideoAsk RateAsk(const std::string& video, Rating rating) {
+    VideoAsk a;
+    a.path = rating == RATE_LIKE ? "like/like" : rating == RATE_DISLIKE ? "like/dislike" : "like/removelike";
+    a.what = "\"target\":{\"videoId\":" + Quoted(video) + "}";
+    return a;
+}
+
+// YouTube wants to know what is commented on in the form of a small protobuf message, in Base64.
+static void Field(std::string* m, int number, const std::string& s) {
+    *m += (char)(number << 3 | 2);
+    *m += (char)s.size();              // always below 128 here
+    *m += s;
+}
+
+static std::string Base64(const std::string& s) {
+    static const char set[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string r;
+    for (size_t i = 0; i < s.size(); i += 3) {
+        unsigned v = 0;
+        for (size_t k = 0; k < 3; k++) v = v << 8 | (i + k < s.size() ? (unsigned char)s[i + k] : 0);
+        for (size_t k = 0; k < 4; k++) {
+            if (i + k > s.size()) r += "%3D";
+            else {
+                char c = set[v >> (18 - 6 * k) & 63];
+                if (c == '+') r += "%2B"; else if (c == '/') r += "%2F"; else r += c;
+            }
+        }
+    }
+    return r;
+}
+
+VideoAsk WriteAsk(const std::string& video, const std::string& parent, const std::string& text) {
+    std::string m;
+    Field(&m, 2, video);
+    if (!parent.empty()) Field(&m, 4, parent);
+    Field(&m, 5, std::string("\x08\x00", 2));
+    m += "\x50\x07";                   // field 10 is 7: written on the page of the video
+    VideoAsk a;
+    a.path = parent.empty() ? "comment/create_comment" : "comment/create_comment_reply";
+    a.what = "\"commentText\":" + Quoted(text) +
+             (parent.empty() ? ",\"createCommentParams\":" : ",\"createReplyParams\":") + Quoted(Base64(m));
+    return a;
+}
+
+static std::string Reload(const char* p) {
+    return JsonString(JsonGet(JsonGet(p, "reloadContinuationData"), "continuation"));
+}
+
+static std::string Next(const char* list) {
+    return JsonString(JsonGet(JsonGet(JsonFirst(JsonGet(list, "continuations")), "nextContinuationData"), "continuation"));
+}
+
+// The mark in the first section of a panel.
+static std::string PanelMark(const char* panel) {
+    const char* s = JsonGet(JsonGet(JsonGet(panel, "content"), "sectionListRenderer"), "contents");
+    return Reload(JsonFirst(JsonGet(JsonGet(JsonFirst(s), "itemSectionRenderer"), "continuations")));
+}
+
+// The title, the numbers and the description, which are in a panel of their own.
+static void ReadDescription(const char* panel, WatchInfo* w) {
+    const char* i = JsonFirst(JsonGet(JsonGet(JsonGet(panel, "content"), "structuredDescriptionContentRenderer"), "items"));
+    for (; i; i = JsonNext(i)) {
+        const char* h = JsonGet(i, "videoDescriptionHeaderRenderer");
+        if (h) {
+            w->title = JsonText(JsonGet(h, "title"));
+            w->views = JsonText(JsonGet(h, "views"));
+            w->date = JsonText(JsonGet(h, "publishDate"));
+            for (const char* n = JsonFirst(JsonGet(h, "factoid")); n; n = JsonNext(n)) {
+                std::string s = JsonString(JsonGet(JsonGet(n, "factoidRenderer"), "accessibilityText"));
+                if (s.size() > 5 && s.find(" like") != std::string::npos) w->likes = s;
+            }
+        }
+        const char* b = JsonGet(JsonGet(i, "expandableVideoDescriptionBodyRenderer"), "descriptionBodyText");
+        if (b) w->description = JsonText(b, true);
+    }
+}
+
+static void ReadOwner(const char* p, WatchInfo* w) {
+    const char* s = JsonFirst(JsonGet(JsonGet(JsonGet(JsonGet(JsonGet(p, "contents"), "singleColumnWatchNextResults"),
+                                                      "results"), "results"), "contents"));
+    for (; s; s = JsonNext(s))
+        for (const char* i = JsonFirst(JsonGet(JsonGet(s, "itemSectionRenderer"), "contents")); i; i = JsonNext(i)) {
+            const char* o = JsonGet(JsonGet(JsonGet(i, "videoMetadataRenderer"), "owner"), "videoOwnerRenderer");
+            if (!o) continue;
+            w->owner = JsonText(JsonGet(o, "title"));
+            w->ownerPhoto = JsonString(JsonGet(JsonFirst(JsonGet(JsonGet(o, "thumbnail"), "thumbnails")), "url"));
+            w->subscribers = JsonText(JsonGet(o, "subscriberCountText"));
+            w->ownerId = JsonString(JsonGet(JsonGet(JsonGet(o, "navigationEndpoint"), "browseEndpoint"), "browseId"));
+            return;
+        }
+}
+
+WatchInfo ReadWatch(const std::string& json) {
+    WatchInfo w;
+    const char* p = json.c_str();
+    w.rating = RATE_NONE;
+    const char* b = JsonFirst(JsonGet(JsonGet(JsonGet(p, "transportControls"), "transportControlsRenderer"), "buttons"));
+    for (; b; b = JsonNext(b)) {
+        std::string s = JsonString(JsonGet(JsonGet(JsonGet(b, "button"), "likeButtonRenderer"), "likeStatus"));
+        if (s == "LIKE") w.rating = RATE_LIKE;
+        if (s == "DISLIKE") w.rating = RATE_DISLIKE;
+    }
+    ReadOwner(p, &w);
+    w.more = Next(JsonGet(JsonGet(JsonGet(JsonGet(p, "contents"), "singleColumnWatchNextResults"), "pivot"), "sectionListRenderer"));
+    for (const char* e = JsonFirst(JsonGet(p, "engagementPanels")); e; e = JsonNext(e)) {
+        const char* panel = JsonGet(e, "engagementPanelSectionListRenderer");
+        ReadDescription(panel, &w);
+        if (JsonString(JsonGet(panel, "panelIdentifier")) != "comment-item-section") continue;
+        const char* h = JsonGet(JsonGet(panel, "header"), "engagementPanelTitleHeaderRenderer");
+        w.count = JsonText(JsonGet(h, "contextualInfo"));
+        const char* m = JsonFirst(JsonGet(JsonGet(JsonGet(h, "menu"), "sortFilterSubMenuRenderer"), "subMenuItems"));
+        if (m) w.top = Reload(JsonGet(m, "continuation"));
+        if (m && (m = JsonNext(m)) != NULL) w.newest = Reload(JsonGet(m, "continuation"));
+        if (w.top.empty()) w.top = PanelMark(panel);
+    }
+    return w;
+}
+
+std::string ReadSimilarMore(const std::string& json) {
+    return Next(JsonGet(JsonGet(json.c_str(), "continuationContents"), "sectionListContinuation"));
+}
+
+bool ReadComments(const std::string& json, std::vector<CommentText>* all, std::string* next) {
+    const char* s = JsonGet(JsonGet(json.c_str(), "continuationContents"), "itemSectionContinuation");
+    if (!s) return false;
+    *next = Next(s);
+    for (const char* i = JsonFirst(JsonGet(s, "contents")); i; i = JsonNext(i)) {
+        // Without a thread around it, it is the comment that the replies belong to.
+        const char* c = JsonGet(JsonGet(JsonGet(i, "commentThreadRenderer"), "comment"), "commentRenderer");
+        if (!c) continue;
+        CommentText t;
+        t.id = JsonString(JsonGet(c, "commentId"));
+        t.name = JsonText(JsonGet(c, "authorText"));
+        t.photo = JsonString(JsonGet(JsonFirst(JsonGet(JsonGet(c, "authorThumbnail"), "thumbnails")), "url"));
+        t.age = JsonText(JsonGet(c, "publishedTimeText"));
+        t.likes = JsonText(JsonGet(c, "voteCount"));
+        t.text = JsonText(JsonGet(c, "contentText"), true);
+        t.badge = JsonText(JsonGet(JsonGet(JsonGet(c, "pinnedCommentBadge"), "pinnedCommentBadgeRenderer"), "label"));
+        const char* n = JsonGet(c, "replyCount");
+        t.replies = n ? atoi(*n == '"' ? n + 1 : n) : 0;
+        const char* liked = JsonGet(c, "isLiked");
+        t.liked = liked && *liked == 't';
+        t.mark = PanelMark(JsonGet(JsonGet(JsonGet(JsonGet(c, "detailViewEndpoint"), "showEngagementPanelEndpoint"),
+                                           "engagementPanel"), "engagementPanelSectionListRenderer"));
+        if (!t.id.empty()) all->push_back(t);
+    }
+    return true;
+}
+
+VideoAsk LikeKeyAsk(const std::string& mark) {
+    VideoAsk a;
+    a.path = "next";
+    a.what = "\"continuation\":" + Quoted(mark);
+    a.mask = "continuationContents.itemSectionContinuation.contents.commentRenderer(commentId,isLiked,actionButtons)";
+    return a;
+}
+
+std::string ReadLikeKey(const std::string& json, bool like) {
+    // The first entry, which has no thread around it, is the comment itself.
+    const char* c = JsonGet(JsonFirst(JsonGet(JsonGet(JsonGet(json.c_str(), "continuationContents"),
+                                                     "itemSectionContinuation"), "contents")), "commentRenderer");
+    const char* b = JsonGet(JsonGet(JsonGet(JsonGet(c, "actionButtons"), "commentActionButtonsRenderer"),
+                                    "likeButton"), "toggleButtonRenderer");
+    const char* e = JsonGet(b, like ? "defaultServiceEndpoint" : "toggledServiceEndpoint");
+    if (!e) return std::string();
+    // The way down to it differs between the two, so it is looked for.
+    std::string part(e, JsonSkip(e) - e);
+    static const char mark[] = "\"performCommentActionEndpoint\":";
+    size_t at = part.find(mark);
+    return at == std::string::npos ? std::string() : JsonString(JsonGet(part.c_str() + at + sizeof mark - 1, "action"));
+}
+
+VideoAsk CommentLikeAsk(const std::string& key) {
+    VideoAsk a;
+    a.path = "comment/perform_comment_action";
+    a.what = "\"actions\":[" + Quoted(key) + "]";
+    return a;
+}
+
+bool ReadCommentLiked(const std::string& json) {
+    return json.find("\"STATUS_FAILED\"") == std::string::npos;
+}
+
+Written ReadWritten(const std::string& json, int status, std::string* id, std::string* reason) {
+    const char* p = json.c_str();
+    if (status >= 400 && status < 500) {
+        *reason = JsonString(JsonGet(JsonGet(p, "error"), "message"));
+        return WRITE_REFUSED;
+    }
+    if (status != 200) return WRITE_UNSURE;    // it may have arrived although no proper answer came back
+    const char* r = JsonGet(p, "actionResult");
+    std::string result = JsonString(JsonGet(r, "status"));
+    static const char mark[] = "\"commentId\":";
+    const char* c = strstr(p, mark);
+    if (c) *id = JsonString(c + sizeof mark - 1);
+    if (result == "STATUS_SUCCEEDED") return WRITTEN;
+    if (result.empty()) return id->empty() ? WRITE_UNSURE : WRITTEN;
+    *reason = JsonText(JsonGet(r, "feedbackText"));
+    return WRITE_REFUSED;
+}
+
+static void Keys(const char* p, std::string* all) {
+    if (!p || *(p = JsonBlank(p)) != '{') return;
+    for (p = JsonBlank(p + 1); *p == '"' && all->size() < 400; ) {
+        const char* e = JsonSkipString(p);
+        all->append(p + 1, e - p - 2);
+        *all += ' ';
+        p = JsonBlank(e);
+        if (*p != ':') return;
+        p = JsonBlank(JsonSkip(JsonBlank(p + 1)));
+        if (*p == ',') p = JsonBlank(p + 1);
+    }
+}
+
+std::string AnswerParts(const std::string& json) {
+    std::string all;
+    const char* p = json.c_str();
+    Keys(p, &all);
+    for (const char* a = JsonFirst(JsonGet(p, "actions")); a; a = JsonNext(a)) { all += "/ "; Keys(a, &all); }
+    std::string s = JsonString(JsonGet(JsonGet(p, "actionResult"), "status"));
+    if (s.empty()) s = JsonString(JsonGet(JsonGet(p, "error"), "status"));
+    return s.empty() ? all : all + "= " + s;
+}
