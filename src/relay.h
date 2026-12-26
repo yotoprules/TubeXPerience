@@ -1,0 +1,24 @@
+// Fetches sound and video for MPlayer and passes them on over a port of this PC.
+// Sound: YouTube often refuses it for some seconds at first. We wait for it, and go on where we
+// were if the connection breaks.
+// Video: it comes in pieces of about five seconds. MPlayer asks for each when it needs it, and the
+// picture stops until it arrives. We have the next ones ready.
+#pragma once
+#include <windows.h>
+#include <string>
+
+// Starts listening on this PC only. Returns the address of the sound, empty if impossible.
+// Remarks for the log are posted to window as logMsg, with a new std::string* as lParam.
+std::string RelayStart(HWND window, UINT logMsg);
+// Prepares an HLS video (url is its playlist) and returns the address to give to MPlayer.
+std::string RelayVideo(const std::string& url);
+void RelayStopVideo();
+// The piece of the video that has the second at in it: from when until when. False if that is not known.
+bool RelayPieceAt(double at, double* from, double* to);
+// Changes what the address serves. The first piece is fetched at once, and again every second for
+// as long as YouTube refuses it (up to ten seconds). Then msg is posted with serial as wParam and
+// 0 as lParam, or the server's error number (-1 if there was no answer). Empty url: stop serving.
+// If YouTube refuses the sound later on, msg is posted once more with the error number. The relay keeps
+// trying until it gets another link for the same sound (RelayRenew) or other sound (RelayOpen).
+void RelayOpen(const std::string& url, HWND window, UINT msg, int serial);
+void RelayRenew(const std::string& url);

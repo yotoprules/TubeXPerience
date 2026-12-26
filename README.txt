@@ -1,0 +1,138 @@
+TubeXPerience 0.12 - video info, channel pages, options, SponsorBlock
+=====================================================================
+
+Setup
+1. Extract yt-dlp_x86_winXP.zip next to TubeXPerience.exe, so that you get
+   yt-dlp_x86_winXP\yt-dlp.exe. This version of yt-dlp has nothing to unpack
+   when it starts, unlike the single yt-dlp.exe. If the folder is missing, the
+   single yt-dlp.exe is used.
+2. MPlayer is looked for next to TubeXPerience.exe and in C:\mplayer.
+   If either program is not found, TubeXPerience asks you where it is.
+   For Opus sound, TubeXPerience makes a copy of it on the first start, called
+   mplayer-opus4.exe, with a few bytes changed. Your mplayer.exe is not touched.
+3. Run TubeXPerience.exe from a folder it can write to.
+
+The list of videos
+  At the start, and with the Home button, you get what YouTube recommends to you,
+  or to anyone if you are not signed in. Click a video once to play it. The arrow keys,
+  Page Up, Page Down and Enter work too.
+  Lists and pictures come straight from YouTube. If a search fails that way,
+  yt-dlp does it instead, which is slower and has no channel pictures.
+  The right mouse button on a video, here, in a channel or in Similar videos, opens a
+  menu: Play, Go to channel, Copy video link, Copy title, Open in web browser. "Go to
+  channel" is grey when YouTube did not say whose video it is.
+
+Channels
+  Type a name and press Channels instead of Search. Click a channel to open its
+  page, with the banner, description, links and newest videos. The tabs show its Shorts,
+  Live, Podcasts, Courses, Releases and Playlists, as far as it has them, and About has
+  the whole description, all links and the details. Links open in your web browser.
+  More entries load as you scroll down. Back or Esc goes back step by step.
+  Subscribe at the top right needs you to be signed in, and uses the channel that you
+  picked there. If you are subscribed, the button says Unsubscribe.
+  Searching for channels does not use your account. The logs say whether subscribing
+  worked, but not to which channel.
+
+Signing in
+  Press Sign in at the top right. TubeXPerience shows a code, as a TV does. On a phone
+  or another PC, open the address it shows, type in the code and allow access. Google
+  calls TubeXPerience "YouTube on TV". You never type a password into TubeXPerience.
+  The top right then shows your picture, your name and "Signed in", and Home shows
+  what YouTube recommends to you on a TV, the list that SmartTube uses. More videos
+  load as you scroll down. Shorts and mixes are left out. The channel
+  pictures of this list come a moment after the thumbnails. Their addresses are
+  remembered for 30 days in Application Data\TubeXPerience\channel-pictures.txt.
+  If your account has more than one channel, click your name to switch.
+  Searching works as before and does not use your account. The videos you play here
+  are not added to your YouTube history.
+  The sign-in is kept for your Windows user on this PC, encrypted by Windows, in
+  Application Data\TubeXPerience and not in this folder. So it survives a new version,
+  each PC needs its own, and you can share this folder and the logs: neither has your
+  name or your sign-in in it.
+  Sign out removes it from this PC. To end it at Google too, open
+  myaccount.google.com/connections. That may also sign out your TVs and SmartTube.
+
+Options
+  The Options button is at the top right of the start page.
+  - Default resolution, and whether one that you pick during a video becomes the default.
+  - Sound codec: Opus or AAC.
+  - Avoid 60 fps, and faster decoding with a slightly less clean picture. Both help slow PCs.
+  - Smooth scrolling, off at first.
+  - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
+    It is the one set for Windows Explorer in Sounds and Audio Devices.
+  - Skip sponsors automatically, off at first: the paid parts of a video are skipped, as
+    reported by the users of SponsorBlock (https://sponsor.ajay.app). MPlayer can only
+    start at certain points about 5 seconds apart, so the last seconds of a sponsor can
+    remain, and very short ones are not skipped. To see a skipped part, go back into it
+    with the Left key or the seek bar.
+  - Show estimated dislikes, off at first: an estimate by Return YouTube Dislike
+    (https://returnyoutubedislike.com) on the Dislike button. The real number is not public.
+  While the last two are off, nothing is sent to those services. SponsorBlock gets the
+  first 4 digits of a checksum of the video's id, not the id itself. Return YouTube
+  Dislike gets the id. Both see your IP address, neither gets your account.
+  Sponsor times: SponsorBlock data, CC BY-NC-SA 4.0.
+
+Keys while playing
+  Space        pause / play
+  Left, Right  10 seconds back / forward
+  Up, Down     volume
+  F            full screen (or double-click the video)
+  Move the mouse near the bottom in full screen to show the controls.
+  The list next to the volume sets the resolution, and is remembered (see Options). Only
+  H.264 streams that the video really has are listed.
+  Videos made at 60 fps have no 30 fps version above 480p. They play at 480p unless
+  you pick 720p60 or 1080p60 yourself, which is remembered too. With Avoid60fps=0
+  in TubeXPerience.ini, 60 fps is used whenever it is the best fit.
+  The line under the controls shows the codec, size and bit rate of the video and
+  sound, and the views. The bit rates are what YouTube states for the
+  whole stream, not a live measurement.
+  Esc          leave full screen, then close the panel, then back to the results
+
+Next to the video
+  Info, Similar videos and Comments open a panel on the right, also in full screen. Press
+  the button again, X or Esc to close it. The mouse wheel or Page Up and Page Down scroll it.
+  Info shows the title, views, date, likes, channel and full description. Click a time in
+  the description to go there, the channel to open its page, or a link to open it.
+  Links to YouTube videos play here, other links open in your web browser.
+  Click a similar video to play it. More of them load as you scroll down.
+  Comments start with the top ones, or press Newest first. Click "12 replies" to read
+  the replies. Emoji are shown in titles and comments. Ones newer than Unicode 16 are
+  left out, and so are emoji in Arabic and Hebrew texts.
+  Click the name or picture of someone who wrote a comment to open their channel. Back
+  returns to the video, at the same place in it.
+  When a video ends while the panel is open, it stays open. Replay starts the video again.
+
+Likes and writing comments
+  These need you to be signed in, and use the channel that you picked at the top right.
+  Everybody can see your comments, so read them once more before you press the button.
+  Press Like or Dislike again to take it back. The number on Like is the video's likes.
+  To like a comment, press Like below it. Press Liked to take it back.
+  To answer someone, press Reply below the comment.
+  If YouTube refuses a comment, the reason is shown above the text and your text is kept.
+  The logs say whether it worked, but not what you wrote.
+
+You can also paste a YouTube link into the search box.
+
+If something goes wrong
+  YouTube sometimes refuses a new link for a few seconds. TubeXPerience waits, then
+  asks for new links, and uses AAC sound if Opus stays refused, also in the middle
+  of a video. The line under the controls shows which one you hear.
+  The logs folder has one log per run, named after the PC and the time. It
+  starts with the PC's name, Windows version, processor, memory, graphics card,
+  screen and BIOS. Stream links are left out, but your search words are in it.
+  No sound: set Audio=234,233 in TubeXPerience.ini to use AAC.
+  Boxes instead of Japanese, Chinese or Korean titles: install the East Asian
+  language files in Control Panel > Regional and Language Options > Languages.
+
+1080p
+  Your graphics card must be able to show it, and the processor to decode it. If
+  the card refuses the full size, TubeXPerience tries again with a smaller picture.
+
+Building
+  src/build.sh cross-compiles on Linux with MinGW-w64 GCC (Ubuntu package
+  g++-mingw-w64-i686). src/mbedtls holds the parts of mbed TLS 2.28.10 that are
+  needed for secure connections, because Windows XP's own are too old for YouTube.
+  Its license is in src/mbedtls/LICENSE.
+  The emoji pictures are Google's Noto Emoji (Apache License 2.0,
+  https://github.com/googlefonts/noto-emoji). src/art has the scripts that prepare
+  them and the icons.

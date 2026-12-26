@@ -1,0 +1,1151 @@
+// What stands next to the video: similar videos, comments, or what the video is about. Also the like buttons.
+// Part of the window, included once, by main.cpp.
+// ---------------------------------------------------------------- asking YouTube about a video
+
+enum SideMode { SIDE_NONE, SIDE_SIMILAR, SIDE_COMMENTS, SIDE_INFO };
+enum { SIDE_HEAD = 32, SIDE_THUMB_W = 168, SIDE_THUMB_H = 94, SMALL_AVATAR = 24,
+       MOST_SIMILAR = 100, MOST_COMMENTS = 600, SHORT_LINES = 6 };
+
+// One request, with what is needed to ask again or to know what the answer is for.
+struct SideAsk {
+    FetchKind kind;
+    int serial;
+    VideoAsk ask;
+    std::string id, url;               // the comment, or the address of the picture
+    Str video, text;
+    Rating rating;
+    bool second, like;                 // like: a comment, or take that back
+    SideAsk() : kind(FETCH_NONE), serial(0), rating(RATE_NONE), second(false), like(false) {}
+};
+
+// A comment, or with an empty id the line that brings more replies.
+struct Comment {
+    std::string id, mark;
+    Str name, age, likes, text, badge;
+    int replies, depth, y, h, lines;   // lines: how many the text needs
+    bool open, asked, whole;           // whole: a long text is shown to its end
+    bool liked, liking;                // liking: YouTube has not answered yet
+    Picture photo;
+    Comment() : replies(0), depth(0), y(0), h(0), lines(0), open(false), asked(false), whole(false),
+                liked(false), liking(false), photo(NewPicture("")) {}
+};
+
+static int g_sideSerial;               // grows when another video starts, so late answers are ignored
+static Str g_sideVideo;                // the video that all of this belongs to
+static std::vector<SideAsk*> g_sideQueue;      // waiting for the account's key
+static bool g_watchAsked, g_watchHere;
+static WatchInfo g_watch;
+static Str g_sideError;                // why there is nothing to see
+static std::vector<Video> g_similar;
+static std::string g_similarMore;
+static bool g_similarAsked;
+static std::vector<Comment> g_comments;
+static std::string g_commentsMore;
+static bool g_commentsAsked, g_commentsHere, g_newest;
+static Rating g_rated, g_rateWanted;   // what YouTube knows, and what the user wants
+static bool g_rateBusy, g_rateTouched;
+static std::string g_replyTo;          // the comment that is being replied to
+static Str g_replyName, g_writeNote;
+static bool g_writing, g_writeFailed;
+static int g_sideScroll, g_sideWheel, g_sideAll, g_sideMeasured;
+static int g_textH = 13;              // of a line of the normal font
+
+static void SideChanged();
+static void SideFailed(SideAsk* a, const Str& why);
+
+#include "info.h"
+
+static void SendSide() {
+    std::vector<SideAsk*> all;
+    all.swap(g_sideQueue);
+    for (size_t i = 0; i < all.size(); i++) {
+        SideAsk* a = all[i];
+        Request r = VideoRequest(a->ask.path, Country(), a->ask.what, a->ask.mask, a->second);
+        Fetch* f = new Fetch;
+        f->kind = a->kind;
+        f->list = a->serial;
+        f->item = 0;
+        f->host = r.host;
+        f->path = r.path;
+        f->headers = r.headers;
+        f->json = r.json;
+        f->once = a->kind == FETCH_WRITE;
+        f->side = a;
+        Ask(f, true);
+    }
+}
+
+static void QueueSide(SideAsk* a) {
+    g_sideQueue.push_back(a);
+    if (AccountSignedIn()) WhenTokenReady(WAIT_SIDE); else SendSide();
+}
+
+static SideAsk* NewSide(FetchKind kind, const VideoAsk& ask) {
+    SideAsk* a = new SideAsk;
+    a->kind = kind;
+    a->serial = g_sideSerial;
+    a->ask = ask;
+    a->video = g_sideVideo;
+    return a;
+}
+
+// There is no key for the account, so whatever waits for one will not happen.
+static void DropSide(const Str& why) {
+    std::vector<SideAsk*> all;
+    all.swap(g_sideQueue);
+    for (size_t i = 0; i < all.size(); i++) { SideFailed(all[i], why); delete all[i]; }
+}
+
+// Withdraws the pictures that have not been fetched yet.
+static void DropSidePictures() {
+    std::string gone;
+    EnterCriticalSection(&g_fetchLock);
+    for (size_t i = g_fetches.size(); i-- > 0; ) {
+        if (g_fetches[i]->kind != FETCH_SIDE_PICTURE) continue;
+        gone += g_fetches[i]->side->url + "\n";
+        delete g_fetches[i]->side;
+        delete g_fetches[i];
+        g_fetches.erase(g_fetches.begin() + i);
+    }
+    LeaveCriticalSection(&g_fetchLock);
+    if (gone.empty()) return;
+    if (g_ownerPhoto.state == PIC_ASKED && gone.find(g_ownerPhoto.url + "\n") != std::string::npos) g_ownerPhoto.state = PIC_NONE;
+    for (size_t i = 0; i < g_similar.size() + g_comments.size(); i++) {
+        Picture& p = i < g_similar.size() ? g_similar[i].thumb : g_comments[i - g_similar.size()].photo;
+        if (p.state == PIC_ASKED && gone.find(p.url + "\n") != std::string::npos) p.state = PIC_NONE;
+    }
+}
+
+static void ClearComments() {
+    DropSidePictures();
+    for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
+    g_comments.clear();
+    g_commentsMore.clear();
+    g_commentsAsked = g_commentsHere = false;
+}
+
+static void ShowRating() {
+    // YouTube's number has the user's like in it if it was there before.
+    double count = g_likeCount + (g_rateWanted == RATE_LIKE) - (g_watch.rating == RATE_LIKE);
+    SetWindowTextW(g_like, (g_likeCount < 0 || count < 0 ? Str(L"Like") : L"Like " + Short(count)).c_str());
+    count = g_dislikeCount + (g_rateWanted == RATE_DISLIKE) - (g_watch.rating == RATE_DISLIKE);
+    SetWindowTextW(g_dislike, (g_dislikeCount < 0 || count < 0 ? Str(L"Dislike") : L"Dislike " + Short(count)).c_str());
+    SendMessageW(g_like, BM_SETCHECK, g_rateWanted == RATE_LIKE ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g_dislike, BM_SETCHECK, g_rateWanted == RATE_DISLIKE ? BST_CHECKED : BST_UNCHECKED, 0);
+}
+
+static void FillSide();
+
+// Forgets the last video. The panel stays open if it is.
+static void ResetSide() {
+    if (g_sideVideo == g_playId && !g_sideStale) return;
+    g_sideStale = false;
+    g_sideSerial++;
+    g_sideVideo = g_playId;
+    ClearComments();
+    ClearInfo();
+    for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
+    g_similar.clear();
+    g_similarMore.clear();
+    g_similarAsked = g_watchAsked = g_watchHere = g_rateBusy = g_rateTouched = g_writing = g_writeFailed = false;
+    g_watch = WatchInfo();
+    g_likeCount = -1;
+    g_rated = g_rateWanted = RATE_NONE;
+    g_sideError.clear();
+    g_replyTo.clear();
+    g_replyName.clear();
+    g_writeNote.clear();
+    g_sideScroll = 0;
+    SetWindowTextW(g_write, L"");
+    ShowRating();
+    FillSide();
+    SideChanged();
+}
+
+static void AskWatch() {
+    if (g_watchAsked || g_sideVideo.empty()) return;
+    g_watchAsked = true;
+    g_sideError.clear();
+    QueueSide(NewSide(FETCH_WATCH, WatchAsk(ToUtf8(g_sideVideo))));
+}
+
+static void AskComments(const std::string& mark) {
+    if (g_commentsAsked || mark.empty()) return;
+    g_commentsAsked = true;
+    g_sideError.clear();
+    QueueSide(NewSide(FETCH_COMMENTS, CommentsAsk(mark)));
+}
+
+static void AskReplies(size_t i) {
+    Comment& c = g_comments[i];
+    if (c.asked || c.mark.empty()) return;
+    c.asked = true;
+    SideAsk* a = NewSide(FETCH_REPLIES, CommentsAsk(c.mark));
+    a->id = c.mark;                    // finds the place again, wherever it has moved to by then
+    QueueSide(a);
+}
+
+// Gets what the open panel needs and does not have yet.
+static void FillSide() {
+    if (g_sideMode == SIDE_NONE) return;
+    AskWatch();
+    if (g_sideMode == SIDE_COMMENTS && g_watchHere && !g_commentsHere) AskComments(g_newest ? g_watch.newest : g_watch.top);
+}
+
+// Called every second. What the like buttons show is only asked for once the video runs, because
+// before that an old processor has enough to do. After an error it is up to the user to try again.
+static void SideTick() { if (g_started && g_playerView && g_sideError.empty()) AskWatch(); }
+
+// ---------------------------------------------------------------- like and dislike
+
+static bool NeedSignIn(const wchar_t* what) {
+    if (AccountSignedIn()) return false;
+    MessageBoxW(g_main, (Str(L"You need to be signed in to ") + what + L".\n\nPress Back, then Sign in at the top right.").c_str(),
+                L"TubeXPerience", MB_OK | MB_ICONINFORMATION);
+    return true;
+}
+
+static void SendRating() {
+    if (g_rateBusy || g_rateWanted == g_rated) return;
+    g_rateBusy = true;
+    SideAsk* a = NewSide(FETCH_RATE, RateAsk(ToUtf8(g_sideVideo), g_rateWanted));
+    a->rating = g_rateWanted;
+    QueueSide(a);
+}
+
+static void PressRating(Rating r) {
+    if (NeedSignIn(L"like or dislike videos") || g_sideVideo.empty()) { ShowRating(); return; }
+    g_rateTouched = true;
+    g_rateWanted = g_rateWanted == r ? RATE_NONE : r;
+    ShowRating();
+    // One at a time: two on their way at once could arrive in the wrong order.
+    SendRating();
+}
+
+static void OnRated(SideAsk* a, bool ok, const Str& why) {
+    Log(L"Rating: " + (ok ? Str(L"accepted") : why));
+    if (a->serial != g_sideSerial) return;
+    g_rateBusy = false;
+    if (ok) {
+        g_rated = a->rating;
+        if (g_rateWanted != g_rated) { SendRating(); return; }
+        Status(g_rated == RATE_LIKE ? L"You like this video." : g_rated == RATE_DISLIKE ? L"You dislike this video." :
+               L"Your rating was removed.");
+        return;
+    }
+    g_rateWanted = g_rated;
+    ShowRating();
+    Status(L"YouTube did not take the rating: " + why);
+}
+
+// ---------------------------------------------------------------- writing
+
+static void ShowWriting() {
+    bool reply = !g_replyTo.empty(), can = AccountSignedIn() && g_commentsHere;
+    Str s;
+    if (!g_writeNote.empty()) s = g_writeNote;
+    else if (!AccountSignedIn()) s = L"To write comments, press Back and sign in.";
+    else if (reply) s = L"Reply to " + g_replyName;
+    else {
+        Str name = Plain(FromUtf8(AccountChannel().name));
+        s = name.empty() ? Str(L"Add a comment") : L"Add a comment as " + name;
+    }
+    SetWindowTextW(g_writeText, s.c_str());
+    SetWindowTextW(g_send, g_writing ? L"Sending..." : reply ? L"Reply" : L"Comment");
+    EnableWindow(g_send, can && !g_writing);
+    EnableWindow(g_write, can && !g_writing);
+    ShowWindow(g_noReply, reply && !g_writing ? SW_SHOW : SW_HIDE);
+}
+
+static void ReplyTo(size_t i) {
+    const Comment& c = g_comments[i];
+    if (g_writing) return;
+    size_t dot = c.id.find('.');       // YouTube puts replies to replies under the comment itself
+    g_replyTo = c.id.substr(0, dot);
+    g_replyName = c.name;
+    g_writeNote.clear();
+    if (dot != std::string::npos && WindowText(g_write).empty() && !c.name.empty()) {
+        SetWindowTextW(g_write, (c.name + L" ").c_str());
+        SendMessageW(g_write, EM_SETSEL, c.name.size() + 1, c.name.size() + 1);
+    }
+    ShowWriting();
+    SetFocus(g_write);
+}
+
+static void CancelReply() {
+    g_replyTo.clear();
+    g_replyName.clear();
+    g_writeNote.clear();
+    ShowWriting();
+}
+
+static void SendComment() {
+    if (g_writing || !AccountSignedIn()) return;
+    Str typed = WindowText(g_write), text;
+    for (size_t i = 0; i < typed.size(); i++) if (typed[i] != L'\r') text += typed[i];
+    size_t a = text.find_first_not_of(L" \n\t"), b = text.find_last_not_of(L" \n\t");
+    if (a == Str::npos) { SetFocus(g_write); return; }
+    text = text.substr(a, b - a + 1);
+    g_writing = true;
+    g_writeNote = L"Sending...";
+    SideAsk* s = NewSide(FETCH_WRITE, WriteAsk(ToUtf8(g_sideVideo), g_replyTo, ToUtf8(text)));
+    s->id = g_replyTo;
+    s->text = text;
+    Log(g_replyTo.empty() ? L"Sending a comment" : L"Sending a reply");      // never what it says
+    ShowWriting();
+    QueueSide(s);
+    SetFocus(g_video);
+}
+
+static void OnWritten(SideAsk* a, Written w, const std::string& id, const Str& why) {
+    if (a->serial != g_sideSerial) {
+        Status(w == WRITTEN ? L"Your comment on the last video was posted." : L"Your comment on the last video was not confirmed by YouTube.");
+        return;
+    }
+    g_writing = false;
+    if (w == WRITE_REFUSED) g_writeNote = L"Not posted: " + (why.empty() ? Str(L"YouTube refused it") : why);
+    if (w == WRITE_UNSURE) g_writeNote = L"Not confirmed. Look under Newest first before you resend.";
+    if (w != WRITTEN) { Status(g_writeNote); ShowWriting(); return; }
+
+    // It is shown right away, because YouTube takes a while to list it.
+    Comment c;
+    c.id = id.empty() ? "?" : id;
+    Str name = Plain(FromUtf8(AccountChannel().name));
+    c.name = name.empty() ? Str(L"You") : name;
+    c.age = L"just now";
+    c.text = Rich(a->text);
+    c.photo = NewPicture(AccountChannel().photo);
+    size_t at = 0;
+    for (size_t i = 0; !a->id.empty() && i < g_comments.size(); i++)
+        if (g_comments[i].id == a->id) { c.depth = 1; at = i + 1; }
+    g_comments.insert(g_comments.begin() + at, c);
+    SetWindowTextW(g_write, L"");
+    g_replyTo.clear();
+    g_replyName.clear();
+    g_writeNote = c.depth ? L"Your reply was posted." : L"Your comment was posted.";
+    ShowWriting();
+    g_sideMeasured = 0;
+    if (!at) g_sideScroll = 0;
+    SideChanged();
+}
+
+// ---------------------------------------------------------------- liking comments
+
+static Comment* FindComment(const std::string& id) {
+    for (size_t i = 0; i < g_comments.size(); i++) if (g_comments[i].id == id) return &g_comments[i];
+    return NULL;
+}
+
+// Shows it as liked or not. YouTube shortens large numbers, so only small ones change.
+static void ShowCommentLike(Comment* c, bool like) {
+    if (c->liked == like) return;
+    c->liked = like;
+    if (c->likes.find_first_not_of(L"0123456789") == Str::npos) {
+        int n = _wtoi(c->likes.c_str()) + (like ? 1 : -1);
+        c->likes = n > 0 && n < 1000 ? Num(n) : n > 0 ? c->likes : Str();
+    }
+    InvalidateRect(g_sideList, NULL, FALSE);
+}
+
+static void PressCommentLike(size_t i) {
+    Comment& c = g_comments[i];
+    if (c.liking) return;
+    c.liking = true;
+    SideAsk* a = NewSide(FETCH_LIKE_KEY, LikeKeyAsk(c.mark));
+    a->id = c.id;
+    a->like = !c.liked;
+    ShowCommentLike(&c, a->like);
+    QueueSide(a);
+}
+
+static void OnCommentLiked(SideAsk* a, bool ok, const Str& why) {
+    Log(L"Like of a comment: " + (ok ? Str(L"accepted") : why));
+    if (a->serial != g_sideSerial) return;
+    Comment* c = FindComment(a->id);
+    if (c) c->liking = false;
+    if (ok) return;
+    if (c) ShowCommentLike(c, !a->like);
+    Status(L"YouTube did not take the like: " + why);
+}
+
+// ---------------------------------------------------------------- answers
+
+// A picture for all the places that show it: people often comment more than once.
+static void OnSidePicture(Fetch* f) {
+    std::vector<Picture*> all;
+    for (size_t i = 0; i < g_similar.size(); i++) all.push_back(&g_similar[i].thumb);
+    for (size_t i = 0; i < g_comments.size(); i++) all.push_back(&g_comments[i].photo);
+    all.push_back(&g_ownerPhoto);
+    for (size_t i = 0; i < all.size(); i++) {
+        if (all[i]->state != PIC_ASKED || all[i]->url != f->side->url) continue;
+        if (f->ok) { all[i]->data = f->body; all[i]->state = PIC_HERE; }
+        else all[i]->state = ++all[i]->tries < 2 ? PIC_NONE : PIC_FAILED;
+    }
+    InvalidateRect(g_sideList, NULL, FALSE);
+}
+
+static void AddSimilar(const std::string& json) {
+    static const char mark[] = "\"tileRenderer\":";
+    for (const char* p = json.c_str(); (p = strstr(p, mark)) != NULL && g_similar.size() < MOST_SIMILAR; ) {
+        p += sizeof mark - 1;
+        Video v;
+        if (!ReadTile(p, &v) || v.id == g_sideVideo) continue;
+        bool have = false;
+        for (size_t i = 0; i < g_similar.size(); i++) if (g_similar[i].id == v.id) have = true;
+        if (!have) g_similar.push_back(v);
+    }
+}
+
+// Emoji that are newer than our pictures are left out, and then there can be nothing left.
+static Str CommentRich(const Str& s) {
+    Str r = Rich(s + L"|");
+    r.erase(r.size() - 1);
+    return s.empty() || r.find_first_not_of(L" \n") != Str::npos ? r : Str(L"(emoji)");
+}
+
+static Comment MakeComment(const CommentText& t, int depth) {
+    Comment c;
+    c.id = t.id;
+    c.mark = t.mark;
+    c.name = Plain(FromUtf8(t.name));
+    c.age = FromUtf8(t.age);
+    c.likes = FromUtf8(t.likes);
+    if (c.likes == L"0") c.likes.clear();
+    c.text = CommentRich(FromUtf8(t.text));
+    c.badge = Plain(FromUtf8(t.badge));
+    c.replies = t.replies;
+    c.liked = t.liked;
+    c.depth = depth;
+    std::string url = t.photo;
+    size_t size = url.find("=s");
+    if (size != std::string::npos) url = url.substr(0, size) + "=s36-c-k-c0x00ffffff-no-rj";
+    c.photo = NewPicture(url);
+    return c;
+}
+
+static bool HaveComment(const std::string& id) {
+    for (size_t i = 0; i < g_comments.size(); i++) if (g_comments[i].id == id) return true;
+    return false;
+}
+
+static void OnReplies(SideAsk* a, const std::string& json) {
+    size_t at = 0;
+    while (at < g_comments.size() && !(g_comments[at].asked && g_comments[at].mark == a->id)) at++;
+    if (at == g_comments.size()) return;
+    std::vector<CommentText> all;
+    std::string next;
+    ReadComments(json, &all, &next);
+    Log(Num((int)all.size()) + L" replies");
+    Comment& c = g_comments[at];
+    int depth = c.id.empty() ? c.depth : c.depth + 1;
+    c.asked = false;
+    if (c.id.empty()) g_comments.erase(g_comments.begin() + at);      // the line that asked for more
+    else { c.open = true; at++; }
+    std::vector<Comment> add;
+    for (size_t i = 0; i < all.size(); i++) if (!HaveComment(all[i].id)) add.push_back(MakeComment(all[i], depth));
+    if (!next.empty() && !all.empty()) {
+        Comment more;
+        more.mark = next;
+        more.depth = depth;
+        add.push_back(more);
+    }
+    g_comments.insert(g_comments.begin() + at, add.begin(), add.end());
+}
+
+static void CloseReplies(size_t i) {
+    size_t end = i + 1;
+    while (end < g_comments.size() && g_comments[end].depth > g_comments[i].depth) FreePicture(&g_comments[end++].photo);
+    g_comments.erase(g_comments.begin() + i + 1, g_comments.begin() + end);
+    g_comments[i].open = false;
+    g_sideMeasured = 0;
+    SideChanged();
+}
+
+static void SideFailed(SideAsk* a, const Str& why) {
+    if (a->kind == FETCH_RATE) { OnRated(a, false, why); return; }
+    if (a->kind == FETCH_LIKE_KEY || a->kind == FETCH_COMMENT_LIKE) { OnCommentLiked(a, false, why); return; }
+    if (a->kind == FETCH_WRITE) { Log(L"The comment was not sent: " + why); OnWritten(a, WRITE_REFUSED, "", why); return; }
+    if (a->serial != g_sideSerial) return;
+    Log(L"No answer about the video: " + why);
+    g_sideError = L"YouTube did not answer: " + why;
+    if (a->kind == FETCH_WATCH) g_watchAsked = false;
+    if (a->kind == FETCH_SIMILAR) { g_similarMore.clear(); g_similarAsked = false; }
+    if (a->kind == FETCH_COMMENTS) { g_commentsMore.clear(); g_commentsAsked = false; }
+    if (a->kind == FETCH_REPLIES)
+        for (size_t i = 0; i < g_comments.size(); i++) if (g_comments[i].mark == a->id) g_comments[i].asked = false;
+    SideChanged();
+}
+
+static void OnSideAnswer(Fetch* f) {
+    SideAsk* a = f->side;
+    if (a->kind == FETCH_SIDE_PICTURE) { OnSidePicture(f); return; }
+    bool reads = a->kind < FETCH_RATE;
+    if (reads && a->serial != g_sideSerial) return;
+    // Once more, with a new key or from the other server. After a refusal nothing was written, and
+    // rating twice changes nothing, so that is safe. A comment without an answer is not repeated.
+    bool refused = f->status >= 400 && f->status < 500;
+    if (!f->ok && !a->second && ((refused && (f->status == 401 || !reads)) || a->kind == FETCH_RATE || a->kind >= FETCH_LIKE_KEY)) {
+        if (f->status == 401) TokenDrop();
+        if (!reads) Log(L"Not accepted (" + Num(f->status) + L"), asking the other server: " + FromUtf8(AnswerParts(f->body)));
+        SideAsk* again = new SideAsk(*a);
+        again->second = true;
+        QueueSide(again);
+        return;
+    }
+    if (a->kind == FETCH_WRITE) {
+        std::string id, reason;
+        Written w = ReadWritten(f->body, f->status, &id, &reason);
+        Log(Str(w == WRITTEN ? L"Posted" : w == WRITE_REFUSED ? L"Not posted" : L"No confirmation that it was posted") +
+            L" (" + Num(f->status) + L"): " + FromUtf8(AnswerParts(f->body)));
+        OnWritten(a, w, id, FromUtf8(reason));
+        return;
+    }
+    if (a->kind == FETCH_RATE) { OnRated(a, f->ok, FromUtf8(f->error)); return; }
+    if (a->kind == FETCH_LIKE_KEY) {
+        std::string key = f->ok ? ReadLikeKey(f->body, a->like) : "";
+        if (key.empty()) {
+            if (f->ok) Log(L"No key to like it with: " + FromUtf8(JsonShape(f->body)));
+            OnCommentLiked(a, false, f->ok ? Str(L"it offers no like for this comment") : FromUtf8(f->error));
+            return;
+        }
+        SideAsk* next = new SideAsk(*a);
+        next->kind = FETCH_COMMENT_LIKE;
+        next->ask = CommentLikeAsk(key);
+        next->second = false;
+        QueueSide(next);
+        return;
+    }
+    if (a->kind == FETCH_COMMENT_LIKE) {
+        bool ok = f->ok && ReadCommentLiked(f->body);
+        if (!ok) Log(L"The answer: " + FromUtf8(AnswerParts(f->body)));
+        OnCommentLiked(a, ok, f->ok ? Str(L"it was refused") : FromUtf8(f->error));
+        return;
+    }
+
+    bool good = f->ok;
+    Str size = L", " + Num((int)f->body.size() / 1024) + L" KB";
+    if (good && a->kind == FETCH_WATCH) {
+        AddSimilar(f->body);
+        g_watch = ReadWatch(f->body);
+        good = !g_similar.empty() || !g_watch.top.empty() || !g_watch.title.empty();
+        if (good) {
+            g_watchHere = true;
+            FillInfo();
+            g_similarMore = g_watch.more;
+            g_rated = g_watch.rating;
+            if (!g_rateTouched) g_rateWanted = g_rated;
+            ShowRating();
+            Log(Num((int)g_similar.size()) + L" similar videos" + (g_watch.top.empty() ? L", no comments" : L", has comments") +
+                (g_watch.title.empty() ? L", no description" : L"") + size);
+        }
+    } else if (good && a->kind == FETCH_SIMILAR) {
+        size_t before = g_similar.size();
+        AddSimilar(f->body);
+        g_similarMore = g_similar.size() > before ? ReadSimilarMore(f->body) : "";
+        g_similarAsked = false;
+        Log(Num((int)(g_similar.size() - before)) + L" more similar videos" + size);
+    } else if (good && a->kind == FETCH_COMMENTS) {
+        std::vector<CommentText> all;
+        std::string next;
+        good = ReadComments(f->body, &all, &next);
+        if (good) {
+            for (size_t i = 0; i < all.size(); i++) if (!HaveComment(all[i].id)) g_comments.push_back(MakeComment(all[i], 0));
+            g_commentsMore = all.empty() ? "" : next;
+            g_commentsHere = true;
+            g_commentsAsked = false;
+            Log(Num((int)all.size()) + L" comments" + size);
+        }
+    } else if (good) OnReplies(a, f->body);
+    if (!good) {
+        if (f->ok) Log(L"An unexpected answer: " + FromUtf8(JsonShape(f->body)));
+        if (!a->second) {
+            SideAsk* again = new SideAsk(*a);
+            again->second = true;
+            QueueSide(again);
+            return;
+        }
+        SideFailed(a, f->ok ? Str(L"it sent something unexpected") : FromUtf8(f->error));
+        return;
+    }
+    g_sideMeasured = 0;
+    FillSide();
+    SideChanged();
+}
+
+static void OnSide(Fetch* f) {
+    OnSideAnswer(f);
+    delete f->side;
+    delete f;
+}
+
+// ---------------------------------------------------------------- the panel
+
+static int SideWidth() { RECT rc; GetClientRect(g_sideList, &rc); return rc.right; }
+
+static bool WithReply(const Comment& c) { return AccountSignedIn() && c.id != "?"; }
+static bool WithLike(const Comment& c) { return AccountSignedIn() && !c.id.empty() && !c.mark.empty(); }
+
+struct CommentParts { RECT photo, name, text, more, likes, like, reply, replies; };
+static Str RepliesText(const Comment& c) {
+    if (c.asked) return L"Loading...";
+    if (c.id.empty()) return L"Show more replies";
+    if (c.open) return L"Hide replies";
+    return c.replies == 1 ? Str(L"1 reply") : c.replies > 1 ? Num(c.replies) + L" replies" : Str(L"Replies");
+}
+
+static bool HasReplies(const Comment& c) { return c.id.empty() || c.open || (c.replies > 0 && !c.mark.empty()); }
+
+// Emoji are a little higher than a line of small text.
+static int CommentLine(const Comment& c) { return g_textH < EMOJI_LINE && HasEmoji(c.text) ? (int)EMOJI_LINE : g_textH; }
+
+// Where the parts of a comment are, counted from its top left corner. Needs the lines to be counted.
+static CommentParts PartsOf(HDC dc, const Comment& c, int w) {
+    CommentParts p;
+    ZeroMemory(&p, sizeof p);
+    int a = c.depth ? (int)SMALL_AVATAR : (int)AVATAR, x = 8 + (c.depth ? 44 + (c.depth - 1) * 16 : 0), y = 8;
+    if (c.depth > 3) x = 8 + 44 + 32;
+    SetRect(&p.photo, x, y, x + a, y + a);
+    x += a + 10;
+    int right = w - 8;
+    SIZE s;
+    SelectObject(dc, g_font);
+    if (!c.id.empty()) {
+        if (!c.badge.empty()) y += g_lineH;
+        SetRect(&p.name, x, y, right, y + g_lineH);
+        y += g_lineH + 2;
+        int lines = !c.whole && c.lines > SHORT_LINES + 1 ? SHORT_LINES : c.lines;
+        SetRect(&p.text, x, y, right, y + lines * CommentLine(c));
+        y += lines * CommentLine(c) + 3;
+        if (lines < c.lines) {
+            SetRect(&p.more, x, y, x + 80, y + g_lineH);
+            y += g_lineH + 2;
+        }
+    } else SetRect(&p.photo, 0, 0, 0, 0);
+    int at = x;
+    if (!c.likes.empty()) {
+        Str t = c.likes + (c.likes == L"1" ? L" like" : L" likes");
+        GetTextExtentPoint32W(dc, t.c_str(), (int)t.size(), &s);
+        SetRect(&p.likes, at, y, at + s.cx, y + g_lineH);
+        at += s.cx + 14;
+    }
+    SelectObject(dc, g_bold);
+    if (WithLike(c)) {
+        GetTextExtentPoint32W(dc, L"Liked", 5, &s);
+        SetRect(&p.like, at, y, at + s.cx, y + g_lineH);
+        if (!c.liked) GetTextExtentPoint32W(dc, L"Like", 4, &s);
+        at += s.cx + 14;
+    }
+    if (!c.id.empty() && WithReply(c)) {
+        GetTextExtentPoint32W(dc, L"Reply", 5, &s);
+        SetRect(&p.reply, at, y, at + s.cx, y + g_lineH);
+        at += s.cx + 14;
+    }
+    if (HasReplies(c)) {
+        Str t = RepliesText(c);
+        GetTextExtentPoint32W(dc, t.c_str(), (int)t.size(), &s);
+        SetRect(&p.replies, at, y, at + s.cx, y + g_lineH);
+    }
+    return p;
+}
+
+static int PartsBottom(const CommentParts& p) {
+    int b = p.photo.bottom;
+    const RECT* r[] = { &p.text, &p.more, &p.likes, &p.like, &p.reply, &p.replies };
+    for (int i = 0; i < 6; i++) if (r[i]->bottom > b) b = r[i]->bottom;
+    return b + 8;
+}
+
+// Works out how high everything is. The texts are only measured again if the width has changed.
+static void MeasureSide() {
+    static int measuredWidth;
+    int w = SideWidth();
+    if (g_sideMode == SIDE_SIMILAR) { g_sideAll = 8 + (int)g_similar.size() * (SIDE_THUMB_H + 10); return; }
+    if (g_sideMode == SIDE_INFO) { g_sideAll = MeasureInfo(w); return; }
+    if (g_sideMode != SIDE_COMMENTS || w < 100) { g_sideAll = 0; return; }
+    if (g_sideMeasured && measuredWidth == w) return;
+    HDC dc = GetDC(g_sideList);
+    int state = SaveDC(dc), y = 0;
+    SelectObject(dc, g_font);
+    for (size_t i = 0; i < g_comments.size(); i++) {
+        Comment& c = g_comments[i];
+        if (!c.id.empty() && (!c.lines || measuredWidth != w)) {
+            CommentParts p = PartsOf(dc, c, w);
+            RECT r = { 0, 0, p.name.right - p.name.left, 0 };
+            SelectObject(dc, g_font);
+            g_textH = TextHeight(dc);
+            int line = CommentLine(c);
+            if (HasEmoji(c.text)) DrawRich(dc, c.text, &r, DT_WORDBREAK | DT_CALCRECT, line);
+            else DrawTextW(dc, c.text.c_str(), -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL | DT_CALCRECT);
+            c.lines = (r.bottom + line - 1) / line;
+            if (c.lines < 1) c.lines = 1;
+        }
+        c.y = y;
+        c.h = PartsBottom(PartsOf(dc, c, w));
+        y += c.h;
+    }
+    RestoreDC(dc, state);
+    ReleaseDC(g_sideList, dc);
+    g_sideAll = y;
+    measuredWidth = w;
+    g_sideMeasured = 1;
+}
+
+static void WantSidePicture(Picture* p) {
+    size_t slash = p->url.find('/', 8);
+    if (p->state != PIC_NONE) return;
+    if (p->url.compare(0, 8, "https://") != 0 || slash == std::string::npos) { p->state = PIC_FAILED; return; }
+    p->state = PIC_ASKED;
+    // Someone who comments twice needs one picture only.
+    for (size_t i = 0; i < g_comments.size(); i++) {
+        Picture* o = &g_comments[i].photo;
+        if (o == p || o->url != p->url) continue;
+        if (o->state == PIC_ASKED) return;
+        if (o->state == PIC_HERE) { p->data = o->data; p->state = PIC_HERE; return; }
+    }
+    SideAsk* a = NewSide(FETCH_SIDE_PICTURE, VideoAsk());
+    a->url = p->url;
+    Fetch* f = new Fetch;
+    f->kind = FETCH_SIDE_PICTURE;
+    f->list = g_sideSerial;
+    f->item = 0;
+    f->host = p->url.substr(8, slash - 8);
+    f->path = p->url.substr(slash);
+    f->side = a;
+    Ask(f, false);
+}
+
+// Fetches what is on screen or just below, and lets go of unpacked pictures that are far away.
+static void WantSide() {
+    if (g_sideMode == SIDE_NONE || !g_playerView) return;
+    DropSidePictures();
+    RECT rc;
+    GetClientRect(g_sideList, &rc);
+    int top = g_sideScroll, bottom = g_sideScroll + rc.bottom;
+    if (g_sideMode == SIDE_SIMILAR) {
+        for (size_t i = 0; i < g_similar.size(); i++) {
+            int y = 8 + (int)i * (SIDE_THUMB_H + 10);
+            if (y + SIDE_THUMB_H < top - rc.bottom || y > bottom + rc.bottom) FreePicture(&g_similar[i].thumb);
+            if (y + SIDE_THUMB_H >= top && y < bottom + 120) WantSidePicture(&g_similar[i].thumb);
+        }
+        if (bottom + 200 > g_sideAll && !g_similarMore.empty() && !g_similarAsked && g_similar.size() < MOST_SIMILAR) {
+            g_similarAsked = true;
+            QueueSide(NewSide(FETCH_SIMILAR, SimilarAsk(g_similarMore)));
+        }
+        return;
+    }
+    if (g_sideMode == SIDE_INFO) { if (g_watchHere) WantSidePicture(&g_ownerPhoto); return; }
+    for (size_t i = 0; i < g_comments.size(); i++) {
+        Comment& c = g_comments[i];
+        if (c.y + c.h < top - rc.bottom || c.y > bottom + rc.bottom) FreePicture(&c.photo);
+        if (c.y + c.h >= top && c.y < bottom + 120 && !c.id.empty()) WantSidePicture(&c.photo);
+    }
+    if (bottom + 200 > g_sideAll && !g_commentsMore.empty() && g_comments.size() < MOST_COMMENTS) AskComments(g_commentsMore);
+}
+
+static void ScrollSide(int y);
+static Glide g_sideGlide = { ScrollSide, &g_sideScroll, false, 0, 0, 0, 0, 0 };
+
+static void ScrollSide(int y) {
+    RECT rc;
+    GetClientRect(g_sideList, &rc);
+    int all = g_sideAll + 44;          // room for the last line, which says what is going on
+    if (y > all - rc.bottom) y = all - rc.bottom;
+    if (y < 0) y = 0;
+    SCROLLINFO si;
+    ZeroMemory(&si, sizeof si);
+    si.cbSize = sizeof si;
+    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL;
+    si.nMax = all - 1;
+    si.nPage = rc.bottom;
+    si.nPos = y;
+    if (BarDue(&g_sideGlide, y, all, rc.bottom)) SetScrollInfo(g_sideList, SB_VERT, &si, TRUE);
+    int d = g_sideScroll - y;
+    g_sideScroll = y;
+    if (d) ScrollWindowEx(g_sideList, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
+    // On the way it is enough to ask for pictures now and then.
+    if (!g_sideGlide.on || y / 60 != (y + d) / 60) WantSide();
+    if (d) UpdateWindow(g_sideList);
+}
+
+// Moves the panel from where it is, or is on its way to. Half as many steps as the start page makes,
+// because the video needs the processor too.
+static void SideBy(int d) {
+    RECT rc;
+    GetClientRect(g_sideList, &rc);
+    GlideTo(g_sideList, &g_sideGlide, GlideEnd(g_sideGlide) + d, g_sideAll + 44 - rc.bottom, 30);
+}
+
+// The contents, the width or the kind of the panel are new.
+static void SideChanged() {
+    if (!g_side || g_sideMode == SIDE_NONE) return;
+    Str title = g_sideMode == SIDE_SIMILAR ? L"Similar videos" : g_sideMode == SIDE_INFO ? L"About this video" : L"Comments";
+    if (g_sideMode == SIDE_COMMENTS && !g_watch.count.empty()) title += L"  (" + FromUtf8(g_watch.count) + L")";
+    SetWindowTextW(g_sideTitle, title.c_str());
+    EnableWindow(g_sort, !g_watch.newest.empty() && !g_commentsAsked);
+    ShowWriting();
+    MeasureSide();
+    ScrollSide(g_sideScroll);
+    InvalidateRect(g_sideList, NULL, FALSE);
+}
+
+static void LayoutSide(int x, int y, int w, int h) {
+    bool comments = g_sideMode == SIDE_COMMENTS;
+    MoveWindow(g_side, x, y, w, h, TRUE);
+    MoveWindow(g_sideTitle, 10, 9, w - (comments ? 154 : 50), 18, TRUE);
+    MoveWindow(g_sort, w - 140, 5, 102, 23, TRUE);
+    MoveWindow(g_sideClose, w - 32, 5, 24, 23, TRUE);
+    int top = SIDE_HEAD;
+    if (comments) {
+        MoveWindow(g_writeText, 10, top + 2, w - 20, 16, TRUE);
+        MoveWindow(g_write, 8, top + 20, w - 16, 50, TRUE);
+        MoveWindow(g_send, w - 100, top + 74, 92, 23, TRUE);
+        MoveWindow(g_noReply, w - 184, top + 74, 80, 23, TRUE);
+        top += 102;
+    }
+    HWND c[] = { g_writeText, g_write, g_send, g_sort };
+    for (int i = 0; i < 4; i++) ShowWindow(c[i], comments ? SW_SHOW : SW_HIDE);
+    if (!comments) ShowWindow(g_noReply, SW_HIDE);
+    MoveWindow(g_sideList, 0, top, w, h - top, TRUE);
+}
+
+static void OpenSide(int mode) {
+    if (g_sideMode == mode) mode = SIDE_NONE;
+    g_sideMode = mode;
+    SendMessageW(g_similarButton, BM_SETCHECK, mode == SIDE_SIMILAR ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g_commentsButton, BM_SETCHECK, mode == SIDE_COMMENTS ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g_infoButton, BM_SETCHECK, mode == SIDE_INFO ? BST_CHECKED : BST_UNCHECKED, 0);
+    g_sideScroll = 0;
+    g_sideMeasured = 0;
+    if (mode == SIDE_NONE) {
+        FreePicture(&g_ownerPhoto);
+        DropSidePictures();
+        for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
+        for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
+    }
+    FillSide();
+    Layout();
+    SideChanged();
+    if (g_playerView) {
+        SetFocus(g_video);
+        SetTimer(g_main, TIMER_REDRAW, 700, NULL);   // MPlayer needs a moment to follow the new size
+    }
+}
+
+static void PressSort() {
+    if (g_commentsAsked || g_watch.newest.empty()) return;
+    g_newest = !g_newest;
+    SendMessageW(g_sort, BM_SETCHECK, g_newest ? BST_CHECKED : BST_UNCHECKED, 0);
+    ClearComments();
+    g_sideScroll = 0;
+    g_sideMeasured = 0;
+    FillSide();
+    SideChanged();
+}
+
+// What is said below the last entry, or instead of the entries.
+static Str SideNote() {
+    if (!g_sideError.empty()) return g_sideError + L"  Click here to try again.";
+    if (g_sideMode == SIDE_SIMILAR) {
+        if (!g_watchHere || g_similarAsked) return L"Loading...";
+        return g_similar.empty() ? Str(L"YouTube has no similar videos for this one.") : Str();
+    }
+    if (g_sideMode == SIDE_INFO) {
+        if (!g_watchHere) return L"Loading...";
+        return g_watch.description.empty() ? Str(L"This video has no description.") : Str();
+    }
+    if (g_watchHere && g_watch.top.empty()) return L"This video has no comments, or they are turned off.";
+    if (!g_commentsHere || g_commentsAsked) return L"Loading...";
+    return g_comments.empty() ? Str(L"No comments yet.") : Str();
+}
+
+static void DrawSimilar(HDC dc, HDC mem, int i, int y, int w) {
+    Video& v = g_similar[i];
+    DrawPicture(dc, mem, &v.thumb, 8, y, SIDE_THUMB_W, SIDE_THUMB_H, 6);
+    DrawLength(dc, v.duration, 8 + SIDE_THUMB_W, y + SIDE_THUMB_H);
+    int x = 8 + SIDE_THUMB_W + 8, room = w - x - 6;
+    SetTextColor(dc, RGB(15, 15, 15));
+    SelectObject(dc, g_bold);
+    int lines = (WrappedHeight(dc, v.title, room) + g_lineH - 2) / (g_lineH - 1);
+    lines = lines < 1 ? 1 : lines > 3 ? 3 : lines;
+    Text(dc, v.title, x, y, room, lines * g_lineH, DT_WORDBREAK | DT_EDITCONTROL);
+    y += lines * g_lineH + 2;
+    SelectObject(dc, g_font);
+    SetTextColor(dc, RGB(96, 96, 96));
+    Text(dc, v.channel, x, y, room, g_lineH, DT_SINGLELINE);
+    Text(dc, v.views, x, y + g_lineH, room, g_lineH, DT_SINGLELINE);
+    Text(dc, v.age, x, y + 2 * g_lineH, room, g_lineH, DT_SINGLELINE);
+}
+
+static void DrawPart(HDC dc, const Str& s, const RECT& r, HFONT font, COLORREF color, UINT flags = DT_SINGLELINE) {
+    SelectObject(dc, font);
+    SetTextColor(dc, color);
+    Text(dc, s, r.left, r.top, r.right - r.left, r.bottom - r.top, flags);
+}
+
+static void DrawComment(HDC dc, HDC mem, Comment& c, int y, int w) {
+    CommentParts p = PartsOf(dc, c, w);
+    RECT* all[] = { &p.photo, &p.name, &p.text, &p.more, &p.likes, &p.like, &p.reply, &p.replies };
+    for (int i = 0; i < 8; i++) OffsetRect(all[i], 0, y);
+    COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96), link = RGB(6, 95, 212);
+    if (!c.id.empty()) {
+        int a = p.photo.right - p.photo.left;
+        DrawPicture(dc, mem, &c.photo, p.photo.left, p.photo.top, a, a, a / 2);
+        if (!c.badge.empty()) {
+            RECT b = p.name;
+            OffsetRect(&b, 0, -g_lineH);
+            DrawPart(dc, c.badge, b, g_font, grey);
+        }
+        SelectObject(dc, g_font);
+        SIZE age, name;
+        GetTextExtentPoint32W(dc, c.age.c_str(), (int)c.age.size(), &age);
+        SelectObject(dc, g_bold);
+        GetTextExtentPoint32W(dc, c.name.c_str(), (int)c.name.size(), &name);
+        RECT n = p.name;
+        if (n.left + name.cx + 8 + age.cx < n.right) n.right = n.left + name.cx + 2; else n.right -= age.cx + 8;
+        DrawPart(dc, c.name, n, g_bold, dark);
+        n.left = n.right + 6;
+        n.right = p.name.right;
+        DrawPart(dc, c.age, n, g_font, grey);
+        // Every line must be drawn at the height that it was given room for.
+        SelectObject(dc, g_font);
+        SetTextColor(dc, dark);
+        RECT t = p.text;
+        if (HasEmoji(c.text)) {
+            SaveDC(dc);                // a shortened text ends with the last line that has room
+            IntersectClipRect(dc, t.left, t.top, t.right, t.bottom);
+            DrawRich(dc, c.text, &t, DT_WORDBREAK, CommentLine(c));
+            RestoreDC(dc, -1);
+        } else DrawTextW(dc, c.text.c_str(), -1, &t, DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
+        if (p.more.bottom > p.more.top) DrawPart(dc, L"Read more", p.more, g_bold, grey);
+        if (!c.likes.empty()) DrawPart(dc, c.likes + (c.likes == L"1" ? L" like" : L" likes"), p.likes, g_font, grey);
+        if (p.like.right) DrawPart(dc, c.liked ? L"Liked" : L"Like", p.like, g_bold, c.liked ? link : grey);
+        if (p.reply.right) DrawPart(dc, L"Reply", p.reply, g_bold, grey);
+    }
+    if (p.replies.right) DrawPart(dc, RepliesText(c), p.replies, g_bold, link);
+}
+
+static void PaintSide() {
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(g_sideList, &ps);
+    RECT& c = ps.rcPaint;
+    int w = c.right - c.left, h = c.bottom - c.top, width = SideWidth();
+    if (w > 0 && h > 0) {
+        HDC back = CreateCompatibleDC(dc), mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
+        int state = SaveDC(back);
+        SelectObject(back, bmp);
+        PatBlt(back, 0, 0, w, h, WHITENESS);
+        SetWindowOrgEx(back, c.left, c.top, NULL);
+        SetBkMode(back, TRANSPARENT);
+        if (g_sideMode == SIDE_SIMILAR) {
+            for (int i = 0; i < (int)g_similar.size(); i++) {
+                int y = 8 + i * (SIDE_THUMB_H + 10) - g_sideScroll;
+                if (y < c.bottom && y + SIDE_THUMB_H + 10 > c.top) DrawSimilar(back, mem, i, y, width);
+            }
+        } else if (g_sideMode == SIDE_INFO) DrawInfo(back, mem, width, c);
+        else for (size_t i = 0; i < g_comments.size(); i++) {
+            Comment& k = g_comments[i];
+            int y = k.y - g_sideScroll;
+            if (y < c.bottom && y + k.h > c.top) DrawComment(back, mem, k, y, width);
+        }
+        Str note = SideNote();
+        SelectObject(back, g_font);
+        SetTextColor(back, RGB(96, 96, 96));
+        Text(back, note, 10, g_sideAll - g_sideScroll + 6, width - 20, 60, DT_WORDBREAK);
+        BitBlt(dc, c.left, c.top, w, h, back, c.left, c.top, SRCCOPY);
+        RestoreDC(back, state);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        DeleteDC(back);
+    }
+    EndPaint(g_sideList, &ps);
+}
+
+// Finds what is at a point, and does what a click there does if press is set. False if nothing is there.
+static bool SideAt(int x, int y, bool press) {
+    y += g_sideScroll;
+    if (y >= g_sideAll) {
+        if (g_sideError.empty()) return false;
+        if (press) {
+            g_sideError.clear();
+            if (g_sideMode == SIDE_SIMILAR && g_watchHere) g_similarMore = g_watch.more;
+            if (g_sideMode == SIDE_COMMENTS && g_commentsHere) { ClearComments(); g_sideMeasured = 0; }
+            FillSide();
+            SideChanged();
+        }
+        return true;
+    }
+    if (g_sideMode == SIDE_INFO) return InfoAt(x, y, press);
+    if (g_sideMode == SIDE_SIMILAR) {
+        int row = SIDE_THUMB_H + 10, i = (y - 8) / row;
+        if (y < 8 || i >= (int)g_similar.size() || (y - 8) % row >= SIDE_THUMB_H) return false;
+        if (press) {
+            Str id = g_similar[i].id, title = g_similar[i].title;      // the list is emptied by playing
+            Play(id, title);
+        }
+        return true;
+    }
+    for (size_t i = 0; i < g_comments.size(); i++) {
+        Comment& c = g_comments[i];
+        if (y < c.y || y >= c.y + c.h) continue;
+        HDC dc = GetDC(g_sideList);
+        int state = SaveDC(dc);
+        CommentParts p = PartsOf(dc, c, SideWidth());
+        SIZE nameWidth;
+        SelectObject(dc, g_bold);
+        GetTextExtentPoint32W(dc, c.name.c_str(), (int)c.name.size(), &nameWidth);
+        RestoreDC(dc, state);
+        ReleaseDC(g_sideList, dc);
+        POINT at = { x, y - c.y };
+        // The name is all that YouTube says about who wrote it.
+        RECT name = p.name;
+        if (name.left + nameWidth.cx < name.right) name.right = name.left + nameWidth.cx;
+        if (c.name.size() > 1 && c.name[0] == L'@' && (PtInRect(&p.photo, at) || PtInRect(&name, at))) {
+            if (press) OpenChannelByHandle(c.name);
+            return true;
+        }
+        if (PtInRect(&p.more, at)) {
+            if (press) { c.whole = true; g_sideMeasured = 0; SideChanged(); }
+            return true;
+        }
+        if (PtInRect(&p.like, at)) { if (press) PressCommentLike(i); return true; }
+        if (PtInRect(&p.reply, at)) { if (press) ReplyTo(i); return true; }
+        if (PtInRect(&p.replies, at)) {
+            if (press && c.open) CloseReplies(i);
+            else if (press) { AskReplies(i); InvalidateRect(g_sideList, NULL, FALSE); }
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (!g_sideList) return DefWindowProcW(h, m, wp, lp);
+    RECT rc;
+    GetClientRect(h, &rc);
+    switch (m) {
+    case WM_PAINT: PaintSide(); return 0;
+    case WM_ERASEBKGND: return 1;
+    case WM_SIZE: SideChanged(); return 0;
+    case WM_TIMER:
+        if (wp == TIMER_GLIDE) GlideStep(h, &g_sideGlide);
+        return 0;
+    case WM_VSCROLL: {
+        SCROLLINFO si;
+        ZeroMemory(&si, sizeof si);
+        si.cbSize = sizeof si;
+        si.fMask = SIF_TRACKPOS;
+        GetScrollInfo(h, SB_VERT, &si);
+        switch (LOWORD(wp)) {
+        case SB_LINEUP: SideBy(-40); break;
+        case SB_LINEDOWN: SideBy(40); break;
+        case SB_PAGEUP: SideBy(40 - rc.bottom); break;
+        case SB_PAGEDOWN: SideBy(rc.bottom - 40); break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: ScrollSide(si.nTrackPos); break;
+        }
+        return 0; }
+    case WM_MOUSEWHEEL:
+        g_sideWheel += GET_WHEEL_DELTA_WPARAM(wp);
+        SideBy(-(g_sideWheel / WHEEL_DELTA * 90));
+        g_sideWheel %= WHEEL_DELTA;
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(h, &p);
+            SetCursor(LoadCursorW(NULL, (LPCWSTR)(SideAt(p.x, p.y, false) ? IDC_HAND : IDC_ARROW)));
+            return TRUE;
+        }
+        break;
+    case WM_CONTEXTMENU: {
+        POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }, c = p;
+        ScreenToClient(h, &c);
+        int row = SIDE_THUMB_H + 10, y = c.y + g_sideScroll - 8, i = y / row;
+        if (lp != -1 && g_sideMode == SIDE_SIMILAR && y >= 0 && i < (int)g_similar.size() && y % row < SIDE_THUMB_H)
+            VideoMenu(g_similar[i], p);
+        return 0; }
+    case WM_LBUTTONDOWN:
+        SetFocus(g_video);             // so that the keys go on working for the video
+        SideAt(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), true);
+        return 0;
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+static LRESULT CALLBACK SideProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_COMMAND || m == WM_DRAWITEM) return SendMessageW(g_main, m, wp, lp);
+    if (m == WM_CTLCOLORSTATIC && (HWND)lp != g_write) {
+        SetBkColor((HDC)wp, RGB(255, 255, 255));
+        return (LRESULT)GetStockObject(WHITE_BRUSH);
+    }
+    return DefWindowProcW(h, m, wp, lp);
+}
+
+static bool SideCommand(int id) {
+    switch (id) {
+    case IDC_LIKE: PressRating(RATE_LIKE); break;
+    case IDC_DISLIKE: PressRating(RATE_DISLIKE); break;
+    case IDC_SIMILAR: OpenSide(SIDE_SIMILAR); return true;
+    case IDC_COMMENTS: OpenSide(SIDE_COMMENTS); return true;
+    case IDC_ABOUT: OpenSide(SIDE_INFO); return true;
+    case IDC_SIDECLOSE: OpenSide(SIDE_NONE); return true;
+    case IDC_SORT: PressSort(); break;
+    case IDC_SEND: SendComment(); return true;
+    case IDC_NOREPLY: CancelReply(); return true;
+    default: return false;
+    }
+    SetFocus(g_video);
+    return true;
+}
+
+// The wheel scrolls the panel when the pointer is on it.
+static bool SideWheel(const MSG& msg) {
+    if (!g_playerView || g_sideMode == SIDE_NONE) return false;
+    POINT p = { GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) };
+    HWND at = WindowFromPoint(p);
+    if (at == g_write || (at != g_side && !IsChild(g_side, at))) return false;
+    SendMessageW(g_sideList, WM_MOUSEWHEEL, msg.wParam, msg.lParam);
+    return true;
+}
+
+static HWND SideChild(const wchar_t* cls, const wchar_t* text, DWORD style, int id, DWORD ex = 0) {
+    HWND h = CreateWindowExW(ex, cls, text, WS_CHILD | WS_CLIPSIBLINGS | style, 0, 0, 10, 10, g_side,
+                             (HMENU)(INT_PTR)id, g_inst, NULL);
+    SendMessageW(h, WM_SETFONT, (WPARAM)g_font, FALSE);
+    return h;
+}
+
+static void CreateSide() {
+    WNDCLASSW wc;
+    ZeroMemory(&wc, sizeof wc);
+    wc.hInstance = g_inst;
+    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    wc.lpfnWndProc = SideProc;
+    wc.lpszClassName = L"TxpSide";
+    wc.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
+    RegisterClassW(&wc);
+    wc.lpfnWndProc = SideListProc;
+    wc.lpszClassName = L"TxpSideList";
+    wc.hbrBackground = NULL;
+    RegisterClassW(&wc);
+
+    DWORD push = BS_CHECKBOX | BS_PUSHLIKE | WS_TABSTOP;
+    g_like = Child(L"BUTTON", L"Like", push, IDC_LIKE);
+    g_dislike = Child(L"BUTTON", L"Dislike", push, IDC_DISLIKE);
+    g_similarButton = Child(L"BUTTON", L"Similar videos", push, IDC_SIMILAR);
+    g_commentsButton = Child(L"BUTTON", L"Comments", push, IDC_COMMENTS);
+    g_infoButton = Child(L"BUTTON", L"Info", push, IDC_ABOUT);
+    g_side = Child(L"TxpSide", L"", WS_CLIPCHILDREN, 0, WS_EX_CONTROLPARENT);
+    g_sideTitle = SideChild(L"STATIC", L"", WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_NOPREFIX, 0);
+    SendMessageW(g_sideTitle, WM_SETFONT, (WPARAM)g_bold, FALSE);
+    g_sort = SideChild(L"BUTTON", L"Newest first", push, IDC_SORT);
+    g_sideClose = SideChild(L"BUTTON", L"X", WS_VISIBLE | WS_TABSTOP, IDC_SIDECLOSE);
+    g_writeText = SideChild(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS | SS_NOPREFIX, 0);
+    g_write = SideChild(L"EDIT", L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, IDC_WRITE, WS_EX_CLIENTEDGE);
+    SendMessageW(g_write, EM_LIMITTEXT, 9000, 0);
+    g_noReply = SideChild(L"BUTTON", L"Cancel", WS_TABSTOP, IDC_NOREPLY);
+    g_send = SideChild(L"BUTTON", L"Comment", WS_TABSTOP, IDC_SEND);
+    g_sideList = SideChild(L"TxpSideList", L"", WS_VISIBLE | WS_VSCROLL, 0);
+}

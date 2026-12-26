@@ -1,0 +1,11 @@
+# Built files
+*.exe
+*.o
+*.zip
+
+# What the program leaves next to itself. Logs name the PC and hold search words.
+logs/
+*.log
+account.dat
+channel-pictures.txt
+yt-dlp_x86_winXP/

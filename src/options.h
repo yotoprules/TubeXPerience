@@ -1,0 +1,234 @@
+// The settings that have a place in the options window, and the window. Included once, by main.cpp.
+//
+// A new setting is one line in OPTIONS. It is kept in TubeXPerience.ini, where Ini() and OptionOn()
+// read it. If something has to happen when it changes, that goes into ApplyOptions().
+
+struct Choice { const wchar_t *value, *text; };
+struct Option {
+    const wchar_t *section, *key, *normal, *text;
+    const Choice* choices;             // ends with an empty one. NULL: a check box, kept as 1 or 0
+};
+
+static const Choice RESOLUTIONS[] = {
+    { L"144p", L"144p" }, { L"240p", L"240p" }, { L"360p", L"360p" }, { L"480p", L"480p" }, { L"720p", L"720p" },
+    { L"720p60", L"720p, 60 fps" }, { L"1080p", L"1080p" }, { L"1080p60", L"1080p, 60 fps" }, { NULL, NULL } };
+static const Choice SOUNDS[] = {
+    { L"251,234,233", L"Opus (best sound)" }, { L"234,233", L"AAC" },
+    { L"233,234", L"AAC, low quality (less data)" }, { NULL, NULL } };
+
+// No key: the title of a group. No section: a line of text.
+static const Option OPTIONS[] = {
+    { NULL, NULL, NULL, L"Video and sound", NULL },
+    { L"Playback", L"Resolution", L"480p", L"Default resolution:", RESOLUTIONS },
+    { L"Playback", L"RememberResolution", L"1", L"Make the resolution I pick during a video the default", NULL },
+    { L"Playback", L"Audio", L"251,234,233", L"Sound codec:", SOUNDS },
+    { L"Playback", L"Avoid60fps", L"1", L"Avoid 60 fps, for slow PCs", NULL },
+    { L"Playback", L"FastPicture", L"1", L"Faster H.264 decoding, slightly less clean picture", NULL },
+    { NULL, NULL, NULL, L"Window", NULL },
+    { L"Window", L"SmoothScrolling", L"0", L"Smooth scrolling", NULL },
+    { L"Window", L"NavigationSound", L"1", L"Play the Windows \"Start Navigation\" sound", NULL },
+    { NULL, NULL, NULL, L"Extras", NULL },
+    { L"Extras", L"SkipSponsors", L"0", L"Skip sponsors automatically (SponsorBlock)", NULL },
+    { L"Extras", L"DislikeEstimate", L"0", L"Show estimated dislikes (Return YouTube Dislike)", NULL },
+    { NULL, L"", NULL, L"These ask services outside YouTube about the videos you play.", NULL },
+};
+enum { OPTION_COUNT = sizeof OPTIONS / sizeof *OPTIONS, IDC_OPTION = 1000 };
+
+static HWND g_options;                 // the button
+
+static Str OptionValue(const Option& o) { return Ini(o.section, o.key, o.normal); }
+
+static bool OptionOn(const wchar_t* key) {
+    for (int i = 0; i < OPTION_COUNT; i++)
+        if (OPTIONS[i].section && !lstrcmpW(OPTIONS[i].key, key)) return OptionValue(OPTIONS[i]) != L"0";
+    return false;
+}
+
+// ---------------------------------------------------------------- the navigation sound
+
+static bool g_navSound;
+
+// The sound that Windows Explorer makes when it opens a folder or page, as chosen in the Control Panel.
+// PlaySound does not find it by name from another program, so its file is looked up here.
+static void NavSound() {
+    if (!g_navSound) return;
+    HKEY k;
+    wchar_t raw[MAX_PATH + 1], file[MAX_PATH + 1];
+    DWORD n = sizeof raw - sizeof *raw, type = 0;
+    ZeroMemory(raw, sizeof raw);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"AppEvents\\Schemes\\Apps\\Explorer\\Navigating\\.Current", 0, KEY_READ, &k)) return;
+    LONG e = RegQueryValueExW(k, NULL, NULL, &type, (BYTE*)raw, &n);
+    RegCloseKey(k);
+    if (e || (type != REG_SZ && type != REG_EXPAND_SZ) || !raw[0]) return;      // "None" is an empty name
+    n = ExpandEnvironmentStringsW(raw, file, MAX_PATH);
+    if (n && n <= MAX_PATH) PlaySoundW(file, NULL, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+}
+
+// ---------------------------------------------------------------- the window
+
+static void PrepareOpus();
+static bool WarmYtDlp(bool ask);
+static void DropYtDlp();
+static void DressButtons(HWND window);
+static LRESULT DrawButton(const DRAWITEMSTRUCT* d);
+static void ExtrasChanged();
+static void ReadOptions() {
+    g_smooth = OptionOn(L"SmoothScrolling");
+    g_navSound = OptionOn(L"NavigationSound");
+}
+
+static void ApplyOptions(const std::vector<Str>& changed) {
+    ReadOptions();
+    for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"Audio") {
+        PrepareOpus();
+        // The copy of yt-dlp that is waiting was told which sounds to look for.
+        if (g_ytIn) {
+            Str busy = g_busyText;     // of a list, which goes on
+            DropYtDlp();
+            g_busyText = busy;
+            WarmYtDlp(false);
+        }
+    }
+    for (size_t i = 0; i < changed.size(); i++)
+        if (changed[i] == L"SkipSponsors" || changed[i] == L"DislikeEstimate") { ExtrasChanged(); break; }
+}
+
+static HWND OptionControl(HWND d, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id) {
+    HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, d, (HMENU)(INT_PTR)id, g_inst, NULL);
+    SendMessageW(c, WM_SETFONT, (WPARAM)g_font, FALSE);
+    return c;
+}
+
+static void CreateOptionControls(HWND d) {
+    HDC dc = GetDC(d);
+    HGDIOBJ old = SelectObject(dc, g_font);
+    TEXTMETRICW tm;
+    GetTextMetricsW(dc, &tm);
+    // As wide as the longest line needs, whatever font the user has.
+    int line = tm.tmHeight, row = line + 9, w = 0, pick = 0;
+    for (int pass = 0; pass < 2; pass++) for (int i = 0; i < OPTION_COUNT; i++) {
+        const Option& o = OPTIONS[i];
+        SIZE s;
+        GetTextExtentPoint32W(dc, o.text, lstrlenW(o.text), &s);
+        if (o.choices && !pass) { if (s.cx + 10 > pick) pick = s.cx + 10; }
+        else if (!pass) { if (s.cx + 24 > w) w = s.cx + 24; }
+        if (o.choices && pass) for (const Choice* c = o.choices; c->value; c++) {
+            GetTextExtentPoint32W(dc, c->text, lstrlenW(c->text), &s);
+            if (pick + s.cx + 36 > w) w = pick + s.cx + 36;
+        }
+    }
+    SelectObject(dc, old);
+    ReleaseDC(d, dc);
+
+    const int left = 10, in = 12;
+    int y = 8, top = 0;
+    HWND box = NULL;
+    for (int i = 0; i <= OPTION_COUNT; i++) {
+        bool title = i == OPTION_COUNT || !OPTIONS[i].key;
+        if (title && box) { MoveWindow(box, left, top, w + 2 * in, y - top + 6, FALSE); y += 14; }
+        if (i == OPTION_COUNT) break;
+        const Option& o = OPTIONS[i];
+        if (title) {
+            top = y;
+            box = OptionControl(d, L"BUTTON", o.text, BS_GROUPBOX, left, y, 10, 10, -1);
+            y += line + 6;
+            continue;
+        }
+        int x = left + in, id = IDC_OPTION + i;
+        if (!o.section) { OptionControl(d, L"STATIC", o.text, SS_NOPREFIX | WS_DISABLED, x, y + 2, w, line + 2, -1); y += line + 6; continue; }
+        Str now = OptionValue(o);
+        if (!o.choices) {
+            HWND c = OptionControl(d, L"BUTTON", o.text, BS_AUTOCHECKBOX | WS_TABSTOP, x, y, w, line + 5, id);
+            SendMessageW(c, BM_SETCHECK, now != L"0" ? BST_CHECKED : BST_UNCHECKED, 0);
+            y += row;
+            continue;
+        }
+        OptionControl(d, L"STATIC", o.text, 0, x, y + 4, pick - 6, line + 2, -1);
+        HWND c = OptionControl(d, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x + pick, y, w - pick, 220, id);
+        int at = -1, n = 0;
+        for (; o.choices[n].value; n++) {
+            SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)o.choices[n].text);
+            if (now == o.choices[n].value) at = n;
+        }
+        if (at < 0) {                  // written into the file by hand, and kept if nothing else is picked
+            SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)now.c_str());
+            at = n;
+        }
+        SendMessageW(c, CB_SETCURSEL, at, 0);
+        y += row + 6;
+    }
+    int right = left + w + 2 * in;
+    OptionControl(d, L"BUTTON", L"OK", BS_DEFPUSHBUTTON | WS_TABSTOP, right - 176, y, 84, 25, IDOK);
+    OptionControl(d, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, right - 84, y, 84, 25, IDCANCEL);
+    DressButtons(d);
+    y += 25 + 10;
+
+    RECT r = { 0, 0, right + left, y }, m, wa;
+    AdjustWindowRectEx(&r, GetWindowLongW(d, GWL_STYLE), FALSE, GetWindowLongW(d, GWL_EXSTYLE));
+    GetWindowRect(g_main, &m);
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    int dw = r.right - r.left, dh = r.bottom - r.top, px = (m.left + m.right - dw) / 2, py = (m.top + m.bottom - dh) / 2;
+    MONITORINFO mi = { sizeof mi, {0,0,0,0}, {0,0,0,0}, 0 };
+    if (GetMonitorInfoW(MonitorFromWindow(g_main, MONITOR_DEFAULTTONEAREST), &mi)) wa = mi.rcWork;
+    if (px + dw > wa.right) px = wa.right - dw;
+    if (py + dh > wa.bottom) py = wa.bottom - dh;
+    if (px < wa.left) px = wa.left;
+    if (py < wa.top) py = wa.top;
+    SetWindowPos(d, NULL, px, py, dw, dh, SWP_NOZORDER);
+}
+
+// Returns false if the file cannot be written.
+static bool SaveOptions(HWND d) {
+    std::vector<Str> changed;
+    bool ok = true;
+    for (int i = 0; i < OPTION_COUNT; i++) {
+        const Option& o = OPTIONS[i];
+        if (!o.section) continue;
+        Str now = OptionValue(o), value = now;
+        HWND c = GetDlgItem(d, IDC_OPTION + i);
+        if (o.choices) {
+            int at = (int)SendMessageW(c, CB_GETCURSEL, 0, 0), n = 0;
+            while (o.choices[n].value) n++;
+            if (at >= 0 && at < n) value = o.choices[at].value;
+        } else {
+            bool on = SendMessageW(c, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            if (on != (now != L"0")) value = on ? L"1" : L"0";
+        }
+        if (value == now) continue;
+        if (!WritePrivateProfileStringW(o.section, o.key, value.c_str(), g_ini.c_str())) { ok = false; continue; }
+        Log(Str(L"Option ") + o.key + L" = " + value);
+        changed.push_back(o.key);
+    }
+    if (!changed.empty()) ApplyOptions(changed);
+    return ok;
+}
+
+static INT_PTR CALLBACK OptionsProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+    case WM_INITDIALOG:
+        SetWindowTextW(d, L"TubeXPerience options");
+        CreateOptionControls(d);
+        SendMessageW(d, DM_SETDEFID, IDOK, 0);
+        SetFocus(GetNextDlgTabItem(d, NULL, FALSE));
+        return FALSE;
+    case WM_DRAWITEM: return DrawButton((const DRAWITEMSTRUCT*)lp);
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDCANCEL) { EndDialog(d, 0); return TRUE; }
+        if (LOWORD(wp) != IDOK) break;
+        if (!SaveOptions(d)) {
+            MessageBoxW(d, (L"The settings could not be saved in\n" + g_ini + L"\n\nThe file or its folder may be read-only.").c_str(),
+                        L"TubeXPerience", MB_OK | MB_ICONWARNING);
+            return TRUE;
+        }
+        EndDialog(d, 0);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void OpenOptions() {
+    struct { DLGTEMPLATE t; WORD menu, cls, title; } empty;
+    ZeroMemory(&empty, sizeof empty);
+    empty.t.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
+    DialogBoxIndirectParamW(g_inst, &empty.t, g_main, OptionsProc, 0);
+}
