@@ -14,3 +14,6 @@ struct UnpackOptions {
 // folder is made if it is not there. Everything in it that has the same name is replaced. Every file's
 // checksum is verified. Returns false with a reason in *error, and what was unpacked until then stays.
 bool Unpack(const wchar_t* archive, const wchar_t* folder, const UnpackOptions& options, std::string* error);
+
+// Unpacks raw deflate data that is all in memory, and gives exactly size bytes. For the pictures in app.rc.
+bool Inflated(const void* in, size_t packed, void* out, size_t size);

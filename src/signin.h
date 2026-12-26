@@ -71,8 +71,7 @@ static void AskMore() {
 static void AskPhoto() {
     FreePicture(&g_photo);
     std::string url = AccountChannel().photo;
-    size_t size = url.find("=s");
-    if (size != std::string::npos) url = url.substr(0, size) + "=s28-c-k-c0x00ffffff-no-rj";
+    url = SizedUrl(url, PHOTO);
     g_photo = NewPicture(url);
     size_t slash = url.find('/', 8);
     if (url.compare(0, 8, "https://") != 0 || slash == std::string::npos) return;
@@ -439,21 +438,19 @@ static void OnMore(Fetch* f) {
 
 // ---------------------------------------------------------------- what the account looks like
 
-enum { PHOTO = 28 };
-
 static void PaintAccount() {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(g_account, &ps), mem = CreateCompatibleDC(dc);
     RECT rc;
     GetClientRect(g_account, &rc);
-    int state = SaveDC(dc), x = PHOTO + 8, w = rc.right - x, line = g_lineH ? g_lineH : 14;
+    int state = SaveDC(dc), x = PHOTO + S(8), w = rc.right - x, line = g_lineH ? g_lineH : S(14);
     COLORREF back = GetSysColor(COLOR_BTNFACE);
     FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
     if (AccountSignedIn()) {
         Str name = Rich(FromUtf8(AccountChannel().name));
-        DrawPicture(dc, mem, &g_photo, 0, 2, PHOTO, PHOTO, PHOTO / 2, back);
+        DrawPicture(dc, mem, &g_photo, 0, S(2), PHOTO, PHOTO, PHOTO / 2, back);
         int top = (rc.bottom - 2 * line) / 2;
         SelectObject(dc, g_bold);
         Text(dc, name.empty() ? L"YouTube account" : name, x, top, w, line, DT_SINGLELINE);
@@ -462,7 +459,7 @@ static void PaintAccount() {
         Text(dc, g_channels.size() > 1 ? L"Signed in, switch..." : L"Signed in", x, top + line, w, line, DT_SINGLELINE);
     } else {
         Picture none = NewPicture("");
-        DrawPicture(dc, mem, &none, 0, 2, PHOTO, PHOTO, PHOTO / 2, back);
+        DrawPicture(dc, mem, &none, 0, S(2), PHOTO, PHOTO, PHOTO / 2, back);
         SelectObject(dc, g_font);
         Text(dc, L"Not signed in", x, 0, w, rc.bottom, DT_SINGLELINE | DT_VCENTER);
     }
@@ -507,10 +504,10 @@ static LRESULT CALLBACK AccountProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 static int CodeLine(HDC dc, HFONT font, COLORREF color, const Str& s, int y, int w) {
     SelectObject(dc, font);
     SetTextColor(dc, color);
-    RECT r = { 16, y, w - 16, y };
+    RECT r = { S(16), y, w - S(16), y };
     DrawTextW(dc, s.c_str(), -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
-    r.left = 16;
-    r.right = w - 16;
+    r.left = S(16);
+    r.right = w - S(16);
     DrawTextW(dc, s.c_str(), -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_CENTER);
     return r.bottom;
 }
@@ -522,23 +519,23 @@ static LRESULT CALLBACK CodeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     HDC to = BeginPaint(h, &ps), dc = CreateCompatibleDC(to);
     RECT rc;
     GetClientRect(h, &rc);
-    int w = rc.right, y = rc.bottom > 420 ? rc.bottom / 2 - 190 : 12, state = SaveDC(dc);
+    int w = rc.right, y = rc.bottom > S(420) ? rc.bottom / 2 - S(190) : S(12), state = SaveDC(dc);
     HBITMAP bmp = CreateCompatibleBitmap(to, w, rc.bottom);
     SelectObject(dc, bmp);
     PatBlt(dc, 0, 0, w, rc.bottom, WHITENESS);
     SetBkMode(dc, TRANSPARENT);
     COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96);
-    y = CodeLine(dc, g_large, dark, L"Sign in to YouTube", y, w) + 24;
+    y = CodeLine(dc, g_large, dark, L"Sign in to YouTube", y, w) + S(24);
     if (!g_codeError.empty())
         CodeLine(dc, g_font, dark, g_codeError + L".\nPress Cancel, then Sign in to try again.", y, w);
     else if (g_code.code.empty())
         CodeLine(dc, g_font, grey, L"Getting a code...", y, w);
     else {
-        y = CodeLine(dc, g_font, grey, L"1. On your phone or another PC, open", y, w) + 4;
-        y = CodeLine(dc, g_large, dark, FromUtf8(g_code.address), y, w) + 20;
-        y = CodeLine(dc, g_font, grey, L"2. Type in this code", y, w) + 4;
-        y = CodeLine(dc, g_huge, dark, FromUtf8(g_code.code), y, w) + 20;
-        y = CodeLine(dc, g_font, grey, L"3. Choose your account and allow access. Google calls this program \"YouTube on TV\".", y, w) + 28;
+        y = CodeLine(dc, g_font, grey, L"1. On your phone or another PC, open", y, w) + S(4);
+        y = CodeLine(dc, g_large, dark, FromUtf8(g_code.address), y, w) + S(20);
+        y = CodeLine(dc, g_font, grey, L"2. Type in this code", y, w) + S(4);
+        y = CodeLine(dc, g_huge, dark, FromUtf8(g_code.code), y, w) + S(20);
+        y = CodeLine(dc, g_font, grey, L"3. Choose your account and allow access. Google calls this program \"YouTube on TV\".", y, w) + S(28);
         CodeLine(dc, g_font, grey, L"This page closes by itself when you are done. The code works for another " +
                  Num(g_codeMinutes) + (g_codeMinutes == 1 ? L" minute." : L" minutes."), y, w);
     }

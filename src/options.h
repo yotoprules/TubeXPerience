@@ -113,7 +113,7 @@ static HWND OptionControl(HWND d, const wchar_t* cls, const wchar_t* text, DWORD
 // Gives a small window room for its contents, in the middle of the main one.
 static void PlaceDialog(HWND d, int w, int h) {
     RECT r = { 0, 0, w, h }, m, wa;
-    AdjustWindowRectEx(&r, GetWindowLongW(d, GWL_STYLE), FALSE, GetWindowLongW(d, GWL_EXSTYLE));
+    AddFrame(&r, GetWindowLongW(d, GWL_STYLE), GetWindowLongW(d, GWL_EXSTYLE));
     GetWindowRect(g_main, &m);
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     int dw = r.right - r.left, dh = r.bottom - r.top, px = (m.left + m.right - dw) / 2, py = (m.top + m.bottom - dh) / 2;
@@ -132,46 +132,46 @@ static void CreateOptionControls(HWND d) {
     TEXTMETRICW tm;
     GetTextMetricsW(dc, &tm);
     // As wide as the longest line needs, whatever font the user has.
-    int line = tm.tmHeight, row = line + 9, w = 0, pick = 0;
+    int line = tm.tmHeight, row = line + S(9), w = 0, pick = 0;
     for (int pass = 0; pass < 2; pass++) for (int i = 0; i < OPTION_COUNT; i++) {
         const Option& o = OPTIONS[i];
         SIZE s;
         GetTextExtentPoint32W(dc, o.text, lstrlenW(o.text), &s);
-        if (o.choices && !pass) { if (s.cx + 10 > pick) pick = s.cx + 10; }
-        else if (!pass) { if (s.cx + 24 > w) w = s.cx + 24; }
+        if (o.choices && !pass) { if (s.cx + S(10) > pick) pick = s.cx + S(10); }
+        else if (!pass) { if (s.cx + S(24) > w) w = s.cx + S(24); }
         if (o.choices && pass) for (const Choice* c = o.choices; c->value; c++) {
             GetTextExtentPoint32W(dc, c->text, lstrlenW(c->text), &s);
-            if (pick + s.cx + 36 > w) w = pick + s.cx + 36;
+            if (pick + s.cx + S(36) > w) w = pick + s.cx + S(36);
         }
     }
     SelectObject(dc, old);
     ReleaseDC(d, dc);
 
-    const int left = 10, in = 12;
-    int y = 8, top = 0;
+    const int left = S(10), in = S(12);
+    int y = S(8), top = 0;
     HWND box = NULL;
     for (int i = 0; i <= OPTION_COUNT; i++) {
         bool title = i == OPTION_COUNT || !OPTIONS[i].key;
-        if (title && box) { MoveWindow(box, left, top, w + 2 * in, y - top + 6, FALSE); y += 14; }
+        if (title && box) { MoveWindow(box, left, top, w + 2 * in, y - top + S(6), FALSE); y += S(14); }
         if (i == OPTION_COUNT) break;
         const Option& o = OPTIONS[i];
         if (title) {
             top = y;
-            box = OptionControl(d, L"BUTTON", o.text, BS_GROUPBOX, left, y, 10, 10, -1);
-            y += line + 6;
+            box = OptionControl(d, L"BUTTON", o.text, BS_GROUPBOX, left, y, S(10), S(10), -1);
+            y += line + S(6);
             continue;
         }
         int x = left + in, id = IDC_OPTION + i;
-        if (!o.section) { OptionControl(d, L"STATIC", o.text, SS_NOPREFIX | WS_DISABLED, x, y + 2, w, line + 2, -1); y += line + 6; continue; }
+        if (!o.section) { OptionControl(d, L"STATIC", o.text, SS_NOPREFIX | WS_DISABLED, x, y + 2, w, line + 2, -1); y += line + S(6); continue; }
         Str now = OptionValue(o);
         if (!o.choices) {
-            HWND c = OptionControl(d, L"BUTTON", o.text, BS_AUTOCHECKBOX | WS_TABSTOP, x, y, w, line + 5, id);
+            HWND c = OptionControl(d, L"BUTTON", o.text, BS_AUTOCHECKBOX | WS_TABSTOP, x, y, w, line + S(5), id);
             SendMessageW(c, BM_SETCHECK, now != L"0" ? BST_CHECKED : BST_UNCHECKED, 0);
             y += row;
             continue;
         }
-        OptionControl(d, L"STATIC", o.text, 0, x, y + 4, pick - 6, line + 2, -1);
-        HWND c = OptionControl(d, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x + pick, y, w - pick, 220, id);
+        OptionControl(d, L"STATIC", o.text, 0, x, y + S(4), pick - S(6), line + 2, -1);
+        HWND c = OptionControl(d, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x + pick, y, w - pick, S(220), id);
         int at = -1, n = 0;
         for (; o.choices[n].value; n++) {
             SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)o.choices[n].text);
@@ -182,15 +182,15 @@ static void CreateOptionControls(HWND d) {
             at = n;
         }
         SendMessageW(c, CB_SETCURSEL, at, 0);
-        y += row + 6;
+        y += row + S(6);
     }
     int right = left + w + 2 * in;
     // Below the check box, because it belongs to it. A download that is running can be stopped here.
-    OptionControl(d, L"BUTTON", UpdateRunning() ? L"Stop download" : L"Check now", BS_PUSHBUTTON | WS_TABSTOP, left, y, 104, 25, IDC_CHECKNOW);
-    OptionControl(d, L"BUTTON", L"OK", BS_DEFPUSHBUTTON | WS_TABSTOP, right - 176, y, 84, 25, IDOK);
-    OptionControl(d, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, right - 84, y, 84, 25, IDCANCEL);
+    OptionControl(d, L"BUTTON", UpdateRunning() ? L"Stop download" : L"Check now", BS_PUSHBUTTON | WS_TABSTOP, left, y, T(104), S(25), IDC_CHECKNOW);
+    OptionControl(d, L"BUTTON", L"OK", BS_DEFPUSHBUTTON | WS_TABSTOP, right - T(176), y, T(84), S(25), IDOK);
+    OptionControl(d, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, right - T(84), y, T(84), S(25), IDCANCEL);
     DressButtons(d);
-    y += 25 + 10;
+    y += S(25) + S(10);
 
     PlaceDialog(d, right + left, y);
 }

@@ -1,4 +1,4 @@
-TubeXPerience 0.15
+TubeXPerience 0.16
 ==================
 
 Setup
@@ -12,11 +12,23 @@ sign-in, unless you tick the box there. To take the settings of a .zip version a
 TubeXPerience.ini to that folder.
 
 1. Run TubeXPerience.exe. If yt-dlp or MPlayer is missing, it
-   offers to download them into this folder, about 33 MB together. That needs 130 MB of disk
-   space and takes a few minutes on a slow PC. You can also put them there yourself:
-   yt-dlp_x86_winXP\yt-dlp.exe and mplayer\mplayer.exe. MPlayer is also found in C:\mplayer.
+   offers to download them into this folder, 33 to 38 MB together. That needs up to 170 MB of
+   disk space and takes a few minutes on a slow PC. You can also put them there yourself:
+   yt-dlp\yt-dlp.exe and mplayer\mplayer.exe. MPlayer is also found in C:\mplayer.
 2. For Opus sound, TubeXPerience makes a copy of MPlayer on the first start, called
    mplayer-opus4.exe, with a few bytes changed. Your mplayer.exe is not touched.
+
+Newer versions of Windows
+  TubeXPerience runs on Windows XP SP3 to Windows 11, and the same folder can be used on all of
+  them. yt-dlp needs a different build for each, and TubeXPerience fetches the one that fits:
+    Windows XP and Vista   yt-dlp_x86_winXP, from https://github.com/nicolaasjan/yt-dlp
+    Windows 7, 8 and 8.1   yt-dlp_win7, from there too
+    Windows 10 and 11      yt-dlp_win, from https://github.com/yt-dlp/yt-dlp
+  If only the build for another Windows is there, TubeXPerience does not use it and offers the
+  right one. The other one stays, so that the PC it belongs to can go on using it.
+  The window follows the scaling that is set in Windows, such as 125% or 150%, and changes
+  with it, also when you move it to a screen with another one. From 125% on, it gets larger
+  pictures from YouTube, so that they stay sharp.
 
 The list of videos
   At the start, and with the Home button, you get what YouTube recommends to you,
@@ -101,7 +113,7 @@ Options
 
 Updates of yt-dlp and MPlayer
   About 20 seconds after the start, once a day, TubeXPerience asks GitHub for the version of the
-  newest yt-dlp for Windows XP (https://github.com/nicolaasjan/yt-dlp). If yours is older it asks
+  newest yt-dlp for your Windows (see Newer versions of Windows). If yours is older it asks
   whether to update. If you say no, it does not offer that version again. Options has a switch
   for this, and Check now, which always tells you the result. Nothing is downloaded before you
   say yes. While a download runs, the button there says Stop download.

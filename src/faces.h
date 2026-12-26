@@ -131,7 +131,7 @@ static bool ReadyFace(int i) {
     // Another video of the same channel may be fetching it already.
     for (size_t k = 0; k < g_videos.size(); k++)
         if (g_videos[k].face && g_videos[k].avatar.state == PIC_ASKED && FaceKey(g_videos[k]) == face.id) return false;
-    v.avatar.url = face.url;
+    v.avatar.url = SizedUrl(face.url, AVATAR);        // it can come from a run with another scaling
     return true;
 }
 
@@ -152,9 +152,9 @@ static void OnFace(Fetch* f) {
     Face& face = g_faces[n];
     const char* p = strstr(f->body.c_str(), "\"thumbnails\":");
     std::string url = f->ok && p ? JsonString(JsonGet(JsonFirst(p + 13), "url")) : std::string();
-    size_t size = url.find("=s"), host = url.find('/', 8);
+    size_t host = url.find('/', 8);
     if (url.compare(0, 8, "https://") == 0 && host != std::string::npos) {
-        if (size != std::string::npos) url = url.substr(0, size) + "=s36-c-k-c0x00ffffff-no-rj";
+        url = SizedUrl(url, AVATAR);
         // The same pictures are on both servers, and there already is a connection to this one.
         if (url.compare(0, host, "https://yt3.googleusercontent.com") == 0) url = "https://yt3.ggpht.com" + url.substr(host);
         face.url = url;

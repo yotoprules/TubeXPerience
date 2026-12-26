@@ -4,7 +4,8 @@
 // A list of channels is shown in the same grid as videos, see Video::isChannel. Opening one puts a
 // bar with its name, the Subscribe button and its tabs above the grid. The wide picture and the
 // description are drawn in the grid itself, above the videos, and scroll away with them.
-enum { CHANNEL_HEAD = 46, TAB_ROW = 28, CHANNEL_PHOTO = 120, HEAD_PHOTO = 36, BANNER_W = 1060, BANNER_H = 175, MOST_PLACES = 10 };
+static const Px CHANNEL_HEAD = { 46 }, TAB_ROW = { 28 }, CHANNEL_PHOTO = { 120 }, HEAD_PHOTO = { 36 }, BANNER_W = { 1060 }, BANNER_H = { 175 };
+enum { MOST_PLACES = 10 };
 enum { IDC_TAB = 200 };                    // and the numbers after it
 
 // The channel that is open. Its videos are in the same grid as every other list.
@@ -74,11 +75,6 @@ static void AskAs(FetchKind kind, int serial, const VideoAsk& ask, bool second, 
     Ask(f, true);
 }
 
-static std::string Sized(const std::string& url, int size) {
-    size_t p = url.find("=s");
-    return p == std::string::npos ? url : url.substr(0, p) + "=s" + ToUtf8(Num(size)) + "-c-k-c0x00ffffff-no-rj";
-}
-
 static bool Subscribed() { return AccountSignedIn() && g_ch.page.subscribed; }
 
 static void ShowSubscribe() {
@@ -141,7 +137,7 @@ static void OnFound(Fetch* f) {
         v.isChannel = true;
         v.title = Rich(FromUtf8(all[i].name));
         v.channel = Plain(FromUtf8(all[i].info));
-        v.thumb = NewPicture(Sized(all[i].photo, CHANNEL_PHOTO));
+        v.thumb = NewPicture(SizedUrl(all[i].photo, CHANNEL_PHOTO));
         v.avatar = NewPicture("");
         g_videos.push_back(v);
     }
@@ -564,7 +560,7 @@ static void OnChannelPage(Fetch* f) {
     Log(Num((int)g_videos.size()) + L" videos of a channel after " + Since(g_busySince) + L", " + Num((int)f->body.size() / 1024) +
         L" KB, " + (g_more.empty() ? L"no more to come" : L"more to come") + (page.known ? L"" : L", no word on the subscription"));
     if (g_ch.photo.state != PIC_HERE && !page.photo.empty()) {
-        g_ch.photo = NewPicture(Sized(page.photo, CHANNEL_PHOTO));
+        g_ch.photo = NewPicture(SizedUrl(page.photo, CHANNEL_PHOTO));
         AskHeadPicture(&g_ch.photo, FETCH_HEAD_PHOTO);
     }
     ShowSubscribe();
@@ -595,7 +591,7 @@ static void OnFront(Fetch* f) {
     g_ch.preview = flat.empty() ? Str() : Rich(FromUtf8(flat));
     g_ch.links = Plain(FromUtf8(front.links));
     g_ch.tabs[TAB_ABOUT].here = !front.about.empty() || !flat.empty();
-    g_ch.banner = NewPicture(front.banner);
+    g_ch.banner = NewPicture(WideUrl(front.banner, BANNER_W.normal));
     Log(Str(L"Front page of the channel: ") + Num(tabs) + L" tabs" + (front.banner.empty() ? L", no banner" : L", banner"));
     AskHead();
     Layout();
@@ -671,7 +667,7 @@ static int HeadPass(HDC dc, HDC mem, bool draw) {
     if (g_ch.own) { g_spots.clear(); return 0; }       // its name is in the bar
     COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96), link = RGB(6, 95, 212);
     RECT rc = ItemRect(0);
-    int x = rc.left, w, y = GAP + 2, up = draw ? -g_scroll : 0;
+    int x = rc.left, w, y = GAP + S(2), up = draw ? -g_scroll : 0;
     GetClientRect(g_list, &rc);
     w = rc.right - 2 * x;
     SetBkMode(dc, TRANSPARENT);
@@ -679,51 +675,51 @@ static int HeadPass(HDC dc, HDC mem, bool draw) {
         int bw = w < BANNER_W ? w : (int)BANNER_W, bh = bw * BANNER_H / BANNER_W;
         static int unpacked;
         if (unpacked != bw) { FreePicture(&g_ch.banner); unpacked = bw; }
-        if (draw) DrawPicture(dc, mem, &g_ch.banner, x + (w - bw) / 2, y + up, bw, bh, 8);
-        y += bh + 10;
+        if (draw) DrawPicture(dc, mem, &g_ch.banner, x + (w - bw) / 2, y + up, bw, bh, S(8));
+        y += bh + S(10);
     }
     if (!draw) g_spots.clear();
     if (!g_ch.playlistId.empty()) {
         SelectObject(dc, g_bold);
         SetTextColor(dc, dark);
-        y += Paragraph(dc, g_ch.playlist, x, y + up, w, 2, draw) + 10;
+        y += Paragraph(dc, g_ch.playlist, x, y + up, w, 2, draw) + S(10);
         return y;
     }
     if (g_ch.tab != TAB_ABOUT) {
         int top = y;
         SelectObject(dc, g_font);
         SetTextColor(dc, grey);
-        if (!g_ch.preview.empty()) y += Paragraph(dc, g_ch.preview, x, y + up, w, 2, draw) + 3;
+        if (!g_ch.preview.empty()) y += Paragraph(dc, g_ch.preview, x, y + up, w, 2, draw) + S(3);
         SetTextColor(dc, link);
-        if (!g_ch.links.empty()) y += Paragraph(dc, g_ch.links, x, y + up, w, 1, draw) + 3;
+        if (!g_ch.links.empty()) y += Paragraph(dc, g_ch.links, x, y + up, w, 1, draw) + S(3);
         if (!draw && y > top) AddSpot(x, top, w, y - top, Str());
-        return y > top ? y + 7 : y > GAP + 2 ? y : 0;
+        return y > top ? y + S(7) : y > GAP + S(2) ? y : 0;
     }
-    if (w > 760) w = 760;                  // longer lines are hard to read
+    if (w > S(760)) w = S(760);                  // longer lines are hard to read
     struct { const wchar_t* title; const Str* text; } parts[] = { { L"Description", &g_ch.description }, { L"Links", NULL }, { L"Details", &g_ch.facts } };
     for (int i = 0; i < 3; i++) {
         if (parts[i].text ? parts[i].text->empty() : g_ch.all.empty()) continue;
         SelectObject(dc, g_bold);
         SetTextColor(dc, dark);
-        y += Paragraph(dc, parts[i].title, x, y + up, w, 1, draw) + 5;
+        y += Paragraph(dc, parts[i].title, x, y + up, w, 1, draw) + S(5);
         SelectObject(dc, g_font);
         if (parts[i].text) y += Paragraph(dc, *parts[i].text, x, y + up, w, MANY, draw);
         else for (size_t k = 0; k < g_ch.all.size(); k++) {
             const HeadLink& l = g_ch.all[k];
-            int left = w / 3, h = g_lineH + 3;
+            int left = w / 3, h = g_lineH + S(3);
             SetTextColor(dc, grey);
-            if (draw) Text(dc, l.title, x, y + up, left - 10, g_lineH, DT_SINGLELINE);
+            if (draw) Text(dc, l.title, x, y + up, left - S(10), g_lineH, DT_SINGLELINE);
             SetTextColor(dc, link);
             if (draw) Text(dc, l.shown, x + left, y + up, w - left, g_lineH, DT_SINGLELINE);
             else AddSpot(x + left, y, w - left, h, l.address);
             y += h;
         }
-        y += 16;
+        y += S(16);
     }
     if (!g_ch.aboutHere && g_ch.aboutAsked) {
         SelectObject(dc, g_font);
         SetTextColor(dc, grey);
-        y += Paragraph(dc, L"Loading...", x, y + up, w, 1, draw) + 10;
+        y += Paragraph(dc, L"Loading...", x, y + up, w, 1, draw) + S(10);
     }
     return y;
 }
@@ -824,9 +820,9 @@ static void OnSubscribed(Fetch* f) {
 // ---------------------------------------------------------------- what it looks like
 
 static void DrawChannel(HDC dc, HDC mem, Video& v, const RECT& r) {
-    int y = r.top + (THUMB_H - CHANNEL_PHOTO) / 2 + 10;
+    int y = r.top + (THUMB_H - CHANNEL_PHOTO) / 2 + S(10);
     DrawPicture(dc, mem, &v.thumb, r.left + (THUMB_W - CHANNEL_PHOTO) / 2, y, CHANNEL_PHOTO, CHANNEL_PHOTO, CHANNEL_PHOTO / 2);
-    y += CHANNEL_PHOTO + 10;
+    y += CHANNEL_PHOTO + S(10);
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, g_bold);
     SetTextColor(dc, RGB(15, 15, 15));
@@ -841,7 +837,7 @@ static void PaintHead() {
     HDC dc = BeginPaint(g_head, &ps), mem = CreateCompatibleDC(dc);
     RECT rc;
     GetClientRect(g_head, &rc);
-    int state = SaveDC(dc), x = g_ch.own ? 0 : HEAD_PHOTO + 10, w = rc.right - x, line = g_lineH ? g_lineH : 14;
+    int state = SaveDC(dc), x = g_ch.own ? 0 : HEAD_PHOTO + S(10), w = rc.right - x, line = g_lineH ? g_lineH : S(14);
     COLORREF back = GetSysColor(COLOR_BTNFACE);
     FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
     SetBkMode(dc, TRANSPARENT);
@@ -869,27 +865,27 @@ static LRESULT CALLBACK HeadProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 static int LayoutChannel(int y, int w) {
     bool show = g_channelOpen && !g_playerView && !g_signing;
     if (show) {
-        MoveWindow(g_headBack, 8, y + 10, 84, 24, TRUE);
-        MoveWindow(g_subscribe, w - 8 - 114, y + 10, 114, 24, TRUE);
-        MoveWindow(g_head, 102, y, w - 102 - 8 - 114 - 10, CHANNEL_HEAD - 2, TRUE);
-        int wide[TAB_COUNT], all = 0, count = 0, x = 8;
+        MoveWindow(g_headBack, T(8), y + S(10), T(84), S(24), TRUE);
+        MoveWindow(g_subscribe, w - T(8) - T(114), y + S(10), T(114), S(24), TRUE);
+        MoveWindow(g_head, T(102), y, w - T(102) - T(8) - T(114) - T(10), CHANNEL_HEAD - S(2), TRUE);
+        int wide[TAB_COUNT], all = 0, count = 0, x = T(8);
         HDC dc = GetDC(g_main);
         HGDIOBJ old = SelectObject(dc, g_font);
         for (int t = 0; t < TAB_COUNT; t++) {
             if (!g_ch.tabs[t].here) continue;
             SIZE s;
             GetTextExtentPoint32W(dc, TAB_NAMES[t], lstrlenW(TAB_NAMES[t]), &s);
-            all += wide[t] = s.cx + 42;    // with room for the icon
+            all += wide[t] = s.cx + T(42);    // with room for the icon
             count++;
         }
         SelectObject(dc, old);
         ReleaseDC(g_main, dc);
-        int over = all + (count - 1) * 4 - (w - 16);
+        int over = all + (count - 1) * T(4) - (w - T(16));
         for (int t = 0; t < TAB_COUNT; t++) {
             if (!g_ch.tabs[t].here) continue;
             if (over > 0) wide[t] -= over / count + 1;
-            MoveWindow(g_tabs[t], x, y + CHANNEL_HEAD, wide[t], 24, TRUE);
-            x += wide[t] + 4;
+            MoveWindow(g_tabs[t], x, y + CHANNEL_HEAD, wide[t], S(24), TRUE);
+            x += wide[t] + T(4);
         }
     }
     for (int t = 0; t < TAB_COUNT; t++) ShowWindow(g_tabs[t], show && g_ch.tabs[t].here ? SW_SHOW : SW_HIDE);

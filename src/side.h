@@ -3,8 +3,8 @@
 // ---------------------------------------------------------------- asking YouTube about a video
 
 enum SideMode { SIDE_NONE, SIDE_SIMILAR, SIDE_COMMENTS, SIDE_INFO };
-enum { SIDE_HEAD = 32, SIDE_THUMB_W = 168, SIDE_THUMB_H = 94, SMALL_AVATAR = 24,
-       MOST_SIMILAR = 100, MOST_COMMENTS = 600, SHORT_LINES = 6 };
+static const Px SIDE_HEAD = { 32 }, SIDE_THUMB_W = { 168 }, SIDE_THUMB_H = { 94 }, SMALL_AVATAR = { 24 };
+enum { MOST_SIMILAR = 100, MOST_COMMENTS = 600, SHORT_LINES = 6 };
 
 // One request, with what is needed to ask again or to know what the answer is for.
 struct SideAsk {
@@ -51,7 +51,7 @@ static std::string g_wanted;           // the reply whose own replies the user w
 static int g_wantedParts;              // how much more of the list has been asked for because of that
 static bool g_writing, g_writeFailed;
 static int g_sideScroll, g_sideWheel, g_sideAll, g_sideMeasured;
-static int g_textH = 13;              // of a line of the normal font
+static int g_textH;                   // of a line of the normal font
 
 static void SideChanged();
 static void SideFailed(SideAsk* a, const Str& why);
@@ -363,7 +363,7 @@ static void OnWritten(SideAsk* a, Written w, const std::string& id, const Str& w
     c.name = name.empty() ? Str(L"You") : name;
     c.age = L"just now";
     c.text = Rich(a->text);
-    c.photo = NewPicture(AccountChannel().photo);
+    c.photo = NewPicture(SizedUrl(AccountChannel().photo, AVATAR));
     size_t at = 0;
     while (at < g_comments.size() && g_comments[at].id != a->id) at++;
     bool reply = !a->id.empty() && at < g_comments.size();
@@ -423,7 +423,9 @@ static void OnCommentLiked(SideAsk* a, bool ok, const Str& why) {
 // ---------------------------------------------------------------- answers
 
 // A picture for all the places that show it: people often comment more than once.
+static void WantSide();
 static void OnSidePicture(Fetch* f) {
+    bool again = false;
     std::vector<Picture*> all;
     for (size_t i = 0; i < g_similar.size(); i++) all.push_back(&g_similar[i].thumb);
     for (size_t i = 0; i < g_comments.size(); i++) all.push_back(&g_comments[i].photo);
@@ -431,8 +433,10 @@ static void OnSidePicture(Fetch* f) {
     for (size_t i = 0; i < all.size(); i++) {
         if (all[i]->state != PIC_ASKED || all[i]->url != f->side->url) continue;
         if (f->ok) { all[i]->data = f->body; all[i]->state = PIC_HERE; }
+        else if (f->status == 404 && NextUrl(&all[i]->url)) { all[i]->state = PIC_NONE; again = true; }
         else all[i]->state = ++all[i]->tries < 2 ? PIC_NONE : PIC_FAILED;
     }
+    if (again) WantSide();
     InvalidateRect(g_sideList, NULL, FALSE);
 }
 
@@ -468,10 +472,7 @@ static Comment MakeComment(const CommentText& t, int depth) {
     c.replies = t.replies;
     c.liked = t.liked;
     c.depth = depth;
-    std::string url = t.photo;
-    size_t size = url.find("=s");
-    if (size != std::string::npos) url = url.substr(0, size) + "=s36-c-k-c0x00ffffff-no-rj";
-    c.photo = NewPicture(url);
+    c.photo = NewPicture(SizedUrl(t.photo, AVATAR));
     return c;
 }
 
@@ -661,23 +662,23 @@ static int CommentLine(const Comment& c) { return g_textH < EMOJI_LINE && HasEmo
 static CommentParts PartsOf(HDC dc, const Comment& c, int w) {
     CommentParts p;
     ZeroMemory(&p, sizeof p);
-    int a = c.depth ? (int)SMALL_AVATAR : (int)AVATAR, x = 8 + (c.depth ? 44 + (c.depth - 1) * 16 : 0), y = 8;
-    if (c.depth > 3) x = 8 + 44 + 32;
+    int a = c.depth ? (int)SMALL_AVATAR : (int)AVATAR, x = S(8) + (c.depth ? S(44) + (c.depth - 1) * S(16) : 0), y = S(8);
+    if (c.depth > 3) x = S(8) + S(44) + S(32);
     SetRect(&p.photo, x, y, x + a, y + a);
-    x += a + 10;
-    int right = w - 8;
+    x += a + S(10);
+    int right = w - S(8);
     SIZE s;
     SelectObject(dc, g_font);
     if (!c.id.empty()) {
         if (!c.badge.empty()) y += g_lineH;
         SetRect(&p.name, x, y, right, y + g_lineH);
-        y += g_lineH + 2;
+        y += g_lineH + S(2);
         int lines = !c.whole && c.lines > SHORT_LINES + 1 ? SHORT_LINES : c.lines;
         SetRect(&p.text, x, y, right, y + lines * CommentLine(c));
-        y += lines * CommentLine(c) + 3;
+        y += lines * CommentLine(c) + S(3);
         if (lines < c.lines) {
-            SetRect(&p.more, x, y, x + 80, y + g_lineH);
-            y += g_lineH + 2;
+            SetRect(&p.more, x, y, x + S(80), y + g_lineH);
+            y += g_lineH + S(2);
         }
     } else SetRect(&p.photo, 0, 0, 0, 0);
     int at = x;
@@ -685,19 +686,19 @@ static CommentParts PartsOf(HDC dc, const Comment& c, int w) {
         Str t = c.likes + (c.likes == L"1" ? L" like" : L" likes");
         GetTextExtentPoint32W(dc, t.c_str(), (int)t.size(), &s);
         SetRect(&p.likes, at, y, at + s.cx, y + g_lineH);
-        at += s.cx + 14;
+        at += s.cx + S(14);
     }
     SelectObject(dc, g_bold);
     if (WithLike(c)) {
         GetTextExtentPoint32W(dc, L"Liked", 5, &s);
         SetRect(&p.like, at, y, at + s.cx, y + g_lineH);
         if (!c.liked) GetTextExtentPoint32W(dc, L"Like", 4, &s);
-        at += s.cx + 14;
+        at += s.cx + S(14);
     }
     if (!c.id.empty() && WithReply(c)) {
         GetTextExtentPoint32W(dc, L"Reply", 5, &s);
         SetRect(&p.reply, at, y, at + s.cx, y + g_lineH);
-        at += s.cx + 14;
+        at += s.cx + S(14);
     }
     if (HasReplies(c)) {
         Str t = RepliesText(c);
@@ -711,16 +712,22 @@ static int PartsBottom(const CommentParts& p) {
     int b = p.photo.bottom;
     const RECT* r[] = { &p.text, &p.more, &p.likes, &p.like, &p.reply, &p.replies };
     for (int i = 0; i < 6; i++) if (r[i]->bottom > b) b = r[i]->bottom;
-    return b + 8;
+    return b + S(8);
+}
+
+// Three lines of title and three below them, or the picture, whichever is higher.
+static int SimilarRow() {
+    int text = 6 * (g_textHigh + 1) + S(8), picture = SIDE_THUMB_H + S(10);
+    return text > picture ? text : picture;
 }
 
 // Works out how high everything is. The texts are only measured again if the width has changed.
 static void MeasureSide() {
     static int measuredWidth;
     int w = SideWidth();
-    if (g_sideMode == SIDE_SIMILAR) { g_sideAll = 8 + (int)g_similar.size() * (SIDE_THUMB_H + 10); return; }
+    if (g_sideMode == SIDE_SIMILAR) { g_sideAll = S(8) + (int)g_similar.size() * SimilarRow(); return; }
     if (g_sideMode == SIDE_INFO) { g_sideAll = MeasureInfo(w); return; }
-    if (g_sideMode != SIDE_COMMENTS || w < 100) { g_sideAll = 0; return; }
+    if (g_sideMode != SIDE_COMMENTS || w < S(100)) { g_sideAll = 0; return; }
     if (g_sideMeasured && measuredWidth == w) return;
     HDC dc = GetDC(g_sideList);
     int state = SaveDC(dc), y = 0;
@@ -782,11 +789,11 @@ static void WantSide() {
     int top = g_sideScroll, bottom = g_sideScroll + rc.bottom;
     if (g_sideMode == SIDE_SIMILAR) {
         for (size_t i = 0; i < g_similar.size(); i++) {
-            int y = 8 + (int)i * (SIDE_THUMB_H + 10);
+            int y = S(8) + (int)i * SimilarRow();
             if (y + SIDE_THUMB_H < top - rc.bottom || y > bottom + rc.bottom) FreePicture(&g_similar[i].thumb);
-            if (y + SIDE_THUMB_H >= top && y < bottom + 120) WantSidePicture(&g_similar[i].thumb);
+            if (y + SIDE_THUMB_H >= top && y < bottom + S(120)) WantSidePicture(&g_similar[i].thumb);
         }
-        if (bottom + 200 > g_sideAll && !g_similarMore.empty() && !g_similarAsked && g_similar.size() < MOST_SIMILAR) {
+        if (bottom + S(200) > g_sideAll && !g_similarMore.empty() && !g_similarAsked && g_similar.size() < MOST_SIMILAR) {
             g_similarAsked = true;
             QueueSide(NewSide(FETCH_SIMILAR, SimilarAsk(g_similarMore)));
         }
@@ -799,9 +806,9 @@ static void WantSide() {
     for (size_t i = 0; i < g_comments.size(); i++) {
         Comment& c = g_comments[i];
         if (c.y + c.h < top - rc.bottom || c.y > bottom + rc.bottom) FreePicture(&c.photo);
-        if (c.y + c.h >= top && c.y < bottom + 120 && !c.id.empty()) WantSidePicture(&c.photo);
+        if (c.y + c.h >= top && c.y < bottom + S(120) && !c.id.empty()) WantSidePicture(&c.photo);
     }
-    if (bottom + 200 > g_sideAll && !g_commentsMore.empty() && g_comments.size() < MOST_COMMENTS) AskComments(g_commentsMore);
+    if (bottom + S(200) > g_sideAll && !g_commentsMore.empty() && g_comments.size() < MOST_COMMENTS) AskComments(g_commentsMore);
 }
 
 static void ScrollSide(int y);
@@ -810,7 +817,7 @@ static Glide g_sideGlide = { ScrollSide, &g_sideScroll, false, 0, 0, 0, 0, 0 };
 static void ScrollSide(int y) {
     RECT rc;
     GetClientRect(g_sideList, &rc);
-    int all = g_sideAll + 44;          // room for the last line, which says what is going on
+    int all = g_sideAll + S(44);          // room for the last line, which says what is going on
     if (y > all - rc.bottom) y = all - rc.bottom;
     if (y < 0) y = 0;
     SCROLLINFO si;
@@ -825,7 +832,7 @@ static void ScrollSide(int y) {
     g_sideScroll = y;
     if (d) ScrollWindowEx(g_sideList, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
     // On the way it is enough to ask for pictures now and then.
-    if (!g_sideGlide.on || y / 60 != (y + d) / 60) WantSide();
+    if (!g_sideGlide.on || y / S(60) != (y + d) / S(60)) WantSide();
     if (d) UpdateWindow(g_sideList);
 }
 
@@ -834,7 +841,7 @@ static void ScrollSide(int y) {
 static void SideBy(int d) {
     RECT rc;
     GetClientRect(g_sideList, &rc);
-    GlideTo(g_sideList, &g_sideGlide, GlideEnd(g_sideGlide) + d, g_sideAll + 44 - rc.bottom, 30);
+    GlideTo(g_sideList, &g_sideGlide, GlideEnd(g_sideGlide) + d, g_sideAll + S(44) - rc.bottom, 30);
 }
 
 // The contents, the width or the kind of the panel are new.
@@ -853,16 +860,16 @@ static void SideChanged() {
 static void LayoutSide(int x, int y, int w, int h) {
     bool comments = g_sideMode == SIDE_COMMENTS;
     MoveWindow(g_side, x, y, w, h, TRUE);
-    MoveWindow(g_sideTitle, 10, 9, w - (comments ? 154 : 50), 18, TRUE);
-    MoveWindow(g_sort, w - 140, 5, 102, 23, TRUE);
-    MoveWindow(g_sideClose, w - 32, 5, 24, 23, TRUE);
+    MoveWindow(g_sideTitle, T(10), S(9) - (High(18) - S(18)) / 2, w - (comments ? T(154) : T(50)), High(18), TRUE);
+    MoveWindow(g_sort, w - T(140), S(5), T(102), S(23), TRUE);
+    MoveWindow(g_sideClose, w - T(32), S(5), T(24), S(23), TRUE);
     int top = SIDE_HEAD;
     if (comments) {
-        MoveWindow(g_writeText, 10, top + 2, w - 20, 16, TRUE);
-        MoveWindow(g_write, 8, top + 20, w - 16, 50, TRUE);
-        MoveWindow(g_send, w - 100, top + 74, 92, 23, TRUE);
-        MoveWindow(g_noReply, w - 184, top + 74, 80, 23, TRUE);
-        top += 102;
+        MoveWindow(g_writeText, T(10), top + S(18) - High(16), w - T(20), High(16), TRUE);
+        MoveWindow(g_write, T(8), top + S(20), w - T(16), S(50), TRUE);
+        MoveWindow(g_send, w - T(100), top + S(74), T(92), S(23), TRUE);
+        MoveWindow(g_noReply, w - T(184), top + S(74), T(80), S(23), TRUE);
+        top += S(102);
     }
     HWND c[] = { g_writeText, g_write, g_send, g_sort };
     for (int i = 0; i < 4; i++) ShowWindow(c[i], comments ? SW_SHOW : SW_HIDE);
@@ -922,16 +929,16 @@ static Str SideNote() {
 
 static void DrawSimilar(HDC dc, HDC mem, int i, int y, int w) {
     Video& v = g_similar[i];
-    DrawPicture(dc, mem, &v.thumb, 8, y, SIDE_THUMB_W, SIDE_THUMB_H, 6);
-    DrawLength(dc, v.duration, 8 + SIDE_THUMB_W, y + SIDE_THUMB_H - (WatchedPercent(v) ? 4 : 0));
-    DrawWatched(dc, v, 8, y + SIDE_THUMB_H, SIDE_THUMB_W);
-    int x = 8 + SIDE_THUMB_W + 8, room = w - x - 6;
+    DrawPicture(dc, mem, &v.thumb, S(8), y, SIDE_THUMB_W, SIDE_THUMB_H, S(6));
+    DrawLength(dc, v.duration, S(8) + SIDE_THUMB_W, y + SIDE_THUMB_H - (WatchedPercent(v) ? S(4) : 0));
+    DrawWatched(dc, v, S(8), y + SIDE_THUMB_H, SIDE_THUMB_W);
+    int x = S(8) + SIDE_THUMB_W + S(8), room = w - x - S(6);
     SetTextColor(dc, RGB(15, 15, 15));
     SelectObject(dc, g_bold);
     int lines = (WrappedHeight(dc, v.title, room) + g_lineH - 2) / (g_lineH - 1);
     lines = lines < 1 ? 1 : lines > 3 ? 3 : lines;
     Text(dc, v.title, x, y, room, lines * g_lineH, DT_WORDBREAK | DT_EDITCONTROL);
-    y += lines * g_lineH + 2;
+    y += lines * g_lineH + S(2);
     SelectObject(dc, g_font);
     SetTextColor(dc, RGB(96, 96, 96));
     Text(dc, v.channel, x, y, room, g_lineH, DT_SINGLELINE);
@@ -964,9 +971,9 @@ static void DrawComment(HDC dc, HDC mem, Comment& c, int y, int w) {
         SelectObject(dc, g_bold);
         GetTextExtentPoint32W(dc, c.name.c_str(), (int)c.name.size(), &name);
         RECT n = p.name;
-        if (n.left + name.cx + 8 + age.cx < n.right) n.right = n.left + name.cx + 2; else n.right -= age.cx + 8;
+        if (n.left + name.cx + S(8) + age.cx < n.right) n.right = n.left + name.cx + S(2); else n.right -= age.cx + S(8);
         DrawPart(dc, c.name, n, g_bold, dark);
-        n.left = n.right + 6;
+        n.left = n.right + S(6);
         n.right = p.name.right;
         DrawPart(dc, c.age, n, g_font, grey);
         // Every line must be drawn at the height that it was given room for.
@@ -1002,8 +1009,8 @@ static void PaintSide() {
         SetBkMode(back, TRANSPARENT);
         if (g_sideMode == SIDE_SIMILAR) {
             for (int i = 0; i < (int)g_similar.size(); i++) {
-                int y = 8 + i * (SIDE_THUMB_H + 10) - g_sideScroll;
-                if (y < c.bottom && y + SIDE_THUMB_H + 10 > c.top) DrawSimilar(back, mem, i, y, width);
+                int y = S(8) + i * SimilarRow() - g_sideScroll;
+                if (y < c.bottom && y + SimilarRow() > c.top) DrawSimilar(back, mem, i, y, width);
             }
         } else if (g_sideMode == SIDE_INFO) DrawInfo(back, mem, width, c);
         else for (size_t i = 0; i < g_comments.size(); i++) {
@@ -1014,7 +1021,7 @@ static void PaintSide() {
         Str note = SideNote();
         SelectObject(back, g_font);
         SetTextColor(back, RGB(96, 96, 96));
-        Text(back, note, 10, g_sideAll - g_sideScroll + 6, width - 20, 60, DT_WORDBREAK);
+        Text(back, note, S(10), g_sideAll - g_sideScroll + S(6), width - S(20), S(60), DT_WORDBREAK);
         BitBlt(dc, c.left, c.top, w, h, back, c.left, c.top, SRCCOPY);
         RestoreDC(back, state);
         DeleteObject(bmp);
@@ -1040,8 +1047,8 @@ static bool SideAt(int x, int y, bool press) {
     }
     if (g_sideMode == SIDE_INFO) return InfoAt(x, y, press);
     if (g_sideMode == SIDE_SIMILAR) {
-        int row = SIDE_THUMB_H + 10, i = (y - 8) / row;
-        if (y < 8 || i >= (int)g_similar.size() || (y - 8) % row >= SIDE_THUMB_H) return false;
+        int row = SimilarRow(), i = (y - S(8)) / row;
+        if (y < S(8) || i >= (int)g_similar.size() || (y - S(8)) % row >= row - S(10)) return false;
         if (press) {
             Str id = g_similar[i].id, title = g_similar[i].title;      // the list is emptied by playing
             TakeListed(g_similar[i]);
@@ -1102,16 +1109,16 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         si.fMask = SIF_TRACKPOS;
         GetScrollInfo(h, SB_VERT, &si);
         switch (LOWORD(wp)) {
-        case SB_LINEUP: SideBy(-40); break;
-        case SB_LINEDOWN: SideBy(40); break;
-        case SB_PAGEUP: SideBy(40 - rc.bottom); break;
-        case SB_PAGEDOWN: SideBy(rc.bottom - 40); break;
+        case SB_LINEUP: SideBy(-S(40)); break;
+        case SB_LINEDOWN: SideBy(S(40)); break;
+        case SB_PAGEUP: SideBy(S(40) - rc.bottom); break;
+        case SB_PAGEDOWN: SideBy(rc.bottom - S(40)); break;
         case SB_THUMBTRACK: case SB_THUMBPOSITION: ScrollSide(si.nTrackPos); break;
         }
         return 0; }
     case WM_MOUSEWHEEL:
         g_sideWheel += GET_WHEEL_DELTA_WPARAM(wp);
-        SideBy(-(g_sideWheel / WHEEL_DELTA * 90));
+        SideBy(-(g_sideWheel / WHEEL_DELTA * S(90)));
         g_sideWheel %= WHEEL_DELTA;
         return 0;
     case WM_SETCURSOR:
@@ -1126,7 +1133,7 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_CONTEXTMENU: {
         POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }, c = p;
         ScreenToClient(h, &c);
-        int row = SIDE_THUMB_H + 10, y = c.y + g_sideScroll - 8, i = y / row;
+        int row = SimilarRow(), y = c.y + g_sideScroll - S(8), i = y / row;
         if (lp != -1 && g_sideMode == SIDE_SIMILAR && y >= 0 && i < (int)g_similar.size() && y % row < SIDE_THUMB_H)
             VideoMenu(g_similar[i], p);
         return 0; }

@@ -8,14 +8,17 @@ Format, all numbers 16 bit, little endian:
     count
     count + 1 starts of the texts, in characters
     the texts in UTF-16, sorted, without U+FE0F
-    then for each emoji in the same order: 16 colors (premultiplied BGRA), 16 x 16 pixels of 4 bits, high half first
+    count + 1 starts of the pictures, in bytes and 32 bit each
+    the pictures in the same order, each packed with deflate by itself:
+        16 colors (premultiplied BGRA), 32 x 32 pixels of 4 bits, high half first
+emoji.h makes the size from it that the screen needs, 16 x 16 at 100%.
 """
-import json, os, struct, sys
+import json, os, struct, sys, zlib
 import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SIZE, COLORS = 16, 16
+SIZE, COLORS = 32, 16
 np.random.seed(1)
 
 def utf16(code):
@@ -65,12 +68,15 @@ def main():
     for t in texts: at += len(t); starts.append(at)
     out += struct.pack("<%dH" % len(starts), *starts)
     out += b"".join(struct.pack("<%dH" % len(t), *t) for t in texts)
-    off = 0
-    for i in range(0, len(texts), 400):
-        colors, index, d = reduce(pics[i:i + 400])
+    off, pictures, places = 0, b"", [0]
+    for i in range(0, len(texts), 100):
+        colors, index, d = reduce(pics[i:i + 100])
         off += d * len(colors)
         for c, x in zip(colors, index):
-            out += c[:, [2, 1, 0, 3]].tobytes() + (x[0::2] << 4 | x[1::2]).astype("uint8").tobytes()
+            z = zlib.compressobj(9, zlib.DEFLATED, -15)
+            pictures += z.compress(c[:, [2, 1, 0, 3]].tobytes() + (x[0::2] << 4 | x[1::2]).astype("uint8").tobytes()) + z.flush()
+            places.append(len(pictures))
+    out += struct.pack("<%dI" % len(places), *places) + pictures
     open(os.path.join(HERE, "..", "emoji.bin"), "wb").write(out)
     print(len(texts), "emoji,", len(out), "bytes, longest", max(map(len, texts)), "error", (off / len(texts) / 4) ** .5)
 

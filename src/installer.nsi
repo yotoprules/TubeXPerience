@@ -49,10 +49,10 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 yotoprules, GPL 3"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "setup.bmp"
 
 !define MUI_WELCOMEPAGE_TITLE "Install ${APP} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "A YouTube client for Windows XP SP3 and newer.$\r$\n$\r$\nTubeXPerience needs yt-dlp and MPlayer. If they are missing, it offers to download them when it starts, about 33 MB together.$\r$\n$\r$\nIf TubeXPerience is already installed, your settings and sign-in stay.$\r$\n$\r$\nTubeXPerience is free software under the GNU General Public License, version 3, and comes without any warranty."
+!define MUI_WELCOMEPAGE_TEXT "A YouTube client for Windows XP SP3 and newer.$\r$\n$\r$\nTubeXPerience needs yt-dlp and MPlayer. If they are missing, it offers to download them when it starts, 33 to 38 MB together.$\r$\n$\r$\nIf TubeXPerience is already installed, your settings and sign-in stay.$\r$\n$\r$\nTubeXPerience is free software under the GNU General Public License, version 3, and comes without any warranty."
 !insertmacro MUI_PAGE_WELCOME
 
-!define MUI_DIRECTORYPAGE_TEXT_TOP "TubeXPerience keeps its settings, yt-dlp and MPlayer in this folder, so you must be able to write to it. The suggested one always works. With yt-dlp and MPlayer it needs about 130 MB."
+!define MUI_DIRECTORYPAGE_TEXT_TOP "TubeXPerience keeps its settings, yt-dlp and MPlayer in this folder, so you must be able to write to it. The suggested one always works. With yt-dlp and MPlayer it needs up to 170 MB."
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckFolder
 !insertmacro MUI_PAGE_DIRECTORY
 
