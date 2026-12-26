@@ -22,8 +22,11 @@ ls zlib/*.c lzma/*.c | xargs -P 4 -I{} sh -c '
   "$0" -O2 "$@" -DZ_SOLO -c {} -o "'"$OBJ"'/$(dirname {})-$(basename {} .c).o"' $T-gcc $FLAGS
 wait
 # Linked with gcc, not g++: libstdc++ would pull in functions that XP lacks.
+# No time stamp and always the same order, so that the same source gives exactly the same file.
+LC_ALL=C
+export LC_ALL
 $T-gcc "$OBJ"/*.o -o "$OUT/TubeXPerience.exe" \
-  -mwindows -municode -static -s -Wl,--gc-sections \
+  -mwindows -municode -static -s -Wl,--gc-sections -Wl,--no-insert-timestamp \
   -Wl,--major-os-version,5,--minor-os-version,1 \
   -Wl,--major-subsystem-version,5,--minor-subsystem-version,1 \
   -lcomctl32 -lcomdlg32 -lgdi32 -ladvapi32 -lgdiplus -lole32 -lws2_32 -lcrypt32 -lshell32 -lmsimg32 -luxtheme -lwinmm -lversion
