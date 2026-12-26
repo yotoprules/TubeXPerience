@@ -4,15 +4,18 @@
 
 struct Face {
     std::string id;                // the channel, or ? and a video if the tile did not name the channel
+    std::string owner;             // for a video: its channel, once that is known
     std::string url, data;         // data: the small JPEG, shared by all videos of the channel
     int day;                       // when the address was asked for
     int tries;
+    int list;                      // the list on screen when it failed. The next list asks again.
     PictureState state;            // of the address: PIC_ASKED while on its way
 };
 enum { FACE_DAYS = 30, MOST_FACES = 1500, FACE_FAILURES = 6 };
 static std::vector<Face> g_faces;  // only ever gets longer, so a number stays valid
 static bool g_facesNew;            // there is something to save
 static int g_faceFailures;         // in a row
+static int g_faceList;             // the list on screen when these were counted
 
 static int Today() {
     FILETIME t;
@@ -31,7 +34,7 @@ static int FindFace(const std::string& id) {
     for (size_t i = 0; i < g_faces.size(); i++) if (g_faces[i].id == id) return (int)i;
     Face f;
     f.id = id;
-    f.day = f.tries = 0;
+    f.day = f.tries = f.list = 0;
     f.state = PIC_NONE;
     g_faces.push_back(f);
     return (int)g_faces.size() - 1;
@@ -57,7 +60,7 @@ static void LoadFaces() {
         f.id = s.substr(p, a - p);
         f.url = s.substr(b + 1, e - b - 1);
         f.day = day;
-        f.tries = 0;
+        f.tries = f.list = 0;
         f.state = PIC_HERE;
         g_faces.push_back(f);
     }
@@ -98,8 +101,8 @@ static void AskFace(int i) {
     f->json = "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20260708.00.00\",\"hl\":\"en\","
         "\"gl\":\"" + Country() + "\"}},\"" + (video ? "videoId\":\"" + face.id.substr(1) : "browseId\":\"" + face.id) + "\"}";
     f->headers = video ? "X-Goog-FieldMask: contents.twoColumnWatchNextResults.results.results.contents."
-        "videoSecondaryInfoRenderer.owner.videoOwnerRenderer.thumbnail.thumbnails.url\r\n" :
-        "X-Goog-FieldMask: metadata.channelMetadataRenderer.avatar.thumbnails.url\r\n";
+        "videoSecondaryInfoRenderer.owner.videoOwnerRenderer.thumbnail.thumbnails.url," + std::string(OWNER_MASK) + "\r\n" :
+        std::string("X-Goog-FieldMask: metadata.channelMetadataRenderer.avatar.thumbnails.url\r\n");
     face.state = PIC_ASKED;
     Ask(f, false);
 }
@@ -108,6 +111,11 @@ static void AskFace(int i) {
 static bool ReadyFace(int i) {
     Video& v = g_videos[i];
     int n = FindFace(FaceKey(v));
+    if (!g_faces[n].owner.empty()) {
+        // The video was in an earlier list too, and it is known whose it is.
+        v.channelId = g_faces[n].owner;
+        n = FindFace(v.channelId);
+    }
     Face& face = g_faces[n];
     if (!face.data.empty()) {
         v.avatar.data = face.data;
@@ -115,6 +123,9 @@ static bool ReadyFace(int i) {
         RedrawItem(i);
         return false;
     }
+    // YouTube refuses now and then. A new list, such as after a click on Home, is a new chance.
+    if (g_faceList != g_listSerial) { g_faceList = g_listSerial; g_faceFailures = 0; }
+    if (face.state == PIC_FAILED && face.list != g_listSerial) { face.state = PIC_NONE; face.tries = 0; }
     if (face.state == PIC_NONE && g_faceFailures < FACE_FAILURES) AskFace(n);
     if (face.state != PIC_HERE) return false;
     // Another video of the same channel may be fetching it already.
@@ -125,7 +136,20 @@ static bool ReadyFace(int i) {
 }
 
 static void OnFace(Fetch* f) {
-    Face& face = g_faces[f->item];
+    int n = f->item;
+    std::string id = f->ok && g_faces[n].id[0] == '?' ? ReadOwnerId(f->body) : std::string();
+    if (!id.empty()) {
+        // Now it is known whose video it is, also for the menu. From here on the picture belongs to the channel.
+        Str video = FromUtf8(g_faces[n].id.substr(1));
+        for (size_t i = 0; i < g_videos.size(); i++)
+            if (g_videos[i].id == video && g_videos[i].channelId.empty()) g_videos[i].channelId = id;
+        g_faces[n].owner = id;
+        g_faces[n].state = PIC_NONE;
+        n = FindFace(id);
+        // A video of several channels comes without a picture. Then the channel is asked for it.
+        if (g_faces[n].state != PIC_NONE || !strstr(f->body.c_str(), "\"thumbnails\":")) { g_faceFailures = 0; WantPictures(); return; }
+    }
+    Face& face = g_faces[n];
     const char* p = strstr(f->body.c_str(), "\"thumbnails\":");
     std::string url = f->ok && p ? JsonString(JsonGet(JsonFirst(p + 13), "url")) : std::string();
     size_t size = url.find("=s"), host = url.find('/', 8);
@@ -140,10 +164,11 @@ static void OnFace(Fetch* f) {
         g_faceFailures = 0;
     } else {
         face.state = !f->ok && ++face.tries < 2 ? PIC_NONE : PIC_FAILED;
+        face.list = g_listSerial;
         if (!f->ok) g_faceFailures++;
         static int logged;
         if (logged++ < 5) Log(L"Channel picture: " + FromUtf8(f->ok ? "none in the answer, " + JsonShape(f->body) : f->error));
-        if (g_faceFailures == FACE_FAILURES) Log(L"No more channel pictures are asked for in this run");
+        if (g_faceFailures == FACE_FAILURES) Log(L"No more channel pictures are asked for in this list");
     }
     WantPictures();
 }
@@ -152,6 +177,10 @@ static void OnFace(Fetch* f) {
 static void OnFacePicture(const Video& v, bool ok) {
     int n = FindFace(FaceKey(v));
     if (ok) { g_faces[n].data = v.avatar.data; WantPictures(); return; }
-    // Perhaps the channel has a new one. The next run asks for its address again.
-    if (v.avatar.state == PIC_FAILED && g_faces[n].state == PIC_HERE) { g_faces[n].state = PIC_FAILED; g_facesNew = true; }
+    // Perhaps the channel has a new one. The next list asks for its address again.
+    if (v.avatar.state == PIC_FAILED && g_faces[n].state == PIC_HERE) {
+        g_faces[n].state = PIC_FAILED;
+        g_faces[n].list = g_listSerial;
+        g_facesNew = true;
+    }
 }

@@ -1,0 +1,4 @@
+# Windows XP's Notepad needs CRLF. These files also go into the download.
+*.txt text eol=crlf
+/LICENSE text eol=crlf
+/TubeXPerience.ini text eol=crlf

@@ -25,21 +25,26 @@ static void OpenWeb(const Str& address) {
 static void OpenVideo(const Video& v) {
     if (v.isChannel) OpenChannel(v);
     else if (v.isPlaylist) OpenPlaylist(v);
-    else Play(v.id, v.title);
+    else { TakeListed(v); Play(v.id, v.title); }
 }
 
 // at: on the screen. from: the entry, which is copied because the list can change while the menu is open.
 static void VideoMenu(const Video& from, POINT at) {
-    enum { OPEN = 1, CHANNEL, LINK, TITLE, WEB };
+    enum { OPEN = 1, RESTART, CHANNEL, LINK, TITLE, WEB };
     Video v = from;
     v.thumb.bitmap = v.avatar.bitmap = NULL;
     const wchar_t* kind = v.isChannel ? L"channel" : v.isPlaylist ? L"playlist" : L"video";
     Str link = v.isChannel ? L"https://www.youtube.com/channel/" + v.id :
                v.isPlaylist ? L"https://www.youtube.com/playlist?list=" + v.id : VideoLink(v.id);
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, OPEN, v.isChannel || v.isPlaylist ? (Str(L"&Open ") + kind).c_str() : L"&Play");
+    int start = StartOf(v);            // where the user stopped
+    AppendMenuW(menu, MF_STRING, OPEN, v.isChannel || v.isPlaylist ? (Str(L"&Open ") + kind).c_str() :
+                start ? (L"&Play from " + Clock(start)).c_str() : L"&Play");
+    if (start) AppendMenuW(menu, MF_STRING, RESTART, L"Play from the &beginning");
     SetMenuDefaultItem(menu, OPEN, FALSE);
-    if (!v.isChannel) AppendMenuW(menu, MF_STRING | (v.channelId.empty() ? MF_GRAYED : 0), CHANNEL, L"&Go to channel");
+    if (!v.isChannel) AppendMenuW(menu, MF_STRING | (v.isPlaylist && v.channelId.empty() ? MF_GRAYED : 0), CHANNEL, L"&Go to channel");
+    Str shown = ShownList();
+    if (!v.isChannel && !v.isPlaylist) AddListMenu(menu);
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, LINK, (Str(L"&Copy ") + kind + L" link").c_str());
     AppendMenuW(menu, MF_STRING, TITLE, v.isChannel ? L"Copy &name" : L"Copy &title");
@@ -48,9 +53,14 @@ static void VideoMenu(const Video& from, POINT at) {
     DestroyMenu(menu);
     switch (pick) {
     case OPEN: OpenVideo(v); break;
-    case CHANNEL: OpenChannelById(FromUtf8(v.channelId), v.channel); break;
+    case RESTART: g_fromStart = true; OpenVideo(v); break;
+    case CHANNEL:
+        if (v.channelId.empty()) OpenChannelByVideo(v.id, v.channel);
+        else OpenChannelById(FromUtf8(v.channelId), v.channel);
+        break;
     case LINK: CopyText(link); break;
     case TITLE: CopyText(NoEmoji(v.title)); break;
     case WEB: OpenWeb(link); break;
+    default: ListMenuPick(pick, v, shown);
     }
 }

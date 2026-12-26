@@ -62,3 +62,7 @@ bool ReadItems(const std::string& json, std::vector<WebItem>* all, std::string* 
 // Which channel has this name, as in "@name"?
 VideoAsk ResolveAsk(const std::string& handle);
 std::string ReadResolved(const std::string& json);
+// Whose video it is, for lists that do not say. Of several channels it is the first one.
+extern const char OWNER_MASK[];
+VideoAsk OwnerAsk(const std::string& video);
+std::string ReadOwnerId(const std::string& json);

@@ -19,13 +19,15 @@ VideoAsk RateAsk(const std::string& video, Rating rating);
 // parent: the comment that is replied to, or empty. text: with \n between lines.
 VideoAsk WriteAsk(const std::string& video, const std::string& parent, const std::string& text);
 
+struct Owner { std::string name, id, photo, subscribers; };    // id is empty if not known
+
 struct WatchInfo {
     Rating rating;
     std::string more;              // YouTube's mark for further similar videos
     std::string top, newest;       // its marks for the comments. Empty if there are none
     std::string count;             // how many comments, as "2.4M"
     std::string title, views, date, likes, description;        // as YouTube words them, such as "19 million likes"
-    std::string owner, ownerId, ownerPhoto, subscribers;       // the channel
+    std::vector<Owner> owners;     // the channel, or several if they made the video together
 };
 WatchInfo ReadWatch(const std::string& json);
 std::string ReadSimilarMore(const std::string& json);
@@ -33,6 +35,7 @@ std::string ReadSimilarMore(const std::string& json);
 struct CommentText {
     std::string id, name, photo, age, likes, text, badge;
     std::string mark;              // for its replies
+    std::string to;                // "@name" if it starts with one, as an answer to another reply does
     int replies;
     bool liked;                    // by the user
 };

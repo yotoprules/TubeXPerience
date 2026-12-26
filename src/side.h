@@ -25,9 +25,10 @@ struct Comment {
     int replies, depth, y, h, lines;   // lines: how many the text needs
     bool open, asked, whole;           // whole: a long text is shown to its end
     bool liked, liking;                // liking: YouTube has not answered yet
+    bool waiting;                      // a reply whose own replies are not here yet
     Picture photo;
     Comment() : replies(0), depth(0), y(0), h(0), lines(0), open(false), asked(false), whole(false),
-                liked(false), liking(false), photo(NewPicture("")) {}
+                liked(false), liking(false), waiting(false), photo(NewPicture("")) {}
 };
 
 static int g_sideSerial;               // grows when another video starts, so late answers are ignored
@@ -46,6 +47,8 @@ static Rating g_rated, g_rateWanted;   // what YouTube knows, and what the user 
 static bool g_rateBusy, g_rateTouched;
 static std::string g_replyTo;          // the comment that is being replied to
 static Str g_replyName, g_writeNote;
+static std::string g_wanted;           // the reply whose own replies the user wants to see
+static int g_wantedParts;              // how much more of the list has been asked for because of that
 static bool g_writing, g_writeFailed;
 static int g_sideScroll, g_sideWheel, g_sideAll, g_sideMeasured;
 static int g_textH = 13;              // of a line of the normal font
@@ -109,7 +112,10 @@ static void DropSidePictures() {
     }
     LeaveCriticalSection(&g_fetchLock);
     if (gone.empty()) return;
-    if (g_ownerPhoto.state == PIC_ASKED && gone.find(g_ownerPhoto.url + "\n") != std::string::npos) g_ownerPhoto.state = PIC_NONE;
+    for (size_t i = 0; i < g_infoOwners.size(); i++) {
+        Picture& p = g_infoOwners[i].photo;
+        if (p.state == PIC_ASKED && gone.find(p.url + "\n") != std::string::npos) p.state = PIC_NONE;
+    }
     for (size_t i = 0; i < g_similar.size() + g_comments.size(); i++) {
         Picture& p = i < g_similar.size() ? g_similar[i].thumb : g_comments[i - g_similar.size()].photo;
         if (p.state == PIC_ASKED && gone.find(p.url + "\n") != std::string::npos) p.state = PIC_NONE;
@@ -257,6 +263,49 @@ static void ShowWriting() {
     ShowWindow(g_noReply, reply && !g_writing ? SW_SHOW : SW_HIDE);
 }
 
+// Replies to replies. YouTube only gives one list with all replies to a comment, the oldest first. Asked
+// for the replies to a reply, it sends that reply alone. So they are found by the name that they start
+// with, and shown below the reply that they answer. Without a name they stay below the comment.
+
+static size_t ThreadEnd(size_t top) {
+    size_t end = top + 1;
+    while (end < g_comments.size() && g_comments[end].depth) end++;
+    return end;
+}
+
+static void PlaceReply(size_t top, Comment c, const Str& to) {
+    size_t end = ThreadEnd(top), at = end, parent = 0;
+    if (g_comments[end - 1].id.empty()) at--;             // the line that asks for more stays the last
+    for (size_t i = top + 1; i < at && !to.empty(); i++)
+        if (g_comments[i].name == to && (!parent || g_comments[i].replies || !g_comments[parent].replies)) parent = i;
+    c.depth = 1;
+    if (parent) {
+        c.depth = g_comments[parent].depth + 1;
+        for (at = parent + 1; at < end && g_comments[at].depth >= c.depth; ) at++;
+    }
+    g_comments.insert(g_comments.begin() + at, c);
+}
+
+// Which replies still get a button for their own replies: those that have some further down the list.
+static void MarkWaiting(size_t top) {
+    size_t end = ThreadEnd(top);
+    bool more = g_comments[end - 1].id.empty();
+    for (size_t i = top + 1; i < end; i++) {
+        Comment& c = g_comments[i];
+        c.waiting = more && c.replies > 0 && !(i + 1 < end && g_comments[i + 1].depth > c.depth);
+        if (c.id == g_wanted && !c.waiting) g_wanted.clear();
+    }
+}
+
+static void WantReplies(size_t i) {
+    size_t more = i;
+    while (more < g_comments.size() && !g_comments[more].id.empty()) more++;
+    if (more == g_comments.size()) return;
+    g_wantedParts = g_wanted == g_comments[i].id ? g_wantedParts + 1 : 1;
+    g_wanted = g_comments[i].id;
+    AskReplies(more);
+}
+
 static void ReplyTo(size_t i) {
     const Comment& c = g_comments[i];
     if (g_writing) return;
@@ -316,16 +365,19 @@ static void OnWritten(SideAsk* a, Written w, const std::string& id, const Str& w
     c.text = Rich(a->text);
     c.photo = NewPicture(AccountChannel().photo);
     size_t at = 0;
-    for (size_t i = 0; !a->id.empty() && i < g_comments.size(); i++)
-        if (g_comments[i].id == a->id) { c.depth = 1; at = i + 1; }
-    g_comments.insert(g_comments.begin() + at, c);
+    while (at < g_comments.size() && g_comments[at].id != a->id) at++;
+    bool reply = !a->id.empty() && at < g_comments.size();
+    if (reply) {
+        PlaceReply(at, c, a->text[0] == L'@' ? a->text.substr(0, a->text.find_first_of(L" \n\t")) : Str());
+        MarkWaiting(at);
+    } else g_comments.insert(g_comments.begin(), c);
     SetWindowTextW(g_write, L"");
     g_replyTo.clear();
     g_replyName.clear();
-    g_writeNote = c.depth ? L"Your reply was posted." : L"Your comment was posted.";
+    g_writeNote = reply ? L"Your reply was posted." : L"Your comment was posted.";
     ShowWriting();
     g_sideMeasured = 0;
-    if (!at) g_sideScroll = 0;
+    if (!reply) g_sideScroll = 0;
     SideChanged();
 }
 
@@ -375,7 +427,7 @@ static void OnSidePicture(Fetch* f) {
     std::vector<Picture*> all;
     for (size_t i = 0; i < g_similar.size(); i++) all.push_back(&g_similar[i].thumb);
     for (size_t i = 0; i < g_comments.size(); i++) all.push_back(&g_comments[i].photo);
-    all.push_back(&g_ownerPhoto);
+    for (size_t i = 0; i < g_infoOwners.size(); i++) all.push_back(&g_infoOwners[i].photo);
     for (size_t i = 0; i < all.size(); i++) {
         if (all[i]->state != PIC_ASKED || all[i]->url != f->side->url) continue;
         if (f->ok) { all[i]->data = f->body; all[i]->state = PIC_HERE; }
@@ -437,19 +489,25 @@ static void OnReplies(SideAsk* a, const std::string& json) {
     ReadComments(json, &all, &next);
     Log(Num((int)all.size()) + L" replies");
     Comment& c = g_comments[at];
-    int depth = c.id.empty() ? c.depth : c.depth + 1;
     c.asked = false;
-    if (c.id.empty()) g_comments.erase(g_comments.begin() + at);      // the line that asked for more
-    else { c.open = true; at++; }
-    std::vector<Comment> add;
-    for (size_t i = 0; i < all.size(); i++) if (!HaveComment(all[i].id)) add.push_back(MakeComment(all[i], depth));
+    if (c.id.empty()) {                // the line that asked for more
+        g_comments.erase(g_comments.begin() + at);
+        do at--; while (at && g_comments[at].depth);       // back to the comment; this line is never the first
+    } else c.open = true;
+    for (size_t i = 0; i < all.size(); i++)
+        if (!HaveComment(all[i].id)) PlaceReply(at, MakeComment(all[i], 1), Plain(FromUtf8(all[i].to)));
     if (!next.empty() && !all.empty()) {
         Comment more;
         more.mark = next;
-        more.depth = depth;
-        add.push_back(more);
+        more.depth = 1;
+        g_comments.insert(g_comments.begin() + ThreadEnd(at), more);
     }
-    g_comments.insert(g_comments.begin() + at, add.begin(), add.end());
+    MarkWaiting(at);
+    for (size_t i = at + 1, end = ThreadEnd(at); i < end && !g_wanted.empty(); i++)
+        if (g_comments[i].id == g_wanted) {
+            // Some answers don't say whom they answer, and then this would go on through the whole list.
+            if (g_wantedParts < 4) WantReplies(i); else g_wanted.clear();
+        }
 }
 
 static void CloseReplies(size_t i) {
@@ -471,6 +529,7 @@ static void SideFailed(SideAsk* a, const Str& why) {
     if (a->kind == FETCH_WATCH) g_watchAsked = false;
     if (a->kind == FETCH_SIMILAR) { g_similarMore.clear(); g_similarAsked = false; }
     if (a->kind == FETCH_COMMENTS) { g_commentsMore.clear(); g_commentsAsked = false; }
+    if (a->kind == FETCH_REPLIES) g_wanted.clear();
     if (a->kind == FETCH_REPLIES)
         for (size_t i = 0; i < g_comments.size(); i++) if (g_comments[i].mark == a->id) g_comments[i].asked = false;
     SideChanged();
@@ -587,13 +646,13 @@ static bool WithLike(const Comment& c) { return AccountSignedIn() && !c.id.empty
 
 struct CommentParts { RECT photo, name, text, more, likes, like, reply, replies; };
 static Str RepliesText(const Comment& c) {
-    if (c.asked) return L"Loading...";
+    if (c.asked || (!c.id.empty() && c.id == g_wanted)) return L"Loading...";
     if (c.id.empty()) return L"Show more replies";
     if (c.open) return L"Hide replies";
     return c.replies == 1 ? Str(L"1 reply") : c.replies > 1 ? Num(c.replies) + L" replies" : Str(L"Replies");
 }
 
-static bool HasReplies(const Comment& c) { return c.id.empty() || c.open || (c.replies > 0 && !c.mark.empty()); }
+static bool HasReplies(const Comment& c) { return c.id.empty() || c.open || (c.depth ? c.waiting : c.replies > 0 && !c.mark.empty()); }
 
 // Emoji are a little higher than a line of small text.
 static int CommentLine(const Comment& c) { return g_textH < EMOJI_LINE && HasEmoji(c.text) ? (int)EMOJI_LINE : g_textH; }
@@ -733,7 +792,10 @@ static void WantSide() {
         }
         return;
     }
-    if (g_sideMode == SIDE_INFO) { if (g_watchHere) WantSidePicture(&g_ownerPhoto); return; }
+    if (g_sideMode == SIDE_INFO) {
+        for (size_t i = 0; g_watchHere && i < g_infoOwners.size(); i++) WantSidePicture(&g_infoOwners[i].photo);
+        return;
+    }
     for (size_t i = 0; i < g_comments.size(); i++) {
         Comment& c = g_comments[i];
         if (c.y + c.h < top - rc.bottom || c.y > bottom + rc.bottom) FreePicture(&c.photo);
@@ -817,7 +879,7 @@ static void OpenSide(int mode) {
     g_sideScroll = 0;
     g_sideMeasured = 0;
     if (mode == SIDE_NONE) {
-        FreePicture(&g_ownerPhoto);
+        FreeOwnerPhotos();
         DropSidePictures();
         for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
         for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
@@ -861,7 +923,8 @@ static Str SideNote() {
 static void DrawSimilar(HDC dc, HDC mem, int i, int y, int w) {
     Video& v = g_similar[i];
     DrawPicture(dc, mem, &v.thumb, 8, y, SIDE_THUMB_W, SIDE_THUMB_H, 6);
-    DrawLength(dc, v.duration, 8 + SIDE_THUMB_W, y + SIDE_THUMB_H);
+    DrawLength(dc, v.duration, 8 + SIDE_THUMB_W, y + SIDE_THUMB_H - (WatchedPercent(v) ? 4 : 0));
+    DrawWatched(dc, v, 8, y + SIDE_THUMB_H, SIDE_THUMB_W);
     int x = 8 + SIDE_THUMB_W + 8, room = w - x - 6;
     SetTextColor(dc, RGB(15, 15, 15));
     SelectObject(dc, g_bold);
@@ -981,6 +1044,7 @@ static bool SideAt(int x, int y, bool press) {
         if (y < 8 || i >= (int)g_similar.size() || (y - 8) % row >= SIDE_THUMB_H) return false;
         if (press) {
             Str id = g_similar[i].id, title = g_similar[i].title;      // the list is emptied by playing
+            TakeListed(g_similar[i]);
             Play(id, title);
         }
         return true;
@@ -1012,7 +1076,7 @@ static bool SideAt(int x, int y, bool press) {
         if (PtInRect(&p.reply, at)) { if (press) ReplyTo(i); return true; }
         if (PtInRect(&p.replies, at)) {
             if (press && c.open) CloseReplies(i);
-            else if (press) { AskReplies(i); InvalidateRect(g_sideList, NULL, FALSE); }
+            else if (press) { if (c.waiting) WantReplies(i); else AskReplies(i); InvalidateRect(g_sideList, NULL, FALSE); }
             return true;
         }
         return false;

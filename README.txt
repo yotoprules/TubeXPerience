@@ -1,16 +1,22 @@
-TubeXPerience 0.12 - video info, channel pages, options, SponsorBlock
-=====================================================================
+TubeXPerience 0.15
+==================
 
 Setup
-1. Extract yt-dlp_x86_winXP.zip next to TubeXPerience.exe, so that you get
-   yt-dlp_x86_winXP\yt-dlp.exe. This version of yt-dlp has nothing to unpack
-   when it starts, unlike the single yt-dlp.exe. If the folder is missing, the
-   single yt-dlp.exe is used.
-2. MPlayer is looked for next to TubeXPerience.exe and in C:\mplayer.
-   If either program is not found, TubeXPerience asks you where it is.
-   For Opus sound, TubeXPerience makes a copy of it on the first start, called
+There are two ways to get TubeXPerience: the installer, TubeXPerience-<version>-setup.exe, or the .zip,
+which you extract to any folder that it can write to.
+The installer needs no administrator. It puts TubeXPerience in Local Settings\Application Data on
+XP and in AppData\Local on newer Windows, for your Windows user only, because TubeXPerience keeps
+its settings and logs in its own folder and updates itself there. Program Files does not allow that.
+"Settings and logs" in the Start menu opens the folder. Uninstalling keeps your settings and
+sign-in, unless you tick the box there. To take the settings of a .zip version along, copy its
+TubeXPerience.ini to that folder.
+
+1. Run TubeXPerience.exe. If yt-dlp or MPlayer is missing, it
+   offers to download them into this folder, about 33 MB together. That needs 130 MB of disk
+   space and takes a few minutes on a slow PC. You can also put them there yourself:
+   yt-dlp_x86_winXP\yt-dlp.exe and mplayer\mplayer.exe. MPlayer is also found in C:\mplayer.
+2. For Opus sound, TubeXPerience makes a copy of MPlayer on the first start, called
    mplayer-opus4.exe, with a few bytes changed. Your mplayer.exe is not touched.
-3. Run TubeXPerience.exe from a folder it can write to.
 
 The list of videos
   At the start, and with the Home button, you get what YouTube recommends to you,
@@ -19,8 +25,27 @@ The list of videos
   Lists and pictures come straight from YouTube. If a search fails that way,
   yt-dlp does it instead, which is slower and has no channel pictures.
   The right mouse button on a video, here, in a channel or in Similar videos, opens a
-  menu: Play, Go to channel, Copy video link, Copy title, Open in web browser. "Go to
-  channel" is grey when YouTube did not say whose video it is.
+  menu: Play, Go to channel, Copy video link, Copy title, Open in web browser. For a video
+  of several channels, "Go to channel" opens the first one.
+
+Subscriptions, Watch later and Playlists
+  When you are signed in, there is a row of buttons above the videos. Recommended is what Home
+  opens. Subscriptions shows the newest videos of the channels you follow, from new to old, and
+  gets more while you scroll. Playlists shows all of yours. Click one to open it, and Back to
+  return.
+  To put a video in a list, click it with the right mouse button. "Add to Watch later" does it
+  at once. "Add to playlist..." shows your playlists, to tick the ones it should be in. Unticking
+  takes it out. In Watch later and in your own playlists there is also "Remove from ...".
+  These changes are made in your YouTube account. New playlists can't be made here.
+
+Going on where you stopped
+  Videos of 3 minutes and more continue where you stopped. The red line in a picture shows how
+  far you got. The Home key goes back to the beginning, and so does "Play from the beginning"
+  in the menu of the right mouse button.
+  When you are signed in, videos that you play for more than 5 seconds are added to your YouTube
+  history, with the time you got to, so that your phone or TV can go on from there, and the
+  other way around. Options has a switch for each of the two, under History.
+  The times are kept in Application Data\TubeXPerience\positions.txt on this PC.
 
 Channels
   Type a name and press Channels instead of Search. Click a channel to open its
@@ -44,7 +69,7 @@ Signing in
   remembered for 30 days in Application Data\TubeXPerience\channel-pictures.txt.
   If your account has more than one channel, click your name to switch.
   Searching works as before and does not use your account. The videos you play here
-  are not added to your YouTube history.
+  are added to your YouTube history, unless you switch that off in Options.
   The sign-in is kept for your Windows user on this PC, encrypted by Windows, in
   Application Data\TubeXPerience and not in this folder. So it survives a new version,
   each PC needs its own, and you can share this folder and the logs: neither has your
@@ -57,6 +82,8 @@ Options
   - Default resolution, and whether one that you pick during a video becomes the default.
   - Sound codec: Opus or AAC.
   - Avoid 60 fps, and faster decoding with a slightly less clean picture. Both help slow PCs.
+  - Continue long videos where you stopped, and add videos to your YouTube history, both on
+    at first.
   - Smooth scrolling, off at first.
   - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
     It is the one set for Windows Explorer in Sounds and Audio Devices.
@@ -72,10 +99,31 @@ Options
   Dislike gets the id. Both see your IP address, neither gets your account.
   Sponsor times: SponsorBlock data, CC BY-NC-SA 4.0.
 
+Updates of yt-dlp and MPlayer
+  About 20 seconds after the start, once a day, TubeXPerience asks GitHub for the version of the
+  newest yt-dlp for Windows XP (https://github.com/nicolaasjan/yt-dlp). If yours is older it asks
+  whether to update. If you say no, it does not offer that version again. Options has a switch
+  for this, and Check now, which always tells you the result. Nothing is downloaded before you
+  say yes. While a download runs, the button there says Stop download.
+  MPlayer has to be build 38677 of March 9, 2025, because the changes for Opus, seeking and sync
+  only fit that one. A different one is offered to be replaced by it, never by a newer one. It
+  comes from https://sourceforge.net/projects/mplayer-win32, without mencoder.exe.
+  An old MPlayer in the mplayer folder is kept as mplayer-old. One in C:\mplayer is not touched.
+  Every download is checked before the old program is replaced, and unpacking waits until no
+  video is playing. After an installation, the addresses YtDlp and MPlayer in the .ini are emptied.
+
+Updates of TubeXPerience
+  Once a day, TubeXPerience also asks GitHub whether there is a newer TubeXPerience
+  (https://github.com/yotoprules/TubeXPerience), and asks you before it downloads anything. The
+  new one takes the place of TubeXPerience.exe and README.txt, and runs once you start it again.
+  Your settings, sign-in and logs stay. After "No" you are not asked about that version again,
+  but Check now in Options still offers it. Options also has a switch for this.
+
 Keys while playing
   Space        pause / play
   Left, Right  10 seconds back / forward
   Up, Down     volume
+  Home         back to the beginning
   F            full screen (or double-click the video)
   Move the mouse near the bottom in full screen to show the controls.
   The list next to the volume sets the resolution, and is remembered (see Options). Only
@@ -91,12 +139,13 @@ Keys while playing
 Next to the video
   Info, Similar videos and Comments open a panel on the right, also in full screen. Press
   the button again, X or Esc to close it. The mouse wheel or Page Up and Page Down scroll it.
-  Info shows the title, views, date, likes, channel and full description. Click a time in
+  Info shows the title, views, date, likes, channel (or channels) and full description. Click a time in
   the description to go there, the channel to open its page, or a link to open it.
   Links to YouTube videos play here, other links open in your web browser.
   Click a similar video to play it. More of them load as you scroll down.
   Comments start with the top ones, or press Newest first. Click "12 replies" to read
-  the replies. Emoji are shown in titles and comments. Ones newer than Unicode 16 are
+  the replies. A reply to another reply is shown below that one, if it starts with the name of
+  the person it answers. YouTube does not say it for the others, so they stand below the comment. Emoji are shown in titles and comments. Ones newer than Unicode 16 are
   left out, and so are emoji in Arabic and Hebrew texts.
   Click the name or picture of someone who wrote a comment to open their channel. Back
   returns to the video, at the same place in it.
@@ -136,6 +185,7 @@ Building
   The emoji pictures are Google's Noto Emoji (Apache License 2.0,
   https://github.com/googlefonts/noto-emoji). src/art has the scripts that prepare
   them and the icons.
+  src/installer.nsi makes the installer with NSIS 3 (Ubuntu package nsis).
 
 License
   Copyright (C) 2026 yotoprules, https://github.com/yotoprules/TubeXPerience
