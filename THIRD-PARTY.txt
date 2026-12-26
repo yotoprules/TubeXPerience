@@ -31,6 +31,12 @@ zlib 1.3, in src/zlib, unchanged, only the files that unpack (from version 0.13)
   Jean-loup Gailly        Mark Adler
   jloup@gzip.org          madler@alumni.caltech.edu
 
+NSIS 3, in the installer and uninstaller only, not in TubeXPerience.exe
+  Copyright (C) 1999-2023 Contributors
+  https://nsis.sourceforge.io
+  zlib/libpng license, the same conditions as those of zlib above. The installer is packed with
+  zlib, so it has no parts under NSIS's other licenses.
+
 LZMA SDK 24.09, in src/lzma, unchanged, only the files that unpack (from version 0.13)
   By Igor Pavlov, public domain. https://www.7-zip.org/sdk.html
 

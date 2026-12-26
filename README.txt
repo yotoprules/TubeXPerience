@@ -2,7 +2,16 @@ TubeXPerience 0.15
 ==================
 
 Setup
-1. Run TubeXPerience.exe from a folder it can write to. If yt-dlp or MPlayer is missing, it
+There are two ways to get TubeXPerience: the installer, TubeXPerience-<version>-setup.exe, or the .zip,
+which you extract to any folder that it can write to.
+The installer needs no administrator. It puts TubeXPerience in Local Settings\Application Data on
+XP and in AppData\Local on newer Windows, for your Windows user only, because TubeXPerience keeps
+its settings and logs in its own folder and updates itself there. Program Files does not allow that.
+"Settings and logs" in the Start menu opens the folder. Uninstalling keeps your settings and
+sign-in, unless you tick the box there. To take the settings of a .zip version along, copy its
+TubeXPerience.ini to that folder.
+
+1. Run TubeXPerience.exe. If yt-dlp or MPlayer is missing, it
    offers to download them into this folder, about 33 MB together. That needs 130 MB of disk
    space and takes a few minutes on a slow PC. You can also put them there yourself:
    yt-dlp_x86_winXP\yt-dlp.exe and mplayer\mplayer.exe. MPlayer is also found in C:\mplayer.
@@ -176,6 +185,7 @@ Building
   The emoji pictures are Google's Noto Emoji (Apache License 2.0,
   https://github.com/googlefonts/noto-emoji). src/art has the scripts that prepare
   them and the icons.
+  src/installer.nsi makes the installer with NSIS 3 (Ubuntu package nsis).
 
 License
   Copyright (C) 2026 yotoprules, https://github.com/yotoprules/TubeXPerience
