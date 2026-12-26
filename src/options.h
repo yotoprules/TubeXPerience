@@ -24,6 +24,9 @@ static const Option OPTIONS[] = {
     { L"Playback", L"Audio", L"251,234,233", L"Sound codec:", SOUNDS },
     { L"Playback", L"Avoid60fps", L"1", L"Avoid 60 fps, for slow PCs", NULL },
     { L"Playback", L"FastPicture", L"1", L"Faster H.264 decoding, slightly less clean picture", NULL },
+    { NULL, NULL, NULL, L"History", NULL },
+    { L"History", L"Resume", L"1", L"Continue long videos where I stopped", NULL },
+    { L"History", L"YouTubeHistory", L"1", L"Add videos I play to my YouTube history, when signed in", NULL },
     { NULL, NULL, NULL, L"Window", NULL },
     { L"Window", L"SmoothScrolling", L"0", L"Smooth scrolling", NULL },
     { L"Window", L"NavigationSound", L"1", L"Play the Windows \"Start Navigation\" sound", NULL },
@@ -31,8 +34,11 @@ static const Option OPTIONS[] = {
     { L"Extras", L"SkipSponsors", L"0", L"Skip sponsors automatically (SponsorBlock)", NULL },
     { L"Extras", L"DislikeEstimate", L"0", L"Show estimated dislikes (Return YouTube Dislike)", NULL },
     { NULL, L"", NULL, L"These ask services outside YouTube about the videos you play.", NULL },
+    { NULL, NULL, NULL, L"Updates", NULL },
+    { L"Updates", L"CheckYtDlp", L"1", L"Look for a new yt-dlp once a day, and ask before downloading it", NULL },
+    { L"Updates", L"CheckSelf", L"1", L"Look for a new TubeXPerience once a day, and ask before downloading it", NULL },
 };
-enum { OPTION_COUNT = sizeof OPTIONS / sizeof *OPTIONS, IDC_OPTION = 1000 };
+enum { OPTION_COUNT = sizeof OPTIONS / sizeof *OPTIONS, IDC_OPTION = 1000, IDC_CHECKNOW = 990 };
 
 static HWND g_options;                 // the button
 
@@ -72,7 +78,12 @@ static void DropYtDlp();
 static void DressButtons(HWND window);
 static LRESULT DrawButton(const DRAWITEMSTRUCT* d);
 static void ExtrasChanged();
+static bool UpdateRunning();
+static void PressCheckNow();
+static bool g_resumeOn, g_historyOn;    // see history.h
 static void ReadOptions() {
+    g_resumeOn = OptionOn(L"Resume");
+    g_historyOn = OptionOn(L"YouTubeHistory");
     g_smooth = OptionOn(L"SmoothScrolling");
     g_navSound = OptionOn(L"NavigationSound");
 }
@@ -97,6 +108,22 @@ static HWND OptionControl(HWND d, const wchar_t* cls, const wchar_t* text, DWORD
     HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, d, (HMENU)(INT_PTR)id, g_inst, NULL);
     SendMessageW(c, WM_SETFONT, (WPARAM)g_font, FALSE);
     return c;
+}
+
+// Gives a small window room for its contents, in the middle of the main one.
+static void PlaceDialog(HWND d, int w, int h) {
+    RECT r = { 0, 0, w, h }, m, wa;
+    AdjustWindowRectEx(&r, GetWindowLongW(d, GWL_STYLE), FALSE, GetWindowLongW(d, GWL_EXSTYLE));
+    GetWindowRect(g_main, &m);
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    int dw = r.right - r.left, dh = r.bottom - r.top, px = (m.left + m.right - dw) / 2, py = (m.top + m.bottom - dh) / 2;
+    MONITORINFO mi = { sizeof mi, {0,0,0,0}, {0,0,0,0}, 0 };
+    if (GetMonitorInfoW(MonitorFromWindow(g_main, MONITOR_DEFAULTTONEAREST), &mi)) wa = mi.rcWork;
+    if (px + dw > wa.right) px = wa.right - dw;
+    if (py + dh > wa.bottom) py = wa.bottom - dh;
+    if (px < wa.left) px = wa.left;
+    if (py < wa.top) py = wa.top;
+    SetWindowPos(d, NULL, px, py, dw, dh, SWP_NOZORDER);
 }
 
 static void CreateOptionControls(HWND d) {
@@ -158,23 +185,14 @@ static void CreateOptionControls(HWND d) {
         y += row + 6;
     }
     int right = left + w + 2 * in;
+    // Below the check box, because it belongs to it. A download that is running can be stopped here.
+    OptionControl(d, L"BUTTON", UpdateRunning() ? L"Stop download" : L"Check now", BS_PUSHBUTTON | WS_TABSTOP, left, y, 104, 25, IDC_CHECKNOW);
     OptionControl(d, L"BUTTON", L"OK", BS_DEFPUSHBUTTON | WS_TABSTOP, right - 176, y, 84, 25, IDOK);
     OptionControl(d, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, right - 84, y, 84, 25, IDCANCEL);
     DressButtons(d);
     y += 25 + 10;
 
-    RECT r = { 0, 0, right + left, y }, m, wa;
-    AdjustWindowRectEx(&r, GetWindowLongW(d, GWL_STYLE), FALSE, GetWindowLongW(d, GWL_EXSTYLE));
-    GetWindowRect(g_main, &m);
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    int dw = r.right - r.left, dh = r.bottom - r.top, px = (m.left + m.right - dw) / 2, py = (m.top + m.bottom - dh) / 2;
-    MONITORINFO mi = { sizeof mi, {0,0,0,0}, {0,0,0,0}, 0 };
-    if (GetMonitorInfoW(MonitorFromWindow(g_main, MONITOR_DEFAULTTONEAREST), &mi)) wa = mi.rcWork;
-    if (px + dw > wa.right) px = wa.right - dw;
-    if (py + dh > wa.bottom) py = wa.bottom - dh;
-    if (px < wa.left) px = wa.left;
-    if (py < wa.top) py = wa.top;
-    SetWindowPos(d, NULL, px, py, dw, dh, SWP_NOZORDER);
+    PlaceDialog(d, right + left, y);
 }
 
 // Returns false if the file cannot be written.
@@ -214,13 +232,13 @@ static INT_PTR CALLBACK OptionsProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
     case WM_DRAWITEM: return DrawButton((const DRAWITEMSTRUCT*)lp);
     case WM_COMMAND:
         if (LOWORD(wp) == IDCANCEL) { EndDialog(d, 0); return TRUE; }
-        if (LOWORD(wp) != IDOK) break;
+        if (LOWORD(wp) != IDOK && LOWORD(wp) != IDC_CHECKNOW) break;
         if (!SaveOptions(d)) {
             MessageBoxW(d, (L"The settings could not be saved in\n" + g_ini + L"\n\nThe file or its folder may be read-only.").c_str(),
                         L"TubeXPerience", MB_OK | MB_ICONWARNING);
             return TRUE;
         }
-        EndDialog(d, 0);
+        EndDialog(d, LOWORD(wp));
         return TRUE;
     }
     return FALSE;
@@ -230,5 +248,5 @@ static void OpenOptions() {
     struct { DLGTEMPLATE t; WORD menu, cls, title; } empty;
     ZeroMemory(&empty, sizeof empty);
     empty.t.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
-    DialogBoxIndirectParamW(g_inst, &empty.t, g_main, OptionsProc, 0);
+    if (DialogBoxIndirectParamW(g_inst, &empty.t, g_main, OptionsProc, 0) == IDC_CHECKNOW) PressCheckNow();
 }

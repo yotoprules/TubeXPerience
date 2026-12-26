@@ -227,6 +227,27 @@ std::string ReadResolved(const std::string& json) {
     return id.compare(0, 2, "UC") == 0 ? id : std::string();
 }
 
+#define OWNER_AT "contents.twoColumnWatchNextResults.results.results.contents.videoSecondaryInfoRenderer.owner." \
+                 "videoOwnerRenderer.navigationEndpoint."
+#define PEOPLE_AT "showDialogCommand.panelLoadingStrategy.inlineContent.dialogViewModel.customContent.listViewModel." \
+                  "listItems.listItemViewModel.title.commandRuns.onTap.innertubeCommand."
+const char OWNER_MASK[] = OWNER_AT "browseEndpoint.browseId," OWNER_AT PEOPLE_AT "browseEndpoint.browseId";
+
+VideoAsk OwnerAsk(const std::string& video) { return Web("next", "\"videoId\":" + Quoted(video), OWNER_MASK); }
+
+// A video of several channels has a list of them in place of the link to the channel.
+std::string ReadOwnerId(const std::string& json) {
+    const char* c = JsonGet(JsonGet(JsonGet(JsonGet(json.c_str(), "contents"), "twoColumnWatchNextResults"), "results"), "results");
+    for (c = JsonFirst(JsonGet(c, "contents")); c; c = JsonNext(c)) {
+        const char* o = JsonGet(JsonGet(JsonGet(JsonGet(c, "videoSecondaryInfoRenderer"), "owner"), "videoOwnerRenderer"),
+                                "navigationEndpoint");
+        const char *b = o ? strstr(o, "\"browseId\":") : NULL, *end = o ? JsonSkip(o) : NULL;
+        std::string id = b && end && b < end ? JsonString(b + 11) : std::string();
+        if (id.size() == 24 && id.compare(0, 2, "UC") == 0) return id;
+    }
+    return std::string();
+}
+
 // The first string after this name, anywhere from p to end.
 static std::string Find(const char* p, const char* end, const char* name) {
     p = p ? strstr(p, name) : NULL;

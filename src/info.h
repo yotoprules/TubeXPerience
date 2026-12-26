@@ -13,20 +13,26 @@ struct InfoPiece {
     RECT at;                           // counted from the top of the panel's contents
 };
 
-static Picture g_ownerPhoto = NewPicture("");
+struct InfoOwner {
+    Str name, subs;
+    std::string id;
+    Picture photo;
+    RECT at;
+};
+
+static std::vector<InfoOwner> g_infoOwners;
 static std::vector<InfoPiece> g_infoPieces;
-static Str g_infoTitle, g_infoLine, g_infoOwner, g_infoSubs;
-static RECT g_infoOwnerAt;
+static Str g_infoTitle, g_infoLine;
 static int g_infoTitleH, g_infoLineY, g_infoLineH, g_infoWidth;      // g_infoWidth: 0 if it must be laid out again
 
+static void FreeOwnerPhotos() { for (size_t i = 0; i < g_infoOwners.size(); i++) FreePicture(&g_infoOwners[i].photo); }
+
 static void ClearInfo() {
-    FreePicture(&g_ownerPhoto);
-    g_ownerPhoto = NewPicture("");
+    FreeOwnerPhotos();
+    g_infoOwners.clear();
     g_infoPieces.clear();
     g_infoTitle.clear();
     g_infoLine.clear();
-    g_infoOwner.clear();
-    g_infoSubs.clear();
     g_infoWidth = 0;
 }
 
@@ -39,17 +45,25 @@ static void JoinInfo(Str* all, const std::string& s) {
 // YouTube has answered.
 static void FillInfo() {
     g_infoTitle = g_watch.title.empty() ? g_playTitle : Rich(FromUtf8(g_watch.title));
-    g_infoOwner = Rich(FromUtf8(g_watch.owner));
-    g_infoSubs = Plain(FromUtf8(g_watch.subscribers));
     g_infoLine.clear();
     JoinInfo(&g_infoLine, g_watch.views);
     JoinInfo(&g_infoLine, g_watch.date);
     JoinInfo(&g_infoLine, g_watch.likes);
-    std::string url = g_watch.ownerPhoto;
-    size_t size = url.find("=s");
-    if (size != std::string::npos) url = url.substr(0, size) + "=s" + ToUtf8(Num(INFO_PHOTO)) + "-c-k-c0x00ffffff-no-rj";
-    FreePicture(&g_ownerPhoto);
-    g_ownerPhoto = NewPicture(url);
+    FreeOwnerPhotos();
+    g_infoOwners.clear();
+    for (size_t i = 0; i < g_watch.owners.size(); i++) {
+        const Owner& from = g_watch.owners[i];
+        InfoOwner o;
+        o.name = Rich(FromUtf8(from.name));
+        o.subs = Plain(FromUtf8(from.subscribers));
+        o.id = from.id;
+        std::string url = from.photo;
+        size_t size = url.find("=s");
+        if (size != std::string::npos) url = url.substr(0, size) + "=s" + ToUtf8(Num(INFO_PHOTO)) + "-c-k-c0x00ffffff-no-rj";
+        o.photo = NewPicture(url);
+        SetRectEmpty(&o.at);
+        g_infoOwners.push_back(o);
+    }
     g_infoWidth = 0;
 }
 
@@ -191,8 +205,11 @@ static int MeasureInfo(int w) {
     g_infoLineY = y;
     g_infoLineH = g_infoLine.empty() ? 0 : WrappedHeight(dc, g_infoLine, room);
     y += g_infoLineH + 10;
-    SetRect(&g_infoOwnerAt, INFO_LEFT, y, right, y + INFO_PHOTO);
-    y += INFO_PHOTO + 14;
+    for (size_t i = 0; i < g_infoOwners.size(); i++) {
+        SetRect(&g_infoOwners[i].at, INFO_LEFT, y, right, y + INFO_PHOTO);
+        y += INFO_PHOTO + 8;
+    }
+    y += 6;
     g_infoPieces.clear();
     Str all = FromUtf8(g_watch.description);
     for (size_t a = 0; a < all.size(); ) {
@@ -219,14 +236,19 @@ static void DrawInfo(HDC dc, HDC mem, int w, const RECT& clip) {
     SelectObject(dc, g_font);
     SetTextColor(dc, grey);
     Text(dc, g_infoLine, INFO_LEFT, g_infoLineY + up, room, g_infoLineH, DT_WORDBREAK);
-    int x = INFO_LEFT + INFO_PHOTO + 10, y = g_infoOwnerAt.top + up;
-    DrawPicture(dc, mem, &g_ownerPhoto, INFO_LEFT, y, INFO_PHOTO, INFO_PHOTO, INFO_PHOTO / 2);
-    int top = y + (INFO_PHOTO - (g_infoSubs.empty() ? 1 : 2) * g_lineH) / 2;
-    SelectObject(dc, g_font);
-    Text(dc, g_infoSubs, x, top + g_lineH, w - 10 - x, g_lineH, DT_SINGLELINE);
-    SelectObject(dc, g_bold);
-    SetTextColor(dc, g_watch.ownerId.empty() ? dark : link);
-    Text(dc, g_infoOwner, x, top, w - 10 - x, g_lineH, DT_SINGLELINE);
+    for (size_t i = 0; i < g_infoOwners.size(); i++) {
+        InfoOwner& o = g_infoOwners[i];
+        int x = INFO_LEFT + INFO_PHOTO + 10, y = o.at.top + up;
+        if (y + INFO_PHOTO <= clip.top || y >= clip.bottom) continue;
+        DrawPicture(dc, mem, &o.photo, INFO_LEFT, y, INFO_PHOTO, INFO_PHOTO, INFO_PHOTO / 2);
+        int top = y + (INFO_PHOTO - (o.subs.empty() ? 1 : 2) * g_lineH) / 2;
+        SelectObject(dc, g_font);
+        SetTextColor(dc, grey);
+        Text(dc, o.subs, x, top + g_lineH, w - 10 - x, g_lineH, DT_SINGLELINE);
+        SelectObject(dc, g_bold);
+        SetTextColor(dc, o.id.empty() ? dark : link);
+        Text(dc, o.name, x, top, w - 10 - x, g_lineH, DT_SINGLELINE);
+    }
     SelectObject(dc, g_font);
     for (size_t i = 0; i < g_infoPieces.size(); i++) {
         const InfoPiece& p = g_infoPieces[i];
@@ -244,8 +266,11 @@ static void DrawInfo(HDC dc, HDC mem, int w, const RECT& clip) {
 static bool InfoAt(int x, int y, bool press) {
     if (!g_watchHere) return false;
     POINT at = { x, y };
-    if (PtInRect(&g_infoOwnerAt, at) && !g_watch.ownerId.empty()) {
-        if (press) OpenChannelById(FromUtf8(g_watch.ownerId), g_infoOwner);
+    for (size_t i = 0; i < g_infoOwners.size(); i++) {
+        if (!PtInRect(&g_infoOwners[i].at, at) || g_infoOwners[i].id.empty()) continue;
+        if (!press) return true;
+        InfoOwner o = g_infoOwners[i];         // the list is emptied by leaving the video
+        OpenChannelById(FromUtf8(o.id), o.name);
         return true;
     }
     for (size_t i = 0; i < g_infoPieces.size(); i++) {

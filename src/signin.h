@@ -26,7 +26,8 @@ static void AskAccount(FetchKind kind, const Request& r) {
 }
 
 static void AskTvList(FetchKind kind, const std::string& more, bool second) {
-    Request r = TvHomeRequest(Country(), more, second);
+    const Page& p = PageNow();
+    Request r = TvPageRequest(Country(), p.browse, more.empty() ? p.mask : p.more, more, second);
     Fetch* f = new Fetch;
     f->kind = kind;
     f->list = g_listSerial;
@@ -53,6 +54,9 @@ static void WhenTokenReady(int what) {
     if ((what & WAIT_MORE) && !g_more.empty()) AskTvList(FETCH_MORE, g_more[0], false);
     if (what & WAIT_CHANNEL) AskChannelPage(true);
     if (what & WAIT_SUBSCRIBE) SendSubscribe();
+    if (what & WAIT_HISTORY) SendHistory();
+    if (what & WAIT_EDIT) SendEdit();
+    if (what & WAIT_SAVE) AskSaveTo();
     if (what & WAIT_SIDE) SendSide();
     if (what & WAIT_CHANNELS) AskAccount(FETCH_CHANNELS, ChannelsRequest(g_channelsAgain));
 }
@@ -82,6 +86,7 @@ static void ShowAccount() {
     SetWindowTextW(g_signButton, g_signing ? L"Cancel" : AccountSignedIn() ? L"Sign out" : L"Sign in");
     InvalidateRect(g_account, NULL, FALSE);
     ShowSubscribe();
+    ShowPages();
 }
 
 static void UseChannel(const Channel& c) {
@@ -129,6 +134,8 @@ static void SignOut() {
     g_waiting = 0;
     DropSide(L"you signed out");       // nothing may go out under the next account
     DropSubscribe(L"you signed out");
+    DropHistory();
+    DropEdits(L"you signed out");
     g_sideStale = true;
     AccountForget();
     g_channels.clear();
@@ -188,6 +195,7 @@ static void OnPoll(Fetch* f) {
         g_channelsAgain = false;
         g_searched = false;
         // The list waits for the channels, because each channel has its own recommendations.
+        SetPage(PAGE_RECOMMENDED);
         BeginList(FETCH_TV_HOME);
         WhenTokenReady(WAIT_CHANNELS);
         return;
@@ -220,11 +228,14 @@ static void OnToken(Fetch* f) {
     Str why = a == TOKEN_EXPIRED ? L"YouTube has signed you out" : L"your account could not be reached";
     DropSide(why);
     DropSubscribe(why);
+    HistoryNoKey();
+    DropEdits(why);
     if (a == TOKEN_EXPIRED) {          // the user or Google has ended it
         SignOut();
         if (home) OpenPublicHome(L"YouTube has signed you out, please sign in again. ");
         else Status(L"YouTube has signed you out, please sign in again.");
-    } else if (home) OpenPublicHome(L"Your account could not be reached, so these are not your own. ");
+    } else if (home) PageFailed(PageNow().empty ? L"Your account could not be reached. Please try again." :
+                                L"Your account could not be reached, so these are not your own. ");
     if (channel) {                     // its videos can be seen without an account
         g_notice = a == TOKEN_EXPIRED ? L"YouTube has signed you out, please sign in again. " : L"Your account could not be reached. ";
         AskChannelPage(false);
@@ -294,22 +305,29 @@ static std::string TileChannel(const char* tile) {
 }
 
 // The TV app's page is made of tiles. They have no channel pictures. False for what is not a video.
-static bool ReadTile(const char* p, Video* to) {
+// shorts: take Shorts too, as in a playlist.
+static bool ReadTile(const char* p, Video* to, bool shorts = false) {
     Str id = FromUtf8(JsonString(JsonGet(JsonGet(JsonGet(p, "onSelectCommand"), "watchEndpoint"), "videoId")));
     if (id.empty()) return false;
-    if (JsonString(JsonGet(p, "style")).find("SHORTS") != std::string::npos) return false;
+    bool isShort = JsonString(JsonGet(p, "style")).find("SHORTS") != std::string::npos;
+    if (isShort && !shorts) return false;
     Video v = NewVideo(id);
     v.channelId = TileChannel(p);
     v.avatar = NewPicture("");
+    const char* at = JsonGet(JsonGet(JsonGet(p, "onSelectCommand"), "watchEndpoint"), "startTimeSeconds");
+    v.startAt = at ? atoi(*at == '"' ? at + 1 : at) : 0;
     const char* o = JsonFirst(JsonGet(JsonGet(JsonGet(p, "header"), "tileHeaderRenderer"), "thumbnailOverlays"));
     for (; o; o = JsonNext(o)) {
+        const char* w = JsonGet(JsonGet(o, "thumbnailOverlayResumePlaybackRenderer"), "percentDurationWatched");
+        if (w) v.watched = atoi(w) > 100 ? 100 : atoi(w);
         const char* t = JsonGet(o, "thumbnailOverlayTimeStatusRenderer");
         if (!t) continue;
         std::string style = JsonString(JsonGet(t, "style"));
+        if (style == "SHORTS") isShort = true;
         v.duration = style == "LIVE" ? Str(L"Live") : style == "DEFAULT" ? FromUtf8(JsonText(JsonGet(t, "text"))) : Str();
     }
     // Without a length it is a Short, a mix, or has not started yet.
-    if (v.duration != L"Live" && (v.duration.empty() || v.duration[0] < L'0' || v.duration[0] > L'9')) return false;
+    if (v.duration != L"Live" && !(isShort && shorts) && (v.duration.empty() || v.duration[0] < L'0' || v.duration[0] > L'9')) return false;
     const char* m = JsonGet(JsonGet(p, "metadata"), "tileMetadataRenderer");
     v.title = Rich(FromUtf8(JsonText(JsonGet(m, "title"))));
     for (const char* l = JsonFirst(JsonGet(m, "lines")); l; l = JsonNext(l)) {
@@ -331,26 +349,39 @@ static bool ReadTile(const char* p, Video* to) {
     return true;
 }
 
-static void ReadTiles(const std::string& json) {
+static void ReadTiles(const std::string& json, bool shorts = false) {
     static const char mark[] = "\"tileRenderer\":";
     for (const char* p = json.c_str(); (p = strstr(p, mark)) != NULL; ) {
         p += sizeof mark - 1;
         Video v;
-        if (!ReadTile(p, &v) || HaveVideo(v.id)) continue;
+        if (!ReadTile(p, &v, shorts) || HaveVideo(v.id)) continue;
         // On a channel's own page they would all be the same.
-        if (!g_channelOpen) { v.face = true; v.avatar.state = PIC_NONE; }
+        if (!g_channelOpen || OwnPage()) { v.face = true; v.avatar.state = PIC_NONE; }
         g_videos.push_back(v);
     }
 }
 
+// The list in an answer: rows in a sectionListRenderer, or a plain gridRenderer.
+static const char* TvRows(const std::string& json) {
+    const char *p = json.c_str(), *next = JsonGet(p, "continuationContents");
+    if (next) {
+        const char* rows = JsonGet(next, "sectionListContinuation");
+        if (!rows) rows = JsonGet(next, "gridContinuation");
+        return rows ? rows : JsonGet(next, "horizontalListContinuation");
+    }
+    const char* top = JsonGet(JsonGet(JsonGet(p, "contents"), "tvBrowseRenderer"), "content");
+    const char* tabs = JsonGet(JsonGet(JsonFirst(JsonGet(JsonGet(top, "tvSecondaryNavRenderer"), "sections")),
+                                       "tvSecondaryNavSectionRenderer"), "tabs");
+    if (tabs) top = JsonGet(JsonGet(JsonFirst(tabs), "tabRenderer"), "content");       // the first one is "All"
+    const char* list = JsonGet(JsonGet(top, "tvSurfaceContentRenderer"), "content");
+    const char* rows = JsonGet(list, "sectionListRenderer");
+    return rows ? rows : JsonGet(list, "gridRenderer");
+}
+
 // Remembers how to go on: first with further rows, then with more of the first row.
 static void ReadMarks(const std::string& json, bool start) {
-    const char* p = json.c_str();
-    const char* rows = JsonGet(JsonGet(JsonGet(JsonGet(JsonGet(JsonGet(p, "contents"), "tvBrowseRenderer"), "content"),
-                               "tvSurfaceContentRenderer"), "content"), "sectionListRenderer");
-    const char* next = JsonGet(p, "continuationContents");
-    if (!rows) rows = JsonGet(next, "sectionListContinuation");
-    std::string mark = NextMark(rows ? rows : JsonGet(next, "horizontalListContinuation"));
+    const char* rows = TvRows(json);
+    std::string mark = NextMark(rows);
     if (!mark.empty()) g_more.insert(g_more.begin(), mark);
     if (!start) return;
     for (const char* r = JsonFirst(JsonGet(rows, "contents")); r; r = JsonNext(r)) {
@@ -362,40 +393,47 @@ static void ReadMarks(const std::string& json, bool start) {
     }
 }
 
+static void ReadHome(const std::string& json, bool start) {
+    ReadTiles(json);
+    ReadMarks(json, start);
+}
+
 static void OnTvHome(Fetch* f) {
-    if (f->ok) ReadTiles(f->body);
+    if (f->ok) PageNow().read(f->body, true);
     if (g_videos.empty() && g_homeTries++ == 0) {
         Log(L"No videos from the first server: " + FromUtf8(f->ok ? JsonShape(f->body) : f->error));
         if (f->status == 401) TokenDrop();
+        g_more.clear();
         WhenTokenReady(WAIT_HOME);
         return;
     }
     Str error = FromUtf8(f->ok ? JsonShape(f->body) : f->error);
     if (g_videos.empty()) {
         Log(L"No videos for the account: " + error);
-        OpenPublicHome(L"YouTube sent nothing for your account, so these are not your own. ");
+        g_more.clear();
+        PageFailed(f->ok || !PageNow().empty ? Str() : L"This page could not be opened: " + error);
         return;
     }
     g_feed = FETCH_NONE;
     g_busyText.clear();
-    ReadMarks(f->body, true);
     Log(Num((int)g_videos.size()) + L" videos after " + Since(g_busySince) + L", " + Num((int)f->body.size() / 1024) +
         L" KB, " + (g_more.empty() ? L"no more to come" : L"more to come"));
-    Status(L"Recommended for you. " + Num((int)g_videos.size()) + L" videos, found in " + Since(g_busySince) + L".");
+    Status(PageNow().title + CountText() + L", found in " + Since(g_busySince) + L".");
     ShowList();
 }
 
 static void OnMore(Fetch* f) {
     size_t before = g_videos.size();
     if (!g_more.empty()) g_more.erase(g_more.begin());
-    if (f->ok) { ReadTiles(f->body); ReadMarks(f->body, false); }
+    if (f->ok) PageNow().read(f->body, false);
     else { Log(L"No further videos: " + FromUtf8(f->error)); if (f->status == 401) TokenDrop(); g_more.clear(); }
-    Log(Num((int)(g_videos.size() - before)) + L" more videos");
     static int empty;                  // YouTube could go on sending parts without videos
     if (g_videos.size() > before) empty = 0;
     else if (++empty >= 5) { empty = 0; g_more.clear(); }
+    if (g_more.empty()) PageEnded(before);
+    Log(Num((int)(g_videos.size() - before)) + L" more videos");
     g_moreAsked = false;
-    if (!g_playerView) Status((g_channelOpen ? Str() : Str(L"Recommended for you. ")) + ListText());
+    if (!g_playerView) Status((g_channelOpen ? Str() : Str(PageNow().title)) + ListText());
     LayoutGrid();
 }
 
@@ -451,9 +489,11 @@ static void PickChannel() {
     Log(L"Another channel was chosen");
     DropSide(L"you changed the channel");
     DropSubscribe(L"you changed the channel");
+    DropHistory();
+    DropEdits(L"you changed the channel");
     g_sideStale = true;
     UseChannel(c);
-    OpenHome();
+    OpenPage(g_page < 0 || g_channelOpen ? (int)PAGE_RECOMMENDED : g_page);
 }
 
 static LRESULT CALLBACK AccountProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {

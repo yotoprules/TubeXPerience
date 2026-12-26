@@ -90,7 +90,11 @@ static std::string Code(const char* what, int e) {
 
 // Google's servers must have a certificate from one of the few that Google uses, the others from a wider choice.
 static bool IsExtra(const std::string& host) {
-    for (size_t i = 0; i < sizeof EXTRA_HOSTS / sizeof *EXTRA_HOSTS; i++) if (host == EXTRA_HOSTS[i]) return true;
+    for (size_t i = 0; i < sizeof EXTRA_HOSTS / sizeof *EXTRA_HOSTS; i++) {
+        const char* e = EXTRA_HOSTS[i];
+        size_t n = strlen(e);
+        if (host == e || (*e == '.' && (host == e + 1 || (host.size() > n && host.compare(host.size() - n, n, e) == 0)))) return true;
+    }
     return false;
 }
 
@@ -183,7 +187,8 @@ static Result Exchange(Connection* c, const std::string& request, std::string* b
 
     bool stream = answer->sink && (status == 200 || status == 206);
     body->clear();
-    if (Header(head, "transfer-encoding").find("chunked") != std::string::npos) {
+    if (status == 204 || status == 304) {}       // these never have a body
+    else if (Header(head, "transfer-encoding").find("chunked") != std::string::npos) {
         for (;;) {
             size_t eol;
             while ((eol = in.find("\r\n")) == std::string::npos)
@@ -238,7 +243,7 @@ static Result Exchange(Connection* c, const std::string& request, std::string* b
         Close(c);
     }
     if (Header(head, "connection").find("close") != std::string::npos) Close(c);
-    if (status == 200 || status == 206) return DONE;
+    if (status == 200 || status == 204 || status == 206) return DONE;
     char b[48];
     wsprintfA(b, "the server answered with error %d", status);
     *error = b;

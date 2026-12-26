@@ -24,9 +24,10 @@ VideoAsk WatchAsk(const std::string& video) {
     a.what = "\"videoId\":" + Quoted(video);
     a.mask = "contents.singleColumnWatchNextResults.pivot.sectionListRenderer" SHELVES ","
         "transportControls.transportControlsRenderer.buttons.button.likeButtonRenderer.likeStatus,"
-        "engagementPanels.engagementPanelSectionListRenderer(panelIdentifier,"
-        "header.engagementPanelTitleHeaderRenderer(contextualInfo,menu.sortFilterSubMenuRenderer.subMenuItems."
+        "engagementPanels.engagementPanelSectionListRenderer(panelIdentifier,identifier.tag,"
+        "header(engagementPanelTitleHeaderRenderer(contextualInfo,menu.sortFilterSubMenuRenderer.subMenuItems."
         "continuation.reloadContinuationData.continuation),"
+        "overlayPanelHeaderRenderer(image.thumbnails.url,title(simpleText,runs.text),subtitle(simpleText,runs.text))),"
         "content(sectionListRenderer.contents.itemSectionRenderer.continuations.reloadContinuationData.continuation,"
         "structuredDescriptionContentRenderer.items(videoDescriptionHeaderRenderer(title(simpleText,runs.text),"
         "views.simpleText,publishDate.simpleText,factoid.factoidRenderer.accessibilityText),"
@@ -131,6 +132,10 @@ static void ReadDescription(const char* panel, WatchInfo* w) {
     }
 }
 
+static std::string FirstPhoto(const char* p) {
+    return JsonString(JsonGet(JsonFirst(JsonGet(p, "thumbnails")), "url"));
+}
+
 static void ReadOwner(const char* p, WatchInfo* w) {
     const char* s = JsonFirst(JsonGet(JsonGet(JsonGet(JsonGet(JsonGet(p, "contents"), "singleColumnWatchNextResults"),
                                                       "results"), "results"), "contents"));
@@ -138,12 +143,37 @@ static void ReadOwner(const char* p, WatchInfo* w) {
         for (const char* i = JsonFirst(JsonGet(JsonGet(s, "itemSectionRenderer"), "contents")); i; i = JsonNext(i)) {
             const char* o = JsonGet(JsonGet(JsonGet(i, "videoMetadataRenderer"), "owner"), "videoOwnerRenderer");
             if (!o) continue;
-            w->owner = JsonText(JsonGet(o, "title"));
-            w->ownerPhoto = JsonString(JsonGet(JsonFirst(JsonGet(JsonGet(o, "thumbnail"), "thumbnails")), "url"));
-            w->subscribers = JsonText(JsonGet(o, "subscriberCountText"));
-            w->ownerId = JsonString(JsonGet(JsonGet(JsonGet(o, "navigationEndpoint"), "browseEndpoint"), "browseId"));
+            Owner n;
+            n.name = JsonText(JsonGet(o, "title"));
+            n.photo = FirstPhoto(JsonGet(o, "thumbnail"));
+            n.subscribers = JsonText(JsonGet(o, "subscriberCountText"));
+            n.id = JsonString(JsonGet(JsonGet(JsonGet(o, "navigationEndpoint"), "browseEndpoint"), "browseId"));
+            w->owners.push_back(n);
             return;
         }
+}
+
+// A video of several channels has "A and B" as its owner, without a picture or a channel to go to.
+// Each of them has a panel of its own instead, "channel-actions-panel-UC...".
+static void ReadOwners(const char* p, WatchInfo* w) {
+    static const char mark[] = "channel-actions-panel-";
+    if (!w->owners.empty() && !w->owners[0].id.empty()) return;
+    std::vector<Owner> all;
+    for (const char* e = JsonFirst(JsonGet(p, "engagementPanels")); e; e = JsonNext(e)) {
+        const char* panel = JsonGet(e, "engagementPanelSectionListRenderer");
+        std::string tag = JsonString(JsonGet(JsonGet(panel, "identifier"), "tag"));
+        const char* h = JsonGet(JsonGet(panel, "header"), "overlayPanelHeaderRenderer");
+        if (!h || tag.compare(0, sizeof mark - 1, mark) != 0) continue;
+        Owner n;
+        n.id = tag.substr(sizeof mark - 1);
+        n.name = JsonText(JsonGet(h, "title"));
+        n.photo = FirstPhoto(JsonGet(h, "image"));
+        n.subscribers = JsonText(JsonGet(h, "subtitle"));      // "@name \xC2\xB7 167K subscribers"
+        size_t dot = n.subscribers.rfind("\xC2\xB7 ");
+        if (dot != std::string::npos) n.subscribers.erase(0, dot + 3);
+        if (!n.name.empty()) all.push_back(n);
+    }
+    if (!all.empty()) w->owners.swap(all);
 }
 
 WatchInfo ReadWatch(const std::string& json) {
@@ -157,6 +187,7 @@ WatchInfo ReadWatch(const std::string& json) {
         if (s == "DISLIKE") w.rating = RATE_DISLIKE;
     }
     ReadOwner(p, &w);
+    ReadOwners(p, &w);
     w.more = Next(JsonGet(JsonGet(JsonGet(JsonGet(p, "contents"), "singleColumnWatchNextResults"), "pivot"), "sectionListRenderer"));
     for (const char* e = JsonFirst(JsonGet(p, "engagementPanels")); e; e = JsonNext(e)) {
         const char* panel = JsonGet(e, "engagementPanelSectionListRenderer");
@@ -176,6 +207,22 @@ std::string ReadSimilarMore(const std::string& json) {
     return Next(JsonGet(JsonGet(json.c_str(), "continuationContents"), "sectionListContinuation"));
 }
 
+// Takes the name from the start of an answer. YouTube often leaves out the space after it, which is put in here.
+static std::string AnswerTo(const char* content, std::string* text) {
+    static const char gap[] = "\xE2\x80\x8B";        // a space without a width, in front of some names
+    if (text->compare(0, 3, gap) == 0) text->erase(0, 3);
+    if (text->empty() || (*text)[0] != '@') return std::string();
+    const char* runs = JsonGet(content, "runs");
+    std::string to = JsonString(JsonGet(runs ? JsonFirst(runs) : NULL, "text"));
+    if (to.compare(0, 3, gap) == 0) to.erase(0, 3);
+    size_t end = to.find_first_of(" \n\t");
+    if (end != std::string::npos) to.resize(end);
+    if (to.size() < 2) return std::string();
+    unsigned char c = to.size() < text->size() ? (*text)[to.size()] : ' ';
+    if (((c | 32) >= 'a' && (c | 32) <= 'z') || (c >= '0' && c <= '9') || c > 0xC2) text->insert(to.size(), " ");
+    return to;
+}
+
 bool ReadComments(const std::string& json, std::vector<CommentText>* all, std::string* next) {
     const char* s = JsonGet(JsonGet(json.c_str(), "continuationContents"), "itemSectionContinuation");
     if (!s) return false;
@@ -191,6 +238,7 @@ bool ReadComments(const std::string& json, std::vector<CommentText>* all, std::s
         t.age = JsonText(JsonGet(c, "publishedTimeText"));
         t.likes = JsonText(JsonGet(c, "voteCount"));
         t.text = JsonText(JsonGet(c, "contentText"), true);
+        t.to = AnswerTo(JsonGet(c, "contentText"), &t.text);
         t.badge = JsonText(JsonGet(JsonGet(JsonGet(c, "pinnedCommentBadge"), "pinnedCommentBadgeRenderer"), "label"));
         const char* n = JsonGet(c, "replyCount");
         t.replies = n ? atoi(*n == '"' ? n + 1 : n) : 0;

@@ -222,13 +222,9 @@ std::vector<Channel> ReadChannels(const std::string& json) {
     return all;
 }
 
-Request TvHomeRequest(const std::string& country, const std::string& more, bool second) {
-    Request r = TvRequest("browse", country, more.empty() ? std::string("\"browseId\":\"default\"") :
-                          "\"continuation\":" + Quoted(more), true, second);
-    if (!second) r.headers += more.empty() ?
-        "X-Goog-FieldMask: contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content.sectionListRenderer" SHELVES "\r\n" :
-        "X-Goog-FieldMask: continuationContents.sectionListContinuation" SHELVES
-        ",continuationContents.horizontalListContinuation(continuations,items." TILES ")\r\n";
+Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second) {
+    Request r = TvRequest("browse", country, more.empty() ? "\"browseId\":" + Quoted(browse) : "\"continuation\":" + Quoted(more), true, second);
+    if (!second) r.headers += "X-Goog-FieldMask: " + mask + "\r\n";
     return r;
 }
 
@@ -236,6 +232,42 @@ Request VideoRequest(const std::string& path, const std::string& country, const 
                      const std::string& mask, bool second, bool account) {
     Request r = TvRequest(path.c_str(), country, what, true, second, account);
     if (!second && !mask.empty()) r.headers += "X-Goog-FieldMask: " + mask + "\r\n";
+    return r;
+}
+
+static void Swap(std::string* s, const char* from, const char* to) {
+    size_t p = s->find(from);
+    if (p != std::string::npos) s->replace(p, strlen(from), to);
+}
+
+Request PlayerRequest(const std::string& video, const std::string& country, const std::string& cpn,
+                      const std::string& sts, int way) {
+    std::string what = "\"racyCheckOk\":true,\"contentCheckOk\":true,";
+    if (way) what += "\"playbackContext\":{\"contentPlaybackContext\":{\"html5Preference\":\"HTML5_PREF_WANTS\","
+        "\"signatureTimestamp\":" + sts + "}},";
+    what += "\"videoId\":" + Quoted(video) + ",\"cpn\":" + Quoted(cpn);
+    Request r = VideoRequest("player", country, what, "playabilityStatus(status,reason),"
+        "playbackTracking(videostatsPlaybackUrl.baseUrl,videostatsWatchtimeUrl.baseUrl)", way == 2, true);
+    if (way == 2) {                    // as an older TV, the way yt-dlp and SmartTube ask when the new one is refused
+        Swap(&r.json, "\"7.20260901.15.00\"", "\"5.20260901\"");
+        size_t a = r.headers.find("User-Agent: "), e = r.headers.find("\r\n", a);
+        r.headers.replace(a, e - a, "User-Agent: Mozilla/5.0 (DirectFB; Linux x86_64) Cobalt/4.13031-qa (unlike Gecko) Starboard/1");
+    }
+    return r;
+}
+
+Request StatsRequest(const std::string& path) {
+    Request r = TvRequest("", "US", "", true, true);
+    r.path = path;
+    r.json.clear();
+    return r;
+}
+
+Request WebsiteRequest(const std::string& path) {
+    Request r;
+    r.host = "www.youtube.com";
+    r.path = path;
+    r.headers = "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36\r\n";
     return r;
 }
 

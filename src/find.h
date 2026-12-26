@@ -17,6 +17,7 @@ struct Listing {
     std::vector<std::string> more;
     bool moreWeb = false;
     int scroll = 0, selected = 0;
+    Str total;
 };
 struct Tab { bool here = false, loaded = false; std::string params; Listing list; };
 struct HeadLink { Str title, shown, address; };
@@ -31,6 +32,7 @@ struct OpenedChannel {
     Tab tabs[TAB_COUNT];
     int tab = TAB_VIDEOS;
     Str playlist, playlistId;              // the one that is open, if any
+    bool own = false, editable = false;    // own: there is only the playlist, no channel. See lists.h
     Picture photo = NewPicture(""), banner = NewPicture("");
 };
 static OpenedChannel g_ch;
@@ -44,6 +46,7 @@ static std::vector<HeadSpot> g_spots;
 struct Place {
     Listing list;
     bool searched = false, channel = false;
+    int page = PAGE_NONE;
     OpenedChannel ch;
     Str video, title;
     int position = 0, side = 0, sideScroll = 0;
@@ -56,7 +59,7 @@ static int g_subTries, g_subSerial;
 static Str g_subId, g_subName;
 static std::string g_subParams;
 
-static void AskAs(FetchKind kind, int serial, const VideoAsk& ask, bool second, bool account) {
+static void AskAs(FetchKind kind, int serial, const VideoAsk& ask, bool second, bool account, bool once = false) {
     Request r = ask.web ? WebRequest(ask, Country(), second) :
                           VideoRequest(ask.path, Country(), ask.what, ask.mask, second, account);
     Fetch* f = new Fetch;
@@ -67,6 +70,7 @@ static void AskAs(FetchKind kind, int serial, const VideoAsk& ask, bool second, 
     f->path = r.path;
     f->headers = r.headers;
     f->json = r.json;
+    f->once = once;
     Ask(f, true);
 }
 
@@ -112,6 +116,7 @@ static void FindChannels() {
     g_notice.clear();
     g_searchText = q.substr(a, b - a + 1);
     g_searched = true;
+    SetPage(PAGE_NONE);
     g_channelTries = 0;
     BeginList(FETCH_FIND);
     // Like the search for videos, this does not say who is asking.
@@ -166,6 +171,8 @@ static void TakeList(Listing* l) {
     l->moreWeb = g_moreWeb;
     l->scroll = g_scroll;
     l->selected = g_selected;
+    l->total.swap(g_listTotal);
+    g_listTotal.clear();
     g_more.clear();
     g_moreAsked = g_moreWeb = false;
 }
@@ -177,6 +184,7 @@ static void PutList(Listing* l) {
     g_moreWeb = l->moreWeb;
     g_moreAsked = false;
     int scroll = l->scroll, selected = l->selected;
+    g_listTotal = l->total;
     *l = Listing();
     ShowList();
     g_selected = selected < (int)g_videos.size() ? selected : 0;
@@ -203,12 +211,18 @@ static void StopPart() {
     g_busyText.clear();
 }
 
+// "24 videos", or "15 of 24 videos" as long as the others have not been asked for.
+static Str CountText() {
+    int n = (int)g_videos.size();
+    if (!g_more.empty() && !g_listTotal.empty()) return Num(n) + L" of " + g_listTotal;
+    return Num(n) + (n && g_videos[0].isChannel ? L" channel" : n && g_videos[0].isPlaylist ? L" playlist" : L" video") + (n == 1 ? L"" : L"s");
+}
+
 static Str ListText() {
     int n = (int)g_videos.size();
     if (g_channelOpen && g_ch.tab == TAB_ABOUT) return L"About " + g_ch.name + L".";
     if (!n) return !g_channelOpen ? Str() : g_ch.playlist.empty() ? Str(L"There is nothing here.") : Str(L"This playlist is empty.");
-    bool lists = g_videos[0].isPlaylist;
-    Str count = Num(n) + (g_videos[0].isChannel ? L" channel" : lists ? L" playlist" : L" video") + (n == 1 ? L"." : L"s.");
+    Str count = CountText() + L".";
     if (!g_channelOpen) return count;
     if (!g_ch.playlist.empty()) return g_ch.playlist + L". " + count;
     return Str(g_ch.tab == TAB_VIDEOS ? L"Newest videos" : g_ch.tab == TAB_LIVE ? L"Live streams" : TAB_NAMES[g_ch.tab]) + L" of " + g_ch.name + L". " + count;
@@ -268,7 +282,8 @@ static void ShowTab(int tab) {
 }
 
 static void OpenPlaylist(const Video& from) {
-    if (!g_channelOpen || g_feed != FETCH_NONE) return;
+    if (!g_channelOpen || g_ch.own) { OpenOwnPlaylist(from); return; }
+    if (g_feed != FETCH_NONE) return;
     Video p = from;                        // the list that it is in goes away
     NavSound();
     LeaveTab();
@@ -391,6 +406,7 @@ static void LeavePlace() {
     StopPart();
     TakeList(&p->list);
     p->searched = g_searched;
+    p->page = g_page;
     p->channel = g_channelOpen;
     if (g_channelOpen) {
         FreeHead();
@@ -437,36 +453,47 @@ static void OpenChannelById(const Str& id, const Str& name) {
 }
 
 // Names of commenters are all that YouTube tells the TV app about them, so it has to be asked whose it is.
-static Str g_handle, g_handleVideo;
+// Lists do not always say whose video it is either. Then g_handleOf is the video, and g_handle only a name to show.
+static Str g_handle, g_handleOf, g_handleVideo;
 static int g_handleTries, g_handleList;
 
-static void AskHandle() { AskAs(FETCH_RESOLVE, g_handleList, ResolveAsk(ToUtf8(g_handle)), g_handleTries > 0, false); }
+static void AskHandle() {
+    AskAs(FETCH_RESOLVE, g_handleList, g_handleOf.empty() ? ResolveAsk(ToUtf8(g_handle)) : OwnerAsk(ToUtf8(g_handleOf)),
+          g_handleTries > 0, false);
+}
 
-static void OpenChannelByHandle(const Str& handle) {
-    g_handle = handle;
+static void StartHandle(const Str& name, const Str& video) {
+    g_handle = name;
+    g_handleOf = video;
     g_handleVideo = g_playerView ? g_playId : Str();
     g_handleList = g_listSerial;
     g_handleTries = 0;
-    Status(L"Opening the channel of " + handle + L"...");
+    Status(L"Opening the channel of " + name + L"...");
     AskHandle();
+}
+
+static void OpenChannelByHandle(const Str& handle) { StartHandle(handle, Str()); }
+
+static void OpenChannelByVideo(const Str& video, const Str& name) {
+    StartHandle(name.empty() ? Str(L"this video") : name, video);
 }
 
 static void OnResolved(Fetch* f) {
     // Unless the user has gone on to something else in the meantime
     if (g_handle.empty() || f->list != g_listSerial || g_handleVideo != (g_playerView ? g_playId : Str())) return;
-    std::string id = f->ok ? ReadResolved(f->body) : std::string();
+    std::string id = !f->ok ? std::string() : g_handleOf.empty() ? ReadResolved(f->body) : ReadOwnerId(f->body);
     if (id.empty() && g_handleTries++ == 0) { AskHandle(); return; }
     Str name = g_handle;
     g_handle.clear();
     if (!id.empty()) { OpenChannelById(FromUtf8(id), name); return; }
-    Log(L"No channel for a name: " + FromUtf8(f->ok ? JsonShape(f->body) : f->error));
+    Log((g_handleOf.empty() ? L"No channel for a name: " : L"No channel for a video: ") + FromUtf8(f->ok ? JsonShape(f->body) : f->error));
     Status(L"The channel of " + name + L" could not be found" + (f->ok ? Str(L".") : L": " + FromUtf8(f->error)));
 }
 
 static void GoBack() {
     if (!g_channelOpen) return;
     NavSound();
-    if (!g_ch.playlistId.empty()) {        // first back to the list that it was in
+    if (!g_ch.playlistId.empty() && !g_ch.own) {       // first back to the list that it was in
         LeaveTab();
         PutList(&g_ch.tabs[g_ch.tab].list);
         Status(ListText());
@@ -483,15 +510,18 @@ static void GoBack() {
     Place* p = g_places.back();
     g_places.pop_back();
     g_searched = p->searched;
+    g_page = p->page;
     if (p->channel) { g_channelOpen = true; g_ch = p->ch; }
     ShowTabs();
     ShowSubscribe();
+    ShowPages();
     Layout();
     PutList(&p->list);
-    Status(ListText());
-    if (g_channelOpen && !g_ch.pageHere) AskWholeChannel();
+    Status((g_page >= 0 && !g_channelOpen ? Str(PAGES[g_page].title) : Str()) + ListText());
+    if (g_channelOpen && g_ch.own) { if (g_videos.empty()) AskOwnPlaylist(); }
+    else if (g_channelOpen && !g_ch.pageHere) AskWholeChannel();
     else if (g_channelOpen) AskHead();
-    else if (g_videos.empty() && p->video.empty()) OpenHome();
+    else if (g_videos.empty() && p->video.empty()) { if (g_page >= 0) OpenPage(g_page); else OpenHome(); }
     if (!p->video.empty()) {
         Play(p->video, p->title);
         if (g_playerView) {
@@ -638,6 +668,7 @@ static void AddSpot(int x, int y, int w, int h, const Str& address) {
 // Draws it at -g_scroll, or only finds out how high it is and where its links are.
 static int HeadPass(HDC dc, HDC mem, bool draw) {
     enum { MANY = 100000 };
+    if (g_ch.own) { g_spots.clear(); return 0; }       // its name is in the bar
     COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96), link = RGB(6, 95, 212);
     RECT rc = ItemRect(0);
     int x = rc.left, w, y = GAP + 2, up = draw ? -g_scroll : 0;
@@ -810,11 +841,11 @@ static void PaintHead() {
     HDC dc = BeginPaint(g_head, &ps), mem = CreateCompatibleDC(dc);
     RECT rc;
     GetClientRect(g_head, &rc);
-    int state = SaveDC(dc), x = HEAD_PHOTO + 10, w = rc.right - x, line = g_lineH ? g_lineH : 14;
+    int state = SaveDC(dc), x = g_ch.own ? 0 : HEAD_PHOTO + 10, w = rc.right - x, line = g_lineH ? g_lineH : 14;
     COLORREF back = GetSysColor(COLOR_BTNFACE);
     FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
     SetBkMode(dc, TRANSPARENT);
-    DrawPicture(dc, mem, &g_ch.photo, 0, (rc.bottom - HEAD_PHOTO) / 2, HEAD_PHOTO, HEAD_PHOTO, HEAD_PHOTO / 2, back);
+    if (!g_ch.own) DrawPicture(dc, mem, &g_ch.photo, 0, (rc.bottom - HEAD_PHOTO) / 2, HEAD_PHOTO, HEAD_PHOTO, HEAD_PHOTO / 2, back);
     int top = (rc.bottom - 2 * line) / 2;
     SelectObject(dc, g_bold);
     SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
@@ -864,8 +895,8 @@ static int LayoutChannel(int y, int w) {
     for (int t = 0; t < TAB_COUNT; t++) ShowWindow(g_tabs[t], show && g_ch.tabs[t].here ? SW_SHOW : SW_HIDE);
     ShowWindow(g_headBack, show ? SW_SHOW : SW_HIDE);
     ShowWindow(g_head, show ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_subscribe, show ? SW_SHOW : SW_HIDE);
-    return show ? CHANNEL_HEAD + TAB_ROW : 0;
+    ShowWindow(g_subscribe, show && !g_ch.own ? SW_SHOW : SW_HIDE);
+    return !show ? 0 : g_ch.own ? CHANNEL_HEAD : CHANNEL_HEAD + TAB_ROW;
 }
 
 static void CreateFind() {

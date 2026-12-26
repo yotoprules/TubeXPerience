@@ -10,20 +10,23 @@ FLAGS="-march=pentium4 -mtune=pentium4 -ffunction-sections -fdata-sections
   -DUNICODE -D_UNICODE -DWINVER=0x0501 -D_WIN32_WINNT=0x0501 -D_WIN32_IE=0x0600
   -Imbedtls/include -DMBEDTLS_CONFIG_FILE=<mbedtls-config.h> -I."
 $T-windres app.rc "$OBJ/res.o"
-for f in main net relay account watch channel; do
+for f in main net relay account watch channel download unpack playlist; do
   $T-g++ -std=c++17 -Os $FLAGS -Wall -Wextra -fno-rtti -fno-exceptions -fno-threadsafe-statics -c $f.cpp -o "$OBJ/$f.o" &
 done
 # mbed TLS 2.28.10, only the files that a TLS 1.2 client needs. Its code is unchanged.
 # -O2 here: the P4 spends most of a new connection in this code.
 ls mbedtls/library/*.c | xargs -P 4 -I{} sh -c '
   "$0" -O2 "$@" -c {} -o "'"$OBJ"'/tls-$(basename {} .c).o"' $T-gcc $FLAGS
+# zlib 1.3 and the LZMA SDK 24.09, only the files that unpack .zip and .7z. Their code is unchanged.
+ls zlib/*.c lzma/*.c | xargs -P 4 -I{} sh -c '
+  "$0" -O2 "$@" -DZ_SOLO -c {} -o "'"$OBJ"'/$(dirname {})-$(basename {} .c).o"' $T-gcc $FLAGS
 wait
 # Linked with gcc, not g++: libstdc++ would pull in functions that XP lacks.
 $T-gcc "$OBJ"/*.o -o "$OUT/TubeXPerience.exe" \
   -mwindows -municode -static -s -Wl,--gc-sections \
   -Wl,--major-os-version,5,--minor-os-version,1 \
   -Wl,--major-subsystem-version,5,--minor-subsystem-version,1 \
-  -lcomctl32 -lcomdlg32 -lgdi32 -ladvapi32 -lgdiplus -lole32 -lws2_32 -lcrypt32 -lshell32 -lmsimg32 -luxtheme -lwinmm
+  -lcomctl32 -lcomdlg32 -lgdi32 -ladvapi32 -lgdiplus -lole32 -lws2_32 -lcrypt32 -lshell32 -lmsimg32 -luxtheme -lwinmm -lversion
 rm -rf "$OBJ"
 
 # Stop if a function that arrived after XP slipped in.

@@ -3,7 +3,10 @@ Lightweight YouTube client for Windows XP, with account login, watch history, su
 
 It needs Windows XP SP3 or newer and a processor with SSE2, such as a Pentium 4. It is written in C++ with plain Win32 and has no browser engine. [yt-dlp](https://github.com/nicolaasjan/yt-dlp) (the Windows XP build) finds the streams and [MPlayer](https://sourceforge.net/projects/mplayer-win32/) plays them. Neither is part of this repository.
 
-How to set it up and use it is in [README.txt](README.txt).
+## Download
+Get the zip from [the newest release](https://github.com/yotoprules/TubeXPerience/releases/latest), extract it to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or MPlayer is missing, it offers to download them. Later versions are offered by the program itself.
+
+How to use it is in [README.txt](README.txt).
 
 ## Building
 On Ubuntu:
