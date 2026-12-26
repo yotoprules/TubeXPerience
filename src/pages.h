@@ -32,7 +32,8 @@ static const Page PAGES[PAGE_COUNT] = {
       L"You have no playlists.", ReadPlaylistTiles },
 };
 
-enum { IDC_PAGE = 220, PAGE_ROW = 28 };    // IDC_PAGE: and the numbers after it
+static const Px PAGE_ROW = { 28 };
+enum { IDC_PAGE = 220 };    // IDC_PAGE: and the numbers after it
 static int g_page = PAGE_NONE;             // the one in the grid, PAGE_NONE for search results and without a sign-in
 static HWND g_pages[PAGE_COUNT];
 static bool g_pagesShown;
@@ -55,11 +56,11 @@ static int LayoutPages(int y) {
     g_pagesShown = PagesWanted();
     HDC dc = GetDC(g_main);
     HGDIOBJ old = SelectObject(dc, g_font);
-    for (int i = 0, x = 8; i < PAGE_COUNT; i++) {
+    for (int i = 0, x = S(8); i < PAGE_COUNT; i++) {
         SIZE s;
         GetTextExtentPoint32W(dc, PAGES[i].button, lstrlenW(PAGES[i].button), &s);
-        MoveWindow(g_pages[i], x, y, s.cx + 42, 24, TRUE);     // with room for the icon
-        x += s.cx + 46;
+        MoveWindow(g_pages[i], x, y, s.cx + S(42), S(24), TRUE);     // with room for the icon
+        x += s.cx + S(46);
         ShowWindow(g_pages[i], g_pagesShown ? SW_SHOW : SW_HIDE);
     }
     SelectObject(dc, old);

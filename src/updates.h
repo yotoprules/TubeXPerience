@@ -1,16 +1,14 @@
 // Checks whether yt-dlp and MPlayer are there and right, asks the user, and fetches them.
 // Part of the window, included once, by main.cpp. The work is done by download.cpp and unpack.cpp.
 //
-// yt-dlp: always the newest build for Windows XP, by nicolaasjan at GitHub. YouTube changes often, so an old
-// one stops working. MPlayer: only the build that PATCHES in main.cpp was made for, never a newer one.
+// yt-dlp: always the newest build for the Windows that we run on, see ytdlp.h. YouTube changes often, so an
+// old one stops working. MPlayer: only the build that PATCHES in main.cpp was made for, never a newer one.
 //
 // TubeXPerience itself: see selfupdate.h. It goes on running as it is until the user starts it again.
 //
 // Nothing is fetched before the user has said yes. What was fetched is unpacked next to the old one, which
 // is only replaced once everything is there and its checksum is right.
 
-static const char YTDLP_REPO[] = "nicolaasjan/yt-dlp";
-static const char YTDLP_FILE[] = "yt-dlp_x86_winXP.zip";
 static const char MPLAYER_URL[] = "https://downloads.sourceforge.net/project/mplayer-win32/MPlayer%20and%20MEncoder/"
     "r38677%2Bg1bce40cb73/MPlayer-generic-r38677%2Bg1bce40cb73.7z";
 static const char MPLAYER_SUM[] = "b6e3b2ee09a5758e17d0cf577f0774fee23d5b5e131a497e5d3748773721bde6";
@@ -31,6 +29,7 @@ struct Update {
     bool selfOnline;                   // and for a new TubeXPerience
     int offer, missing;                // what there is to install, and which of it is not there at all
     Str ytPath, mpPath;                // where they are now
+    bool ytUnfit;                      // there is a yt-dlp, but for another Windows
     Str ytHave;                        // its version
     std::string ytNew, ytSum;          // the newest version, and the checksum of its zip
     std::string selfNew, selfSum;      // the same for TubeXPerience, its version as the release calls it
@@ -55,7 +54,7 @@ static volatile LONG g_updateDone, g_updateTotal;      // in KB
 static volatile LONG g_updateUnpacks, g_updateStop;
 
 static const wchar_t* ToolName(int tool) { return tool == YTDLP ? L"yt-dlp" : tool == MPLAYER ? L"MPlayer" : L"TubeXPerience"; }
-static Str ToolFolder(int tool) { return g_dir + (tool == YTDLP ? L"yt-dlp_x86_winXP" : tool == MPLAYER ? L"mplayer" : L"TubeXPerience"); }
+static Str ToolFolder(int tool) { return g_dir + (tool == YTDLP ? RightYtDlp().folder : tool == MPLAYER ? L"mplayer" : L"TubeXPerience"); }
 static Str ToolArchive(int tool) { return ToolFolder(tool) + L".download"; }
 
 static void UpdateLog(const std::string& s) {          // from the thread
@@ -85,29 +84,6 @@ static Str FileVersion(const Str& path) {
         if (VerQueryValueW(&b[0], key, (void**)&text, &len) && len) return text;
     }
     return Str();
-}
-
-// Whether this Windows can start a program at all. The normal yt-dlp.exe needs a newer one than XP.
-static bool RunsHere(const Str& path) {
-    BYTE b[4096];
-    DWORD n = 0;
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    BOOL ok = ReadFile(f, b, sizeof b, &n, NULL);
-    CloseHandle(f);
-    if (!ok || n < sizeof(IMAGE_DOS_HEADER)) return false;
-    DWORD at = ((IMAGE_DOS_HEADER*)b)->e_lfanew;
-    if (at > n || n - at < sizeof(IMAGE_NT_HEADERS32)) return false;
-    const IMAGE_NT_HEADERS32* h = (const IMAGE_NT_HEADERS32*)(b + at);
-    if (h->Signature != IMAGE_NT_SIGNATURE) return false;
-    OSVERSIONINFOW os;
-    os.dwOSVersionInfoSize = sizeof os;
-    GetVersionExW(&os);
-    DWORD needs = h->OptionalHeader.MajorSubsystemVersion << 16 | h->OptionalHeader.MinorSubsystemVersion;
-    if (needs > (os.dwMajorVersion << 16 | os.dwMinorVersion)) return false;
-    SYSTEM_INFO si;
-    GetNativeSystemInfo(&si);
-    return h->FileHeader.Machine == IMAGE_FILE_MACHINE_I386 || si.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_INTEL;
 }
 
 // Whether PATCHES fits. The size tells for the build that we know, and any other is searched.
@@ -170,18 +146,21 @@ static void CheckTools(Update* u, Net* n) {
     u->offer |= u->missing;
     if (!u->ytPath.empty()) {
         u->ytHave = FileVersion(u->ytPath);
-        if (!RunsHere(u->ytPath)) u->ytHave.clear();
         UpdateLog("yt-dlp here: " + (u->ytHave.empty() ? std::string("unknown version") : ToUtf8(u->ytHave)));
     }
+    const YtDlpBuild& build = RightYtDlp();
+    char windows[16];
+    wsprintfA(windows, "%d.%d", WindowsVersion() >> 8, WindowsVersion() & 255);
+    UpdateLog("yt-dlp for Windows " + std::string(windows) + " is " + build.file + (u->ytUnfit ? ", the one here is for another Windows" : ""));
     if (!u->online && !(u->offer & YTDLP)) return;
     std::string list;
     if (!n) { u->error = "no network"; return; }
-    if (!LatestRelease(n, YTDLP_REPO, &u->ytNew, &u->error)) return;
-    UpdateLog("Newest yt-dlp for XP: " + u->ytNew);
+    if (!LatestRelease(n, build.repo, &u->ytNew, &u->error)) return;
+    UpdateLog("Newest yt-dlp: " + u->ytNew);
     if (!(u->offer & YTDLP) && CompareVersions(ToUtf8(u->ytHave).c_str(), u->ytNew.c_str()) >= 0) return;
-    if (!FetchText(n, ReleaseFile(YTDLP_REPO, u->ytNew, "SHA2-256SUMS"), &list, &u->error)) return;
-    u->ytSum = SumOf(list, YTDLP_FILE);
-    if (u->ytSum.empty()) { u->error = "the newest yt-dlp has no version for Windows XP"; return; }
+    if (!FetchText(n, ReleaseFile(build.repo, u->ytNew, "SHA2-256SUMS"), &list, &u->error)) return;
+    u->ytSum = SumOf(list, build.file);
+    if (u->ytSum.empty()) { u->error = "the newest yt-dlp has no version for " + ToUtf8(build.windows); return; }
     u->offer |= YTDLP;
 }
 
@@ -201,7 +180,7 @@ static void CheckSelf(Update* u, Net* n) {
 
 static bool Enough(int tool) {
     ULARGE_INTEGER avail;
-    return !GetDiskFreeSpaceExW(g_dir.c_str(), &avail, NULL, NULL) || avail.QuadPart >> 20 >= (tool == YTDLP ? 60 : tool == MPLAYER ? 130 : 20);
+    return !GetDiskFreeSpaceExW(g_dir.c_str(), &avail, NULL, NULL) || avail.QuadPart >> 20 >= (tool == YTDLP ? 100 : tool == MPLAYER ? 130 : 20);
 }
 
 // Puts the new folder in the place of the old one. A folder cannot be renamed while something in it runs,
@@ -234,6 +213,16 @@ static bool Replace(Update* u, const Str& fresh) {
     return true;
 }
 
+// The program is called yt-dlp_x86.exe or yt-dlp_arm64.exe in some of the zips.
+static void NameYtDlp(const Str& folder) {
+    Str want = folder + L"\\yt-dlp.exe";
+    WIN32_FIND_DATAW d;
+    HANDLE h = Exists(want) ? INVALID_HANDLE_VALUE : FindFirstFileW((folder + L"\\yt-dlp*.exe").c_str(), &d);
+    if (h == INVALID_HANDLE_VALUE) return;
+    FindClose(h);
+    MoveFileW((folder + L"\\" + d.cFileName).c_str(), want.c_str());
+}
+
 static bool Install(Update* u, Net* n) {
     static const char* const UNWANTED[] = { "mencoder.exe", "vfw2menc.exe", NULL };       // 44 MB that we never use
     bool yt = u->tool == YTDLP, self = u->tool == SELF;
@@ -241,7 +230,7 @@ static bool Install(Update* u, Net* n) {
     if (!Enough(u->tool)) { u->error = "there is not enough room on the disk"; return false; }
     if (!n) { u->error = "no network"; return false; }
     g_updateDone = g_updateTotal = g_updateUnpacks = 0;
-    if (!Download(n, yt ? ReleaseFile(YTDLP_REPO, u->ytNew, YTDLP_FILE) :
+    if (!Download(n, yt ? ReleaseFile(RightYtDlp().repo, u->ytNew, RightYtDlp().file) :
                   self ? ReleaseFile(SELF_REPO, u->selfNew, SelfFile(u->selfNew)) : MPLAYER_URL, archive.c_str(),
                   yt ? u->ytSum : self ? u->selfSum : MPLAYER_SUM, Progress, NULL, &u->error)) return false;
     // Unpacking needs the processor and up to 110 MB of memory, and a video that is playing needs them more.
@@ -254,8 +243,9 @@ static bool Install(Update* u, Net* n) {
     if (!yt) { o.dropTop = true; o.skip = UNWANTED; }
     bool ok = Unpack(archive.c_str(), fresh.c_str(), o, &u->error);
     DeleteFileW(archive.c_str());
+    if (ok && yt) NameYtDlp(fresh);
     Str exe = fresh + (yt ? L"\\yt-dlp.exe" : self ? L"\\TubeXPerience.exe" : L"\\mplayer.exe");
-    if (ok && (!Exists(exe) || !RunsHere(exe))) { ok = false; u->error = "it does not run on this Windows"; }
+    if (ok && (!Exists(exe) || !(yt ? YtDlpFits(exe) : RunsHere(exe)))) { ok = false; u->error = "it does not run on this Windows"; }
     if (ok && self) {
         // A release with the wrong program in it would be offered again and again.
         if (CompareVersions(ToUtf8(FileVersion(exe)).c_str(), u->selfNew.c_str())) { ok = false; u->error = "the release holds another version"; }
@@ -341,7 +331,9 @@ static void CheckForUpdates(int agreed, bool asked) {
     Update* u = new Update();
     u->agreed = agreed;
     u->asked = asked;
-    u->ytPath = ToolHere(L"YtDlp", YtDlpGuesses());
+    Str unfit;
+    u->ytPath = ToolHere(L"YtDlp", YtDlpGuesses(), &unfit);
+    u->ytUnfit = u->ytPath.empty() && !unfit.empty();
     u->mpPath = ToolHere(L"MPlayer", MPlayerGuesses());
     u->selfOnline = g_selfInstalled.empty() &&
         (asked || (OptionOn(L"CheckSelf") && Ini(L"Updates", L"LastSelfCheck", L"") != CheckDay()));
@@ -388,9 +380,10 @@ static void AskToUpdate() {
     Str s = u->missing ? L"TubeXPerience needs these programs, and they are not there or not the right ones:\n"
                        : L"There is something to update:\n";
     if (u->offer & YTDLP) {
-        s += L"\n    yt-dlp " + FromUtf8(u->ytNew) + L", 18 MB";
-        s += u->missing & YTDLP ? Str(L"\n        It finds the videos.") :
-             u->ytHave.empty() ? Str(L"\n        Yours does not run on this Windows, or has no version number.") :
+        s += L"\n    yt-dlp " + FromUtf8(u->ytNew) + L" for " + RightYtDlp().windows + L", " + Num(RightYtDlp().mb) + L" MB";
+        s += u->ytUnfit ? Str(L"\n        It finds the videos. The one in this folder is made for another version of Windows.") :
+             u->missing & YTDLP ? Str(L"\n        It finds the videos.") :
+             u->ytHave.empty() ? Str(L"\n        Yours has no version number.") :
              L"\n        You have " + u->ytHave + L". Old versions stop working when YouTube changes something.";
     }
     if (u->offer & MPLAYER) {
@@ -399,7 +392,7 @@ static void AskToUpdate() {
              L"\n        Yours is a different build. Opus sound and exact seeking only work with this one.";
     }
     if (u->offer & SELF)
-        s += L"\n    TubeXPerience " + SelfVersion(u) + L", 1 MB\n        You have " + OwnVersion() +
+        s += L"\n    TubeXPerience " + SelfVersion(u) + L", 2 MB\n        You have " + OwnVersion() +
              L". Your settings and sign-in stay as they are.\n        What is new: github.com/" + FromUtf8(SELF_REPO) + L"/releases";
     s += L"\n\nDownload and install now? You can keep using TubeXPerience meanwhile.";
     g_updateDialog = true;
@@ -447,7 +440,7 @@ static void OnChecked() {
         g_updateNews = L"The check for a new TubeXPerience failed:\n" + FromUtf8(u->selfError) + L".";
         g_updateBad = true;
     } else if (u->asked && !u->offer && g_selfInstalled.empty()) {
-        g_updateNews = L"You have the newest TubeXPerience, " + OwnVersion() + L", the newest yt-dlp for Windows XP, " +
+        g_updateNews = L"You have the newest TubeXPerience, " + OwnVersion() + L", the newest yt-dlp for " + RightYtDlp().windows + L", " +
                        u->ytHave + L", and the right MPlayer.";
         g_updateBad = false;
     }

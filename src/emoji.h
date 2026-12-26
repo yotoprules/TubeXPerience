@@ -4,13 +4,16 @@
 // Rich() turns each emoji of a text into one character from the range that Unicode leaves free for
 // private use. DrawRich() then draws a small picture for it. A text without emoji never gets there.
 
-enum { EMOJI_FIRST = 0xE000, EMOJI_LAST = 0xF8FF, EMOJI_SIZE = 16, EMOJI_STEP = 18, EMOJI_LINE = 17,
-       EMOJI_BYTES = 16 * 4 + EMOJI_SIZE * EMOJI_SIZE / 2, EMOJI_SLOTS = 128 };
+static const Px EMOJI_SIZE = { 16 }, EMOJI_STEP = { 18 }, EMOJI_LINE = { 17 };
+enum { EMOJI_FIRST = 0xE000, EMOJI_LAST = 0xF8FF, EMOJI_SLOTS = 128,
+       // As they are in the program: 16 colors, then 4 bits for each dot. Each one is packed by itself.
+       EMOJI_LARGE = 32, EMOJI_BYTES = 16 * 4 + EMOJI_LARGE * EMOJI_LARGE / 2 };
 
 // These lie in the program file. Windows only reads the parts of it that are looked at.
 static int g_emojiCount;
 static const WORD* g_emojiStart;       // where the text of each one starts
 static const wchar_t* g_emojiText;     // sorted, without the mark U+FE0F
+static const BYTE* g_emojiAt;         // where each picture starts, 32 bit but not aligned
 static const BYTE* g_emojiPixels;
 
 static const void* Resource(int id) {
@@ -66,7 +69,8 @@ static Str Rich(const Str& s) {
         if (!p) return Plain(s);
         g_emojiStart = p + 1;
         g_emojiText = (const wchar_t*)(p + 2 + p[0]);
-        g_emojiPixels = (const BYTE*)(g_emojiText + g_emojiStart[p[0]]);
+        g_emojiAt = (const BYTE*)(g_emojiText + g_emojiStart[p[0]]);
+        g_emojiPixels = g_emojiAt + (p[0] + 1) * 4;
         g_emojiCount = p[0];
     }
     Str r;
@@ -94,38 +98,46 @@ static Str NoEmoji(const Str& s) {
 static void DrawEmoji(HDC dc, int n, int x, int y) {
     // The ones used last are kept unpacked, below each other in one picture.
     static HDC mem;
+    static HBITMAP bmp;
     static DWORD* bits;
-    static int slots[EMOJI_SLOTS], next;
+    static int slots[EMOJI_SLOTS], next, made;         // made: the size that they have there
+    int side = EMOJI_SIZE;
     if (n >= g_emojiCount) return;
-    if (!mem) {
+    if (made != side) {
         BITMAPINFO bi;
         ZeroMemory(&bi, sizeof bi);
         bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-        bi.bmiHeader.biWidth = EMOJI_SIZE;
-        bi.bmiHeader.biHeight = -EMOJI_SIZE * EMOJI_SLOTS;
+        bi.bmiHeader.biWidth = side;
+        bi.bmiHeader.biHeight = -side * EMOJI_SLOTS;
         bi.bmiHeader.biPlanes = 1;
         bi.bmiHeader.biBitCount = 32;
-        HBITMAP bmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void**)&bits, NULL, 0);
-        if (!bmp) return;
-        mem = CreateCompatibleDC(NULL);
-        SelectObject(mem, bmp);
+        DWORD* fresh;
+        HBITMAP b = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void**)&fresh, NULL, 0);
+        if (!b) return;
+        if (!mem) mem = CreateCompatibleDC(NULL);
+        SelectObject(mem, b);
+        if (bmp) DeleteObject(bmp);
+        bmp = b;
+        bits = fresh;
+        made = side;
         for (int i = 0; i < EMOJI_SLOTS; i++) slots[i] = -1;
     }
     int slot = 0;
     while (slot < EMOJI_SLOTS && slots[slot] != n) slot++;
     if (slot == EMOJI_SLOTS) {
+        DWORD at[2], large[EMOJI_LARGE * EMOJI_LARGE], *to = large;
+        struct { DWORD colors[16]; BYTE dots[EMOJI_BYTES - 64]; } p;
+        memcpy(at, g_emojiAt + n * 4, sizeof at);
+        if (!Inflated(g_emojiPixels + at[0], at[1] - at[0], &p, sizeof p)) return;
+        for (size_t i = 0; i < sizeof p.dots; i++) { *to++ = p.colors[p.dots[i] >> 4]; *to++ = p.colors[p.dots[i] & 15]; }
         slot = next;
         next = (next + 1) % EMOJI_SLOTS;
         slots[slot] = n;
         GdiFlush();                    // what was here before may still be waiting to be drawn
-        const BYTE* p = g_emojiPixels + n * EMOJI_BYTES;
-        DWORD colors[16], *to = bits + slot * EMOJI_SIZE * EMOJI_SIZE;
-        memcpy(colors, p, sizeof colors);
-        p += sizeof colors;
-        for (int i = 0; i < EMOJI_SIZE * EMOJI_SIZE / 2; i++) { *to++ = colors[p[i] >> 4]; *to++ = colors[p[i] & 15]; }
+        Resample(large, EMOJI_LARGE, bits + slot * side * side, side);
     }
     BLENDFUNCTION f = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-    AlphaBlend(dc, x, y, EMOJI_SIZE, EMOJI_SIZE, mem, 0, slot * EMOJI_SIZE, EMOJI_SIZE, EMOJI_SIZE, f);
+    AlphaBlend(dc, x, y, side, side, mem, 0, slot * side, side, side, f);
 }
 
 // Chinese, Japanese and emoji have no spaces between words: a line can end next to any of them.
@@ -200,7 +212,7 @@ static void DrawRich(HDC dc, const Str& s, RECT* r, UINT flags, int lineH) {
         }
         for (int k = start; k < e; ) {
             int at = left + x[k] - x[start];
-            if (IsEmoji(s[k])) { DrawEmoji(dc, s[k] - EMOJI_FIRST, at + 1, y + (lineH - EMOJI_SIZE) / 2); k++; continue; }
+            if (IsEmoji(s[k])) { DrawEmoji(dc, s[k] - EMOJI_FIRST, at + S(1), y + (lineH - EMOJI_SIZE) / 2); k++; continue; }
             int to = k;
             while (to < e && !IsEmoji(s[to])) to++;
             TextOutW(dc, at, y + (lineH - tm.tmHeight) / 2, &s[k], to - k);

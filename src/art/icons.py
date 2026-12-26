@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Draws the button icons and writes icons.bin (16 x 16 each, premultiplied BGRA, one after the other).
+"""Draws the button icons and writes icons.bin (64 x 64 each, premultiplied BGRA, one after the
+other, packed with deflate). icons.h makes the size from it that the screen needs, 16 x 16 at 100%.
 
 Needs: rsvg-convert, python3-pil, python3-numpy. The order here is the order of enum Icon in icons.h.
 All drawings are our own, in the style of Windows XP: soft gradients, a darker outline, a shine on top.
 """
-import io, os, subprocess, sys
+import io, os, subprocess, sys, zlib
 import numpy as np
 from PIL import Image
 
@@ -137,16 +138,17 @@ if __name__ == "__main__":
     out, show = b"", Image.new("RGB", (len(ICONS) * 20 + 4, 24), "#ece9d8")
     big = Image.new("RGB", (6 * 110, 5 * 110 + 30), "#ece9d8")
     for i, (name, body) in enumerate(ICONS):
-        # Drawn four times as large and averaged, which is smoother than drawing it small.
-        a = premultiplied(draw(body, SIZE * 4)).reshape(SIZE, 4, SIZE, 4, 4).mean(axis=(1, 3)).round().astype("uint8")
-        out += a[..., [2, 1, 0, 3]].tobytes()
+        large = premultiplied(draw(body, SIZE * 4))
+        out += large.round().astype("uint8")[..., [2, 1, 0, 3]].tobytes()
+        a = large.reshape(SIZE, 4, SIZE, 4, 4).mean(axis=(1, 3)).round().astype("uint8")
         if len(sys.argv) > 1:
             s = a.astype(float)
             s = (s[..., :3] + np.array([236, 233, 216]) * (1 - s[..., 3:] / 255)).round().astype("uint8")
             show.paste(Image.fromarray(s), (4 + i * 20, 4))
             big.paste(Image.fromarray(s).resize((96, 96), 0), (7 + i % 6 * 110, 7 + i // 6 * 110))
     with open(os.path.join(HERE, "..", "icons.bin"), "wb") as f:
-        f.write(out)
+        c = zlib.compressobj(9, zlib.DEFLATED, -15)
+        f.write(c.compress(out) + c.flush())
     if len(sys.argv) > 1:          # a picture of all of them, to look at
         big.paste(show, (0, 5 * 110))
         big.save(sys.argv[1])

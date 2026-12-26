@@ -218,28 +218,28 @@ static void OnSaveTo(Fetch* f) {
 }
 
 static void CreateSaveBox(HWND d) {
-    const int left = 10, w = 300, h = 210;
+    const int left = S(10), w = S(300), h = S(210);
     HDC dc = GetDC(d);
     HGDIOBJ old = SelectObject(dc, g_font);
-    int line = TextHeight(dc), y = 10;
+    int line = TextHeight(dc), y = S(10);
     SelectObject(dc, old);
     ReleaseDC(d, dc);
     OptionControl(d, L"STATIC", g_saveTitle.c_str(), SS_NOPREFIX | SS_ENDELLIPSIS, left, y, w, line + 2, -1);
-    y += line + 8;
+    y += line + S(8);
     HWND list = OptionControl(d, WC_LISTVIEWW, L"", LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP,
                               left, y, w, h, IDC_SAVE_LIST);
     ListView_SetExtendedListViewStyle(list, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
     LVCOLUMNW c;
     ZeroMemory(&c, sizeof c);
     c.mask = LVCF_WIDTH;
-    c.cx = w - 4;
+    c.cx = w - S(4);
     SendMessageW(list, LVM_INSERTCOLUMNW, 0, (LPARAM)&c);
     OptionControl(d, L"STATIC", L"", SS_NOPREFIX, left, y, w, h, IDC_SAVE_TEXT);
-    y += h + 10;
-    OptionControl(d, L"BUTTON", L"OK", BS_DEFPUSHBUTTON | WS_TABSTOP, left + w - 176, y, 84, 25, IDOK);
-    OptionControl(d, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, left + w - 84, y, 84, 25, IDCANCEL);
+    y += h + S(10);
+    OptionControl(d, L"BUTTON", L"OK", BS_DEFPUSHBUTTON | WS_TABSTOP, left + w - T(176), y, T(84), S(25), IDOK);
+    OptionControl(d, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, left + w - T(84), y, T(84), S(25), IDCANCEL);
     DressButtons(d);
-    PlaceDialog(d, w + 2 * left, y + 25 + 10);
+    PlaceDialog(d, w + 2 * left, y + S(25) + S(10));
 }
 
 static void SaveChoices(HWND d) {

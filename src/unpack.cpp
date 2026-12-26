@@ -126,6 +126,21 @@ static bool Inflate(Job* j, HANDLE f, const BYTE* in, unsigned packed, unsigned 
     return ok;
 }
 
+bool Inflated(const void* in, size_t packed, void* out, size_t size) {
+    z_stream z;
+    ZeroMemory(&z, sizeof z);
+    z.zalloc = ZAlloc;
+    z.zfree = ZFree;
+    z.next_in = (BYTE*)in;
+    z.avail_in = (unsigned)packed;
+    z.next_out = (BYTE*)out;
+    z.avail_out = (unsigned)size;
+    if (inflateInit2(&z, -15) != Z_OK) return false;
+    bool ok = inflate(&z, Z_FINISH) == Z_STREAM_END && z.total_out == size;
+    inflateEnd(&z);
+    return ok;
+}
+
 static bool UnpackZip(Job* j, const BYTE* d, size_t size) {
     // The list of files is at the end, before a comment of up to 64 KB.
     size_t end = size - 22, low = end > 65535 ? end - 65535 : 0;

@@ -87,9 +87,9 @@ def image(a, depth):
     return head + colors + pixels + bits(clear)
 
 if __name__ == "__main__":
-    sizes = [48, 32, 24, 16]
+    sizes = [64, 48, 40, 32, 24, 20, 16]           # 64, 40 and 20 are for 200%, 250% and 125% on newer Windows
     made = {n: draw(n) for n in sizes}
-    parts = [(n, d, image(made[n], d)) for d in (8, 32) for n in sizes]
+    parts = [(n, d, image(made[n], d)) for d in (8, 32) for n in sizes if d == 32 or n in (48, 32, 24, 16)]
     out, at = struct.pack("<HHH", 0, 1, len(parts)), 6 + 16 * len(parts)
     for n, d, b in parts:
         out += struct.pack("<BBBBHHII", n, n, 0, 0, 1, d, len(b), at)

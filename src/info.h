@@ -2,7 +2,7 @@
 // Part of the window, included once, by side.h.
 // ---------------------------------------------------------------- about the video
 
-enum { INFO_LEFT = 12, INFO_PHOTO = 36 };
+static const Px INFO_LEFT = { 12 }, INFO_PHOTO = { 36 };
 
 // The description is laid out line by line, as its author wrote it. A line without links is one
 // piece, which Windows breaks. One with links consists of many, about one for each word.
@@ -57,10 +57,7 @@ static void FillInfo() {
         o.name = Rich(FromUtf8(from.name));
         o.subs = Plain(FromUtf8(from.subscribers));
         o.id = from.id;
-        std::string url = from.photo;
-        size_t size = url.find("=s");
-        if (size != std::string::npos) url = url.substr(0, size) + "=s" + ToUtf8(Num(INFO_PHOTO)) + "-c-k-c0x00ffffff-no-rj";
-        o.photo = NewPicture(url);
+        o.photo = NewPicture(SizedUrl(from.photo, INFO_PHOTO));
         SetRectEmpty(&o.at);
         g_infoOwners.push_back(o);
     }
@@ -196,20 +193,20 @@ static int MeasureInfo(int w) {
     static int height;
     if (g_infoWidth == w) return height;
     HDC dc = GetDC(g_sideList);
-    int state = SaveDC(dc), right = w - 10, room = right - INFO_LEFT, y = 6;
+    int state = SaveDC(dc), right = w - S(10), room = right - INFO_LEFT, y = S(6);
     SelectObject(dc, g_bold);
     g_infoTitleH = WrappedHeight(dc, g_infoTitle, room);
-    y += g_infoTitleH + 6;
+    y += g_infoTitleH + S(6);
     SelectObject(dc, g_font);
     g_textH = TextHeight(dc);
     g_infoLineY = y;
     g_infoLineH = g_infoLine.empty() ? 0 : WrappedHeight(dc, g_infoLine, room);
-    y += g_infoLineH + 10;
+    y += g_infoLineH + S(10);
     for (size_t i = 0; i < g_infoOwners.size(); i++) {
         SetRect(&g_infoOwners[i].at, INFO_LEFT, y, right, y + INFO_PHOTO);
-        y += INFO_PHOTO + 8;
+        y += INFO_PHOTO + S(8);
     }
-    y += 6;
+    y += S(6);
     g_infoPieces.clear();
     Str all = FromUtf8(g_watch.description);
     for (size_t a = 0; a < all.size(); ) {
@@ -228,26 +225,26 @@ static int MeasureInfo(int w) {
 
 static void DrawInfo(HDC dc, HDC mem, int w, const RECT& clip) {
     if (!g_watchHere) return;
-    int up = -g_sideScroll, room = w - 10 - INFO_LEFT;
+    int up = -g_sideScroll, room = w - S(10) - INFO_LEFT;
     COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96), link = RGB(6, 95, 212);
     SelectObject(dc, g_bold);
     SetTextColor(dc, dark);
-    Text(dc, g_infoTitle, INFO_LEFT, 6 + up, room, g_infoTitleH, DT_WORDBREAK);
+    Text(dc, g_infoTitle, INFO_LEFT, S(6) + up, room, g_infoTitleH, DT_WORDBREAK);
     SelectObject(dc, g_font);
     SetTextColor(dc, grey);
     Text(dc, g_infoLine, INFO_LEFT, g_infoLineY + up, room, g_infoLineH, DT_WORDBREAK);
     for (size_t i = 0; i < g_infoOwners.size(); i++) {
         InfoOwner& o = g_infoOwners[i];
-        int x = INFO_LEFT + INFO_PHOTO + 10, y = o.at.top + up;
+        int x = INFO_LEFT + INFO_PHOTO + S(10), y = o.at.top + up;
         if (y + INFO_PHOTO <= clip.top || y >= clip.bottom) continue;
         DrawPicture(dc, mem, &o.photo, INFO_LEFT, y, INFO_PHOTO, INFO_PHOTO, INFO_PHOTO / 2);
         int top = y + (INFO_PHOTO - (o.subs.empty() ? 1 : 2) * g_lineH) / 2;
         SelectObject(dc, g_font);
         SetTextColor(dc, grey);
-        Text(dc, o.subs, x, top + g_lineH, w - 10 - x, g_lineH, DT_SINGLELINE);
+        Text(dc, o.subs, x, top + g_lineH, w - S(10) - x, g_lineH, DT_SINGLELINE);
         SelectObject(dc, g_bold);
         SetTextColor(dc, o.id.empty() ? dark : link);
-        Text(dc, o.name, x, top, w - 10 - x, g_lineH, DT_SINGLELINE);
+        Text(dc, o.name, x, top, w - S(10) - x, g_lineH, DT_SINGLELINE);
     }
     SelectObject(dc, g_font);
     for (size_t i = 0; i < g_infoPieces.size(); i++) {

@@ -10,7 +10,8 @@ enum Icon { ICON_HOME, ICON_SEARCH, ICON_SIGN_IN, ICON_SIGN_OUT, ICON_CANCEL, IC
             ICON_NEWEST, ICON_SEND, ICON_ANSWER, ICON_SUBSCRIBE, ICON_SUBSCRIBED, ICON_CHANNEL, ICON_VIDEOS,
             ICON_OPTIONS, ICON_INFO, ICON_OK, ICON_SKIP, ICON_SHORTS, ICON_PLAYLISTS, ICON_LINK,
             ICON_LIVE, ICON_PODCASTS,
-            ICON_COUNT, ICON_SIZE = 16 };
+            ICON_COUNT };
+static const Px ICON_SIZE = { 16 };
 
 // The picture follows from what the button says, so it changes together with the text.
 // A number can follow, as in "Like 45K".
@@ -50,32 +51,46 @@ static int IconOf(const Str& s) {
     return -1;
 }
 
+// All icons are in the program once, large and packed. The size that is needed is made from that.
+enum { ICON_LARGE = 64 };
+
 static void DrawIconAt(HDC dc, int icon, int x, int y, bool grey) {
-    static HDC mem;                    // all of them side by side, and the grey ones below
-    if (!mem) {
-        const BYTE* from = (const BYTE*)Resource(ICON_DATA);
+    static HDC mem;                    // all of them below each other, and then the grey ones
+    static HBITMAP bmp;
+    static int made;                   // the size that they have there
+    int side = ICON_SIZE;
+    if (made != side) {
+        HRSRC r = FindResourceW(g_inst, MAKEINTRESOURCEW(ICON_DATA), (LPCWSTR)RT_RCDATA);
+        const int dots = ICON_LARGE * ICON_LARGE;
+        DWORD* large = (DWORD*)malloc(dots * ICON_COUNT * 4);
         BITMAPINFO bi;
         ZeroMemory(&bi, sizeof bi);
         bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-        bi.bmiHeader.biWidth = ICON_SIZE;
-        bi.bmiHeader.biHeight = -ICON_SIZE * ICON_COUNT * 2;
+        bi.bmiHeader.biWidth = side;
+        bi.bmiHeader.biHeight = -side * ICON_COUNT * 2;
         bi.bmiHeader.biPlanes = 1;
         bi.bmiHeader.biBitCount = 32;
         BYTE* bits;
-        HBITMAP bmp = from ? CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void**)&bits, NULL, 0) : NULL;
-        if (!bmp) return;
-        int size = ICON_SIZE * ICON_SIZE * ICON_COUNT * 4;
-        memcpy(bits, from, size);
+        HBITMAP fresh = NULL;
+        if (r && large && Inflated(Resource(ICON_DATA), SizeofResource(g_inst, r), large, dots * ICON_COUNT * 4))
+            fresh = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void**)&bits, NULL, 0);
+        if (!fresh) { free(large); return; }
+        for (int i = 0; i < ICON_COUNT; i++) Resample(large + i * dots, ICON_LARGE, (DWORD*)bits + i * side * side, side);
+        free(large);
+        int size = side * side * ICON_COUNT * 4;
         for (int i = 0; i < size; i += 4) {
             int light = (bits[i] * 29 + bits[i + 1] * 150 + bits[i + 2] * 77) >> 8;
             bits[size + i] = bits[size + i + 1] = bits[size + i + 2] = (BYTE)(light / 2);
             bits[size + i + 3] = bits[i + 3] / 2;
         }
-        mem = CreateCompatibleDC(NULL);
-        SelectObject(mem, bmp);
+        if (!mem) mem = CreateCompatibleDC(NULL);
+        SelectObject(mem, fresh);
+        if (bmp) DeleteObject(bmp);
+        bmp = fresh;
+        made = side;
     }
     BLENDFUNCTION f = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-    AlphaBlend(dc, x, y, ICON_SIZE, ICON_SIZE, mem, 0, (icon + (grey ? ICON_COUNT : 0)) * ICON_SIZE, ICON_SIZE, ICON_SIZE, f);
+    AlphaBlend(dc, x, y, side, side, mem, 0, (icon + (grey ? ICON_COUNT : 0)) * side, side, side, f);
 }
 
 // The answer to WM_DRAWITEM, which goes to the window that the button is in.
@@ -104,8 +119,8 @@ static LRESULT DrawButton(const DRAWITEMSTRUCT* d) {
     SelectObject(dc, (HFONT)SendMessageW(b->window, WM_GETFONT, 0, 0));
     SIZE size = { 0, 0 };
     if (!s.empty()) GetTextExtentPoint32W(dc, s.c_str(), (int)s.size(), &size);
-    int gap = icon >= 0 && !s.empty() ? 4 : 0, x = (w - size.cx - gap - (icon >= 0 ? ICON_SIZE : 0)) / 2;
-    if (x < 4) x = 4;
+    int gap = icon >= 0 && !s.empty() ? S(4) : 0, x = (w - size.cx - gap - (icon >= 0 ? ICON_SIZE : 0)) / 2;
+    if (x < S(4)) x = S(4);
     if (icon >= 0) {
         if (s.empty()) x = (w - ICON_SIZE) / 2;
         DrawIconAt(dc, icon, x + push, (h - ICON_SIZE) / 2 + push, off);
@@ -114,11 +129,11 @@ static LRESULT DrawButton(const DRAWITEMSTRUCT* d) {
     if (!s.empty()) {
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(off ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
-        RECT t = { x + push, push, w - 3, h + push };
+        RECT t = { x + push, push, w - S(3), h + push };
         DrawTextW(dc, s.c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     if ((d->itemState & ODS_FOCUS) && !(d->itemState & ODS_NOFOCUSRECT)) {
-        InflateRect(&rc, -3, -3);
+        InflateRect(&rc, -S(3), -S(3));
         SetTextColor(dc, 0);
         SetBkColor(dc, RGB(255, 255, 255));
         DrawFocusRect(dc, &rc);
