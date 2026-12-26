@@ -136,3 +136,9 @@ Building
   The emoji pictures are Google's Noto Emoji (Apache License 2.0,
   https://github.com/googlefonts/noto-emoji). src/art has the scripts that prepare
   them and the icons.
+
+License
+  Copyright (C) 2026 yotoprules, https://github.com/yotoprules/TubeXPerience
+  TubeXPerience is free software under the GNU General Public License, version 3,
+  with an added term about credit, and comes without any warranty. See LICENSE and
+  COPYRIGHT.txt. Parts made by others are listed in THIRD-PARTY.txt.

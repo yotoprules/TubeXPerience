@@ -15,7 +15,11 @@ src/build.sh
 
 This makes `TubeXPerience.exe` next to `README.txt`. The script stops if the program uses a function that Windows XP does not have.
 
-## Parts made by others
-See [THIRD-PARTY.txt](THIRD-PARTY.txt).
+## License
+Copyright (C) 2026 yotoprules. TubeXPerience is free software under the [GNU General Public License, version 3](LICENSE), with an added term: versions made from it must keep the credit to this repository. The exact words are in [COPYRIGHT.txt](COPYRIGHT.txt).
+
+You are welcome to make your own version under your own name. Please credit this repository on its main page or website.
+
+Parts made by others keep their own licenses, see [THIRD-PARTY.txt](THIRD-PARTY.txt).
 
 TubeXPerience is not made or endorsed by YouTube or Google.
