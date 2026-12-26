@@ -22,3 +22,5 @@ bool RelayPieceAt(double at, double* from, double* to);
 // trying until it gets another link for the same sound (RelayRenew) or other sound (RelayOpen).
 void RelayOpen(const std::string& url, HWND window, UINT msg, int serial);
 void RelayRenew(const std::string& url);
+// To be called every second: whether the sound that is playing is close to its end.
+void RelaySoundEnds(bool ends);

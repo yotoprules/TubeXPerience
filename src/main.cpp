@@ -666,6 +666,16 @@ static void ShowTime() {
     if (WindowText(g_time) != s) SetWindowTextW(g_time, s.c_str());
 }
 
+// Tells the relay when the sound is nearly over. If the picture stands still, MPlayer may be waiting for
+// more sound than there is, and then it must hear about the end too.
+static void SoundEndTick() {
+    static int last;
+    static DWORD moved;
+    DWORD now = GetTickCount();
+    if (!g_started || g_paused || g_pos != last) { last = g_pos; moved = now; }
+    RelaySoundEnds(g_length <= 0 || g_pos >= g_length - 20 || now - moved > 5000);
+}
+
 static void SetFullscreen(bool on) {
     if (on == g_fullscreen) return;
     g_fullscreen = on;
@@ -2471,6 +2481,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         ExtrasTick();
         HistoryTick();
         UpdateTick();
+        SoundEndTick();
         if (!g_busyText.empty())
             Status(g_busyText + L"... " + Num((GetTickCount() - g_busySince) / 1000) + L" s");
         if (g_started && !g_paused && !g_asked) { g_asked = true; PlayerCmd(L"pausing_keep_force get_property time_pos"); }

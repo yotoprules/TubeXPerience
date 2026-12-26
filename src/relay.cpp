@@ -599,7 +599,30 @@ static void ServePiece(SOCKET s, int turn, int index) {
     LeaveCriticalSection(&g_lock);
 }
 
+static bool CurrentVideo(int turn) {
+    EnterCriticalSection(&g_lock);
+    bool yes = turn == g_videoTurn;
+    LeaveCriticalSection(&g_lock);
+    return yes;
+}
+
 // ---------------------------------------------------------------- the port
+
+static volatile LONG g_soundEnds;               // see RelaySoundEnds
+
+// Waits until MPlayer has read the whole answer and hangs up. Newer versions of Windows take in all of the
+// sound at once, and MPlayer goes on reading it for minutes. If we ended the connection meanwhile, Windows
+// would drop it two minutes later, with everything that had not been read yet.
+// MPlayer only knows that the sound is over when we end the connection, so that is done close to the end.
+// It knows the length of a piece of video.
+static void Finish(SOCKET s, int turn, bool sound) {
+    while ((sound ? Current(turn) && !g_soundEnds : CurrentVideo(turn)) && !HungUp(s)) Sleep(200);
+    shutdown(s, SD_SEND);
+    while (sound && Current(turn) && !HungUp(s)) Sleep(200);
+    closesocket(s);
+}
+
+void RelaySoundEnds(bool ends) { g_soundEnds = ends; }
 
 struct Passing { SOCKET to; int turn; long long at; bool lost; };
 
@@ -642,12 +665,17 @@ static DWORD WINAPI ServeThread(void* p) {
     size_t video = in.find("get /video/"), piece = in.find("get /piece/");
     if (video == 0 || piece == 0) {
         int turn = atoi(in.c_str() + 11);
-        if (video == 0) ServeList(s, turn);
-        else ServePiece(s, turn, atoi(in.c_str() + in.find('/', 11) + 1));
+        if (piece == 0) {
+            ServePiece(s, turn, atoi(in.c_str() + in.find('/', 11) + 1));
+            Finish(s, turn, false);
+            return 0;
+        }
+        ServeList(s, turn);
         shutdown(s, SD_SEND);
         closesocket(s);
         return 0;
     }
+    g_soundEnds = 0;
     size_t range = in.find("range: bytes=");
     long long at = range == std::string::npos ? 0 : atoi(in.c_str() + range + 13);
 
@@ -702,8 +730,7 @@ static DWORD WINAPI ServeThread(void* p) {
         Sleep(400);
     }
     if (n) ReturnNet(n);
-    shutdown(s, SD_SEND);
-    closesocket(s);
+    Finish(s, turn, true);
     return 0;
 }
 
