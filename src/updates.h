@@ -33,7 +33,7 @@ struct Update {
     bool selfOnline;                   // and for a new TubeXPerience
     int offer, missing;                // what there is to install, and which of it is not there at all
     Str ytPath, mpPath;                // where they are now
-    bool wantsMpv;                     // the user wants it and it is not there
+    bool mpv, mpvHere;                 // whether this Windows plays with mpv, and has it
     bool ytUnfit;                      // there is a yt-dlp, but for another Windows
     Str ytHave;                        // its version
     std::string ytNew, ytSum;          // the newest version, and the checksum of its zip
@@ -146,10 +146,11 @@ static bool Progress(void*, long long done, long long total) {
 
 static void CheckTools(Update* u, Net* n) {
     if (u->ytPath.empty()) u->missing |= YTDLP;
-    if (u->mpPath.empty()) u->missing |= MPLAYER;
+    if (u->mpv && !(u->agreed & MPLAYER)) {
+        if (!u->mpvHere) (u->mpPath.empty() ? u->missing : u->offer) |= MPV;
+    } else if (u->mpPath.empty()) u->missing |= MPLAYER;
     else if (!RightMPlayer(u->mpPath)) u->offer |= MPLAYER;
     u->offer |= u->missing;
-    if (u->wantsMpv) u->offer |= MPV;
     if (!u->ytPath.empty()) {
         u->ytHave = FileVersion(u->ytPath);
         UpdateLog("yt-dlp here: " + (u->ytHave.empty() ? std::string("unknown version") : ToUtf8(u->ytHave)));
@@ -341,7 +342,8 @@ static void CheckForUpdates(int agreed, bool asked) {
     u->ytPath = ToolHere(L"YtDlp", YtDlpGuesses(), &unfit);
     u->ytUnfit = u->ytPath.empty() && !unfit.empty();
     u->mpPath = ToolHere(L"MPlayer", MPlayerGuesses());
-    u->wantsMpv = MpvWanted() && MpvHere().empty();
+    u->mpv = MpvPossible();
+    u->mpvHere = !MpvHere().empty();
     u->selfOnline = g_selfInstalled.empty() &&
         (asked || (OptionOn(L"CheckSelf") && Ini(L"Updates", L"LastSelfCheck", L"") != CheckDay()));
     u->online = asked || (OptionOn(L"CheckYtDlp") && Ini(L"Updates", L"LastCheck", L"") != CheckDay());
@@ -351,7 +353,7 @@ static void CheckForUpdates(int agreed, bool asked) {
 // The options about decoding were changed.
 static void OfferMpv() {
     WritePrivateProfileStringW(L"Updates", L"NotMpv", NULL, g_ini.c_str());
-    if (!MpvWanted() || !MpvHere().empty()) return;
+    if (!MpvPossible() || !MpvHere().empty()) return;
     if (g_updateRunning) { Status(L"mpv is offered once the update that is running is over. Check now in Options asks at once."); return; }
     CheckForUpdates(0, true);
     Status(L"Looking for updates...");
@@ -359,7 +361,7 @@ static void OfferMpv() {
 
 // At the start. Only what is missing is urgent, the rest waits until the first list is there.
 static void StartUpdates() {
-    bool all = !ToolHere(L"YtDlp", YtDlpGuesses()).empty() && !ToolHere(L"MPlayer", MPlayerGuesses()).empty();
+    bool all = !ToolHere(L"YtDlp", YtDlpGuesses()).empty() && (!MpvHere().empty() || !ToolHere(L"MPlayer", MPlayerGuesses()).empty());
     if (all) { g_updateAt = GetTickCount() + FIRST_CHECK_MS; if (!g_updateAt) g_updateAt = 1; }
     else CheckForUpdates(0, false);
 }
@@ -408,7 +410,8 @@ static void AskToUpdate() {
              L"\n        Yours is a different build. Opus sound and exact seeking only work with this one.";
     }
     if (u->offer & MPV)
-        s += L"\n    mpv 0.41, 30 MB\n        You chose something in Options that MPlayer cannot do: VP9, AV1 or decoding on the graphics card.";
+        s += Str(L"\n    mpv 0.41, 30 MB\n        ") + (u->missing & MPV ? L"It plays the videos." :
+             L"It plays the videos on Windows 10 and 11, also VP9 and AV1, and can use the graphics card.\n        Without it, MPlayer goes on playing them.");
     if (u->offer & SELF)
         s += L"\n    TubeXPerience " + SelfVersion(u) + L", 2 MB\n        You have " + OwnVersion() +
              L". Your settings and sign-in stay as they are.\n        What is new: github.com/" + FromUtf8(SELF_REPO) + L"/releases";
@@ -428,7 +431,7 @@ static void AskToUpdate() {
     // The same is not offered again by itself. What is missing is, because nothing works without it.
     if (u->offer & ~u->missing & YTDLP) WritePrivateProfileStringW(L"Updates", L"NotYtDlp", FromUtf8(u->ytNew).c_str(), g_ini.c_str());
     if (u->offer & ~u->missing & MPLAYER) WritePrivateProfileStringW(L"Updates", L"NotMPlayer", L"38677", g_ini.c_str());
-    if (u->offer & MPV) WritePrivateProfileStringW(L"Updates", L"NotMpv", L"1", g_ini.c_str());
+    if (u->offer & ~u->missing & MPV) WritePrivateProfileStringW(L"Updates", L"NotMpv", L"1", g_ini.c_str());
     if (u->offer & SELF) WritePrivateProfileStringW(L"Updates", L"NotSelf", FromUtf8(u->selfNew).c_str(), g_ini.c_str());
     EndUpdate();
 }
@@ -442,7 +445,7 @@ static void OnChecked() {
     if (!u->asked) {
         if (!(u->missing & YTDLP) && Ini(L"Updates", L"NotYtDlp", L"") == FromUtf8(u->ytNew)) u->offer &= ~YTDLP;
         if (!(u->missing & MPLAYER) && !Ini(L"Updates", L"NotMPlayer", L"").empty()) u->offer &= ~MPLAYER;
-        if (!Ini(L"Updates", L"NotMpv", L"").empty()) u->offer &= ~MPV;
+        if (!(u->missing & MPV) && !Ini(L"Updates", L"NotMpv", L"").empty()) u->offer &= ~MPV;
         if (Ini(L"Updates", L"NotSelf", L"") == FromUtf8(u->selfNew)) u->offer &= ~SELF;
     }
     if ((u->offer & YTDLP) && u->ytSum.empty()) {              // we do not know what to fetch
@@ -461,7 +464,7 @@ static void OnChecked() {
         g_updateBad = true;
     } else if (u->asked && !u->offer && g_selfInstalled.empty()) {
         g_updateNews = L"You have the newest TubeXPerience, " + OwnVersion() + L", the newest yt-dlp for " + RightYtDlp().windows + L", " +
-                       u->ytHave + L", and the right MPlayer.";
+                       u->ytHave + (u->mpvHere ? L", and mpv." : L", and the right MPlayer.");
         g_updateBad = false;
     }
     if (u->asked && !g_selfInstalled.empty()) g_selfAsk = true;

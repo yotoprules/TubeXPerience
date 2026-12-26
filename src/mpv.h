@@ -1,8 +1,8 @@
-// The second player, mpv, for decoding on the graphics card. Included once, by main.cpp.
+// mpv, the player for 64-bit Windows 10 and 11. Included once, by main.cpp.
 //
-// MPlayer can only decode on the processor, and only H.264 well. mpv needs 64-bit Windows 10 or 11. It is
-// fetched by updates.h when the user picks something that needs it, and plays in the same window, with sound and
-// video from the same relay. If it is not there or does not work, MPlayer plays the video as H.264.
+// MPlayer, which plays on older ones, can only decode on the processor, and only H.264 well. updates.h fetches the
+// one that this Windows needs. mpv plays in the same window, with sound and video from the same relay. If it is
+// not there or does not work, and MPlayer is there, that one plays the video as H.264.
 //
 // We talk to it over a pipe, in lines of JSON. What it says is passed to the window as MPlayer would say it,
 // so that the rest of the program does not have to know which of the two is playing.
@@ -33,11 +33,8 @@ static bool MpvNews(const Str& s) {
     return true;
 }
 
-// Whether the options ask for it.
-static bool MpvWanted() { return MpvPossible() && (OptionOn(L"Hardware") || Ini(L"Playback", L"Codec", L"h264") != L"h264"); }
-
 // For the video that is being played: where it is, or empty if it must be MPlayer.
-static Str MpvToUse() { return g_live || g_mpvFailed || (g_held & 8) ? Str() : MpvHere(); }
+static Str MpvToUse() { return g_mpvFailed || (g_held & 8) ? Str() : MpvHere(); }
 
 static void MpvSend(const std::string& json) {
     std::string line = json + "\n";
@@ -137,7 +134,9 @@ static void MpvConnect() {
 }
 
 static Str MpvOptions() {
-    return Ini(L"Playback", L"MpvOptions", L"--hwdec=auto-safe") +
+    return Ini(L"Playback", L"MpvOptions", L"--hwdec=auto-safe") + (OptionOn(L"GraphicsCard") ? L"" : L" --hwdec=no") +
+        // The sound of a live video may begin with a later piece than the picture. Their own times tell.
+        (g_live ? L" --rebase-start-time=no" : L"") +
         L" --no-config --load-scripts=no --ytdl=no --idle=no --keep-open=no --osc=no --osd-level=0 --input-default-bindings=no"
         L" --input-vo-keyboard=no --input-cursor=no --input-terminal=no --terminal=yes --term-status-msg= --msg-color=no"
         L" --cache=yes --demuxer-max-bytes=64MiB --demuxer-max-back-bytes=16MiB --demuxer-lavf-o=extension_picky=0"

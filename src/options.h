@@ -28,8 +28,8 @@ static const Option OPTIONS[] = {
     { L"Playback", L"Audio", L"251,234,233", L"Sound codec:", SOUNDS },
     { L"Playback", L"Avoid60fps", L"1", L"Avoid 60 fps, for slow PCs", NULL },
     { L"Playback", L"FastPicture", L"1", L"Faster H.264 decoding, slightly less clean picture", NULL },
-    { L"Playback", L"Hardware", L"0", L"Decode H.264 on the graphics card as well", NULL },
-    { NULL, L"", NULL, L"VP9, AV1 and the graphics card need mpv and 64-bit Windows 10 or 11.", NULL },
+    { L"Playback", L"GraphicsCard", L"1", L"Decode on the graphics card if it can do that", NULL },
+    { NULL, L"", NULL, L"VP9, AV1 and the graphics card need 64-bit Windows 10 or 11.", NULL },
     { NULL, NULL, NULL, L"History", NULL },
     { L"History", L"Resume", L"1", L"Continue long videos where I stopped", NULL },
     { L"History", L"YouTubeHistory", L"1", L"Add videos I play to my YouTube history, when signed in", NULL },
@@ -86,6 +86,7 @@ static LRESULT DrawButton(const DRAWITEMSTRUCT* d);
 static void ExtrasChanged();
 static bool UpdateRunning();
 static bool MpvPossible();             // see mpv.h
+static Str MpvHere();
 static void OfferMpv();                // see updates.h
 static void PressCheckNow();
 static bool g_resumeOn, g_historyOn;    // see history.h
@@ -110,7 +111,7 @@ static void ApplyOptions(const std::vector<Str>& changed) {
     }
     for (size_t i = 0; i < changed.size(); i++)
         if (changed[i] == L"SkipSponsors" || changed[i] == L"DislikeEstimate") { ExtrasChanged(); break; }
-    for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"Hardware" || changed[i] == L"Codec") { OfferMpv(); break; }
+    for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"GraphicsCard" || changed[i] == L"Codec") { OfferMpv(); break; }
 }
 
 static HWND OptionControl(HWND d, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id) {
@@ -176,7 +177,8 @@ static void CreateOptionControls(HWND d) {
         if (!o.choices) {
             HWND c = OptionControl(d, L"BUTTON", o.text, BS_AUTOCHECKBOX | WS_TABSTOP, x, y, w, line + S(5), id);
             SendMessageW(c, BM_SETCHECK, now != L"0" ? BST_CHECKED : BST_UNCHECKED, 0);
-            if (!lstrcmpW(o.key, L"Hardware")) EnableWindow(c, MpvPossible());
+            if (!lstrcmpW(o.key, L"GraphicsCard")) EnableWindow(c, MpvPossible());
+            if (!lstrcmpW(o.key, L"FastPicture")) EnableWindow(c, MpvHere().empty());      // MPlayer's
             y += row;
             continue;
         }

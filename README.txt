@@ -11,11 +11,12 @@ its settings and logs in its own folder and updates itself there. Program Files 
 sign-in, unless you tick the box there. To take the settings of a .zip version along, copy its
 TubeXPerience.ini to that folder.
 
-1. Run TubeXPerience.exe. If yt-dlp or MPlayer is missing, it
-   offers to download them into this folder, 33 to 38 MB together. That needs up to 170 MB of
-   disk space and takes a few minutes on a slow PC. You can also put them there yourself:
-   yt-dlp\yt-dlp.exe and mplayer\mplayer.exe. MPlayer is also found in C:\mplayer.
-2. For Opus sound, TubeXPerience makes a copy of MPlayer on the first start, called
+1. Run TubeXPerience.exe. If yt-dlp or the player is missing, it
+   offers to download them into this folder, 33 to 53 MB together. That needs up to 210 MB of
+   disk space and takes a few minutes on a slow PC. The player is mpv on 64-bit Windows 10 and
+   11, and MPlayer on all others. You can also put them there yourself: yt-dlp\yt-dlp.exe,
+   mpv\mpv.exe and mplayer\mplayer.exe. MPlayer is also found in C:\mplayer.
+2. With MPlayer: for Opus sound, TubeXPerience makes a copy of MPlayer on the first start, called
    mplayer-opus4.exe, with a few bytes changed. Your mplayer.exe is not touched.
 
 Newer versions of Windows
@@ -101,7 +102,7 @@ Options
   - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
     It is the one set for Windows Explorer in Sounds and Audio Devices.
   - Skip sponsors automatically, off at first: the paid parts of a video are skipped, as
-    reported by the users of SponsorBlock (https://sponsor.ajay.app). MPlayer can only
+    reported by the users of SponsorBlock (https://sponsor.ajay.app). MPlayer, unlike mpv, can only
     start at certain points about 5 seconds apart, so the last seconds of a sponsor can
     remain, and very short ones are not skipped. To see a skipped part, go back into it
     with the Left key or the seek bar.
@@ -117,29 +118,32 @@ VP9, AV1 and the graphics card
   resolution or need less data, but take more work to decode. With VP9 or AV1 in Options,
   resolutions up to 2160p60 are in the list next to the volume. If a video does not have
   the codec that you picked, the next best is used: VP9 for AV1, and H.264 after that.
-  They need 64-bit Windows 10 or 11, and a second player, mpv. When you pick one of them,
-  TubeXPerience offers to download it (30 MB, 120 MB on the disk) into the mpv folder. It is
-  mpv 0.41 from https://sourceforge.net/projects/mpv-player-windows. On other Windows these
-  options are grey, and MPlayer plays H.264 as always.
+  They need 64-bit Windows 10 or 11, where mpv plays all videos. If it is missing, TubeXPerience
+  offers to download it (30 MB, 120 MB on the disk) into the mpv folder. It is mpv 0.41 from
+  https://sourceforge.net/projects/mpv-player-windows. Current versions of mpv do not run on
+  older Windows. There these options are grey, and MPlayer plays H.264.
   mpv decodes on the graphics card if that can do it for the codec, and otherwise on the
   processor. The line under the controls then says "decoded by the graphics card". AV1 needs
   a fairly new card, such as a GeForce RTX 30, a Radeon RX 6000 or newer. VP9 and H.264 work
   with many older ones.
-  "Decode H.264 on the graphics card as well" uses mpv for H.264 too. Live videos are always
-  played by MPlayer. If mpv does not work or YouTube refuses the VP9 or AV1 video, H.264 is used.
+  If the picture is not right, switch off "Decode on the graphics card" in Options.
+  If YouTube refuses the VP9 or AV1 video, H.264 is used. If mpv is not there or does not work,
+  MPlayer plays the videos, if you have it.
 
-Updates of yt-dlp and MPlayer
+Updates of yt-dlp and the player
   About 20 seconds after the start, once a day, TubeXPerience asks GitHub for the version of the
   newest yt-dlp for your Windows (see Newer versions of Windows). If yours is older it asks
   whether to update. If you say no, it does not offer that version again. Options has a switch
   for this, and Check now, which always tells you the result. Nothing is downloaded before you
   say yes. While a download runs, the button there says Stop download.
-  MPlayer has to be build 38677 of March 9, 2025, because the changes for Opus, seeking and sync
-  only fit that one. A different one is offered to be replaced by it, never by a newer one. It
-  comes from https://sourceforge.net/projects/mplayer-win32, without mencoder.exe.
+  Where MPlayer is used, it has to be build 38677 of March 9, 2025, because the changes for
+  Opus, seeking and sync only fit that one. A different one is offered to be replaced by it,
+  never by a newer one. It comes from https://sourceforge.net/projects/mplayer-win32, without
+  mencoder.exe.
   An old MPlayer in the mplayer folder is kept as mplayer-old. One in C:\mplayer is not touched.
   Every download is checked before the old program is replaced, and unpacking waits until no
-  video is playing. After an installation, the addresses YtDlp and MPlayer in the .ini are emptied.
+  video is playing. After an installation, the addresses of these programs in the .ini
+  are emptied.
 
 Updates of TubeXPerience
   Once a day, TubeXPerience also asks GitHub whether there is a newer TubeXPerience

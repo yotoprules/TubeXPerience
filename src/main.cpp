@@ -1,5 +1,5 @@
 // TubeXPerience: YouTube search and playback for Windows XP SP3 and newer.
-// yt-dlp finds the videos and the stream links, MPlayer plays them in our window.
+// yt-dlp finds the videos and the stream links, MPlayer or mpv plays them in our window.
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -551,7 +551,7 @@ static Str AudioFormats() {
     std::vector<Str> v = Split(Ini(L"Playback", L"Audio", L"251,234,233"), L',');
     Str r;
     for (size_t i = 0; i < v.size(); i++) {
-        if (g_opusPlayer.empty() && v[i].find(L"251") != Str::npos) continue;
+        if (g_opusPlayer.empty() && MpvHere().empty() && v[i].find(L"251") != Str::npos) continue;
         Str n;
         for (size_t k = 0; k < v[i].size(); k++) if (v[i][k] >= L'0' && v[i][k] <= L'9') n += v[i][k];
         if (n.empty()) continue;
@@ -652,7 +652,7 @@ static void HistoryAt(double now);
 static void HistoryPaused();
 static void HistoryEnd();
 
-static void MpvGaveUp();
+static void MpvGaveUp(bool broken);
 static void PlayerCmd(const Str& s) {
     if (g_mpv) { MpvCommand(s); return; }
     if (!g_playerIn) return;
@@ -753,17 +753,17 @@ static void ShowInfo() {
 }
 
 static void StartPlayer(int from) {
-    Str exe = g_opusPlayer.empty() || g_held ? FindMPlayer() : g_opusPlayer;
+    // mpv where it can run. MPlayer stands in for it if that is all there is.
+    Str exe = MpvToUse();
+    bool mpv = !exe.empty() || (MpvPossible() && !g_mpvFailed && ToolHere(L"MPlayer", MPlayerGuesses()).empty());
+    if (exe.empty()) exe = mpv ? FindTool(L"Mpv", MpvGuesses(), L"mpv.exe", 8) : g_opusPlayer.empty() || g_held ? FindMPlayer() : g_opusPlayer;
     if (exe.empty()) {
-        BackToResults(L"mplayer.exe is needed for playing.");
-        ToolOnItsWay(2);               // then the status line says that instead
+        BackToResults(mpv ? L"mpv.exe is needed for playing." : L"mplayer.exe is needed for playing.");
+        ToolOnItsWay(mpv ? 8 : 2);     // then the status line says that instead
         return;
     }
     StopPlayer();
-    // mpv is for videos with a sound of their own. Live ones and the rare others stay with MPlayer.
-    Str mpv = g_streams[g_stream].height && (g_streams[g_stream].codec != L'h' || OptionOn(L"Hardware")) ? MpvToUse() : Str();
-    g_mpv = !mpv.empty();
-    if (g_mpv) exe = mpv;
+    g_mpv = mpv;
     g_hardware.clear();
     g_pos = from;
     if (!from) SponsorUserSeek(0);
@@ -811,7 +811,7 @@ static void StartPlayer(int from) {
     DWORD err;
     g_playerJob = NewKillJob();
     if (!Start(cmd, exe.substr(0, exe.find_last_of(L'\\') + 1), g_playerJob, &out, &g_playerIn, &g_playerProc, &err)) {
-        if (g_mpv) { Log(L"mpv did not start: " + LastErrorText(err)); MpvGaveUp(); return; }
+        if (g_mpv) { Log(L"mpv did not start: " + LastErrorText(err)); MpvGaveUp(true); return; }
         BackToResults(L"MPlayer did not start: " + LastErrorText(err));
         return;
     }
@@ -881,7 +881,7 @@ static void SetVolume(int v) {
 static void ChooseStreams();
 static void ListQualities();
 
-// Goes on with H.264, in MPlayer if it was mpv that failed.
+// Goes on with H.264.
 static void UseH264(const wchar_t* why) {
     Log(L"Using H.264");
     int from = g_pos ? g_pos : g_resume;
@@ -893,9 +893,13 @@ static void UseH264(const wchar_t* why) {
     StartPlayer(from);
 }
 
-static void MpvGaveUp() {
+// broken: it is not about this video. Then the user is asked for MPlayer if that is not there.
+static void MpvGaveUp(bool broken) {
+    const wchar_t* why = L"mpv could not play this video. Details are in the logs folder.";
+    if (!broken && g_streams[g_stream].codec != L'h') { g_filmRefusals = 2; UseH264(why); return; }
+    if (!broken && ToolHere(L"MPlayer", MPlayerGuesses()).empty()) { BackToResults(why); return; }
     g_mpvFailed = true;
-    UseH264(L"mpv could not play this video. Details are in the logs folder.");
+    UseH264(why);
 }
 
 static void OnPlayerLine(const std::string& raw) {
@@ -917,7 +921,7 @@ static void OnPlayerLine(const std::string& raw) {
         return;
     }
     if (raw.compare(0, 4, "ANS_") == 0 || raw.compare(0, 11, "Cache fill:") == 0) return;
-    if (raw == "MPV_SILENT") { Log(L"mpv does not answer"); MpvGaveUp(); return; }
+    if (raw == "MPV_SILENT") { Log(L"mpv does not answer"); MpvGaveUp(true); return; }
     if (g_mpv && !MpvNews(s)) return;
     Log((g_mpv ? L"mpv: " : L"mplayer: ") + s);
     if (raw.find("Cannot initialize video driver") != std::string::npos) {
@@ -951,7 +955,7 @@ static void OnPlayerExit() {
         BackToResults(L"The graphics card cannot show " + g_streams[g_stream].name + L". Please choose a lower resolution.");
         return;
     }
-    if (!played && g_mpv && g_attempts > 1) { MpvGaveUp(); return; }
+    if (!played && g_mpv && g_attempts > 1) { MpvGaveUp(g_mpvSerial != g_playerSerial); return; }
     if (!played && LookUpAgain(3)) return;
     if (played && g_sideMode && !g_live) {     // someone may still be reading or writing comments
         Str title = g_playTitle;
