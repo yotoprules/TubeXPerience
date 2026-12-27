@@ -31,7 +31,8 @@ zlib 1.3, in src/zlib, unchanged, only the files that unpack (from version 0.13)
   Jean-loup Gailly        Mark Adler
   jloup@gzip.org          madler@alumni.caltech.edu
 
-QuickJS 2026-06-04, in src/quickjs, from version 0.18, as qjs.exe inside TubeXPerience.exe
+QuickJS 2026-06-04, in src/quickjs, from version 0.18, as qjs.exe.
+  In 0.18 it is inside TubeXPerience.exe, and since then a download of its own, helpers-<number>.zip
   https://github.com/bellard/quickjs
   Only the files that are needed. The Atomics are left out in quickjs.c, the rest is unchanged.
   src/qjs.c, which runs a script with it, is part of TubeXPerience.
@@ -57,7 +58,7 @@ QuickJS 2026-06-04, in src/quickjs, from version 0.18, as qjs.exe inside TubeXPe
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
   THE SOFTWARE.
 
-FFmpeg 6.1.1, in src/ffmpeg, from version 0.18, as part of join.exe inside TubeXPerience.exe
+FFmpeg 6.1.1, in src/ffmpeg, from version 0.18, as part of join.exe, which comes with qjs.exe
   https://ffmpeg.org
   Only the files that are needed, unchanged. config.h, config_components.h, libavutil/avconfig.h
   and the files ending in _list.c were made by its configure; config.h says
@@ -67,14 +68,16 @@ FFmpeg 6.1.1, in src/ffmpeg, from version 0.18, as part of join.exe inside TubeX
   Copyright (c) 2000-2023 the FFmpeg developers. The files name their authors.
   GNU Lesser General Public License 2.1 or later. The text is in src/ffmpeg/LICENSE.
 
-LAME 3.100, in src/lame, from version 0.18, as part of join.exe inside TubeXPerience.exe
+LAME 3.100, in src/lame, from version 0.18, as part of join.exe
   https://lame.sourceforge.io
   Only the encoder, unchanged, without its assembler code. config.h was written for TubeXPerience.
 
   Copyright (c) 1999-2011 The LAME Project. The files name their authors.
   GNU Library General Public License 2 or later. The text is in src/lame/LICENSE.
 
-  Both can be replaced by changed versions: src/build.sh makes join.exe from these folders.
+  Both can be replaced by changed versions: src/build-helpers.sh makes join.exe from these folders.
+  TubeXPerience only uses the join.exe whose checksum is in src/helpers.h, so that has to be
+  changed as well.
 
 NSIS 3, in the installer and uninstaller only, not in TubeXPerience.exe
   Copyright (C) 1999-2023 Contributors
