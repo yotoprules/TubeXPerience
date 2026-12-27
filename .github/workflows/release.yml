@@ -27,6 +27,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.check.outputs.version }}
+      helpers: ${{ steps.check.outputs.helpers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -42,6 +43,7 @@ jobs:
         run: |
           version=$(sh release/check.sh "$PWD/out")
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          sed -n 's/.*HELPERS_TAG\[\] = "\(helpers-[0-9]*\)".*/helpers=\1/p' src/helpers.h >> "$GITHUB_OUTPUT"
           tail -n +2 release/notes.md > out/notes.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -68,6 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.build.outputs.version }}
+          HELPERS: ${{ needs.build.outputs.helpers }}
         run: |
           set -euo pipefail
           tags=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name' && gh api --paginate "repos/$GH_REPO/tags" --jq '.[].name')
@@ -80,6 +83,12 @@ jobs:
             echo "::error::$newest is newer than v$VERSION, so v$VERSION is not published."
             exit 1
           fi
+          # The program downloads its helpers from their own release, see helpers.yml, which may still be at work.
+          for i in $(seq 16); do
+            gh release view "$HELPERS" --json assets --jq '.assets[].name' | grep -qxF SHA2-256SUMS && break
+            if [ "$i" = 16 ]; then echo "::error::$HELPERS is not published, and v$VERSION needs it."; exit 1; fi
+            sleep 30
+          done
           cd out
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "TubeXPerience $VERSION" --notes-file notes.md \
             "TubeXPerience-$VERSION-setup.exe" "TubeXPerience-$VERSION.zip" SHA2-256SUMS

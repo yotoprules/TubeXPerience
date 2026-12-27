@@ -1,0 +1,15 @@
+GetThreadId
+GetTickCount64
+InitializeSRWLock
+AcquireSRWLock[A-Za-z]*
+[A-Za-z]*ConditionVariable[A-Za-z]*
+InitOnce[A-Za-z]*
+InitializeCriticalSectionEx
+FlsAlloc
+CancelIoEx
+_?v?[a-z]*_s
+inet_pton
+inet_ntop
+bcrypt.dll
+api-ms-win[a-z0-9.-]*
+ucrtbase.dll

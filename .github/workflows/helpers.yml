@@ -1,0 +1,112 @@
+# Publishes qjs.exe and join.exe, which TubeXPerience downloads. See release/README.md.
+#
+# For a pull request it builds them and checks that they are the ones src/helpers.h asks for, and publishes nothing.
+# After the merge into main it does the same again and then publishes, unless that number is already there.
+name: Helpers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/helpers.h
+      - src/build-helpers.sh
+      - src/newer-than-xp
+      - src/qjs.c
+      - src/join.c
+      - src/quickjs/**
+      - src/ffmpeg/**
+      - src/lame/**
+      - release/make-helpers.sh
+      - .github/workflows/helpers.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - src/helpers.h
+      - src/build-helpers.sh
+      - src/newer-than-xp
+      - src/qjs.c
+      - src/join.c
+      - src/quickjs/**
+      - src/ffmpeg/**
+      - src/lame/**
+      - release/make-helpers.sh
+      - .github/workflows/helpers.yml
+
+permissions: {}
+
+concurrency:
+  group: helpers-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Runs the code of the repository, so it may only read.
+  build:
+    runs-on: ubuntu-24.04        # its GCC 13.2 is the one that the checksums belong to
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.make.outputs.tag }}
+      new: ${{ steps.make.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the compiler
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends g++-mingw-w64-i686
+      - name: Build and compare with src/helpers.h
+        id: make
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=$(sh release/make-helpers.sh . out)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          tags=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
+          if grep -qxF "$tag" <<< "$tags"; then
+            # Programs out there fetch this number and accept nothing else, so it can never hold other files.
+            gh release download "$tag" --pattern SHA2-256SUMS --output there
+            if [ "$(grep '\.exe$' there)" != "$(grep '\.exe$' out/SHA2-256SUMS)" ]; then
+              echo "::error::$tag is already published with other files. Raise the number in src/helpers.h."
+              exit 1
+            fi
+            echo "::notice::$tag is already published with the same files."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: helpers
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  # May write to the repository, so it runs nothing but the steps below.
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.new == 'true'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: helpers
+          path: out
+      # Never as the latest release: that one is where TubeXPerience looks for a newer version of itself.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd out
+          gh release create "$TAG" --latest=false --target "$GITHUB_SHA" --title "Helper programs ${TAG#helpers-}" \
+            --notes "Two small programs that TubeXPerience downloads by itself: qjs.exe for age-restricted videos and join.exe for saving videos. There is nothing to download here by hand. TubeXPerience itself is under [Latest](https://github.com/$GH_REPO/releases/latest)." \
+            "$TAG.zip" SHA2-256SUMS

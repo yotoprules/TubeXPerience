@@ -131,7 +131,7 @@ static void DrawRing(int step) {
 // Ten times a second while there is a video, and when the window moves.
 static bool SavingInFront();           // see saving.h
 static void RingTick() {
-    bool on = Waiting() && !SavingInFront();       // it would be drawn over that window
+    bool on = Waiting() && IsWindowEnabled(g_main) && !SavingInFront();      // it would be drawn over a question or that window
     if (on) {
         if (!g_ring) g_ring = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             L"STATIC", L"", WS_POPUP, 0, 0, 1, 1, g_main, NULL, g_inst, NULL);

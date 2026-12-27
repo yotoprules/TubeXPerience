@@ -18,6 +18,8 @@ src/build.sh
 
 This makes `TubeXPerience.exe` next to `README.txt`. The script stops if the program uses a function that Windows XP does not have.
 
+`src/build-helpers.sh` makes the two helper programs, `qjs.exe` for age-restricted videos and `join.exe` for saving videos. TubeXPerience downloads them by itself, and only accepts the ones whose checksums are in `src/helpers.h`.
+
 ## License
 Copyright (C) 2026 yotoprules. TubeXPerience is free software under the [GNU General Public License, version 3](LICENSE), with an added term: versions made from it must keep the credit to this repository. The exact words are in [COPYRIGHT.txt](COPYRIGHT.txt).
 

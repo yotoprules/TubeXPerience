@@ -6,6 +6,8 @@
 //
 // mpv: only for those who picked something that needs it, see mpv.h. Always the same version.
 //
+// Our own helpers: the ones that belong to this version, see helpers.h.
+//
 // TubeXPerience itself: see selfupdate.h. It goes on running as it is until the user starts it again.
 //
 // Nothing is fetched before the user has said yes. What was fetched is unpacked next to the old one, which
@@ -18,9 +20,10 @@ static const char MPV_URL[] = "https://downloads.sourceforge.net/project/mpv-pla
 static const char MPV_SUM[] = "ef86fde0959d789d77a3ad7c3c2dca51c6999695363f493a6154f2c518634c0f";
 enum { MPLAYER_SIZE = 45853710 };      // of mplayer.exe
 
-enum { YTDLP = 1, MPLAYER = 2, SELF = 4, MPV = 8, LAST_TOOL = MPV };     // used as flags
+enum { YTDLP = 1, MPLAYER = 2, SELF = 4, MPV = 8, HELPERS = 16, LAST_TOOL = HELPERS };     // used as flags
 
 #include "selfupdate.h"
+#include "helpers.h"
 
 enum UpdateStage { STAGE_CHECKED, STAGE_READY, STAGE_DONE };
 enum { FIRST_CHECK_MS = 20000, QUIET_MS = 2000 };
@@ -34,6 +37,7 @@ struct Update {
     int offer, missing;                // what there is to install, and which of it is not there at all
     Str ytPath, mpPath;                // where they are now
     bool mpv, mpvHere;                 // whether this Windows plays with mpv, and has it
+    bool helpersOld;                   // there are helpers, but for another version of TubeXPerience
     bool ytUnfit;                      // there is a yt-dlp, but for another Windows
     Str ytHave;                        // its version
     std::string ytNew, ytSum;          // the newest version, and the checksum of its zip
@@ -41,12 +45,14 @@ struct Update {
     std::string error, selfError;      // the second is about looking for a new TubeXPerience
     int failed;                        // the one that error is about, 0: the check
     int tool;                          // the one that is being installed
+    int todo;                          // all that this thread installs
     int installed;                     // what is done
     HANDLE go;                         // set by the window when the old one may be replaced
 };
 
 static Update* g_update;               // what is being done now, or waits for an answer
 static bool g_updateRunning;           // a thread is at it
+static int g_updateNext;               // asked for while the thread was at something else
 static bool g_updateAsk;               // it is time to ask the user
 static bool g_updateDialog;            // we are asking right now
 static bool g_updateReady;             // the thread waits for go
@@ -58,8 +64,9 @@ static DWORD g_updateAt;               // when to look for the first time, 0 for
 static volatile LONG g_updateDone, g_updateTotal;      // in KB
 static volatile LONG g_updateUnpacks, g_updateStop;
 
-static const wchar_t* ToolName(int tool) { return tool == YTDLP ? L"yt-dlp" : tool == MPLAYER ? L"MPlayer" : tool == MPV ? L"mpv" : L"TubeXPerience"; }
-static Str ToolFolder(int tool) { return g_dir + (tool == YTDLP ? RightYtDlp().folder : tool == MPLAYER ? L"mplayer" : tool == MPV ? L"mpv" : L"TubeXPerience"); }
+static const wchar_t* ToolName(int tool) { return tool == YTDLP ? L"yt-dlp" : tool == MPLAYER ? L"MPlayer" : tool == MPV ? L"mpv" : tool == HELPERS ? L"TubeXPerience's helpers" : L"TubeXPerience"; }
+static Str ToolFolder(int tool) { return g_dir + (tool == YTDLP ? RightYtDlp().folder : tool == MPLAYER ? L"mplayer" : tool == MPV ? L"mpv" : tool == HELPERS ? L"helpers" : L"TubeXPerience"); }
+static const wchar_t* IsOrAre(int tool, bool past) { return tool == HELPERS ? past ? L" were" : L" are" : past ? L" was" : L" is"; }
 static Str ToolArchive(int tool) { return ToolFolder(tool) + L".download"; }
 
 static void UpdateLog(const std::string& s) {          // from the thread
@@ -151,6 +158,8 @@ static void CheckTools(Update* u, Net* n) {
     } else if (u->mpPath.empty()) u->missing |= MPLAYER;
     else if (!RightMPlayer(u->mpPath)) u->offer |= MPLAYER;
     u->offer |= u->missing;
+    // Not among the missing ones, because most videos play without them.
+    if (HelperHere(QJS).empty() || HelperHere(JOIN).empty()) { u->offer |= HELPERS; u->helpersOld = AnyHelper(); }
     if (!u->ytPath.empty()) {
         u->ytHave = FileVersion(u->ytPath);
         UpdateLog("yt-dlp here: " + (u->ytHave.empty() ? std::string("unknown version") : ToUtf8(u->ytHave)));
@@ -198,6 +207,7 @@ static bool Replace(Update* u, const Str& fresh) {
         for (int i = 1; old.empty(); i++) {
             Str name = to + L"-old" + (i > 1 ? Num(i) : Str());
             if (u->tool == YTDLP) DeleteYtDlp(name);
+            if (u->tool == HELPERS) DeleteHelpers(name);
             if (GetFileAttributesW(name.c_str()) == INVALID_FILE_ATTRIBUTES) old = name;
         }
         BOOL ok = FALSE;
@@ -217,6 +227,11 @@ static bool Replace(Update* u, const Str& fresh) {
         if (!Exists(old + L"\\yt-dlp.exe")) break;
         Sleep(500);
     }
+    if (u->tool == HELPERS) {
+        if (!old.empty()) { MovePlayers(old, to); DeleteHelpers(old); }
+        MovePlayers(g_dir, to);        // from here on what 0.18 left next to us
+        for (int i = 0; i < 2; i++) DeleteFileW((g_dir + HELPER_FILES[i].name).c_str());
+    }
     return true;
 }
 
@@ -232,16 +247,24 @@ static void NameYtDlp(const Str& folder) {
 
 static bool Install(Update* u, Net* n) {
     static const char* const UNWANTED[] = { "mencoder.exe", "vfw2menc.exe", "mpv.com", NULL };       // 44 MB that we never use
-    bool yt = u->tool == YTDLP, self = u->tool == SELF, mpv = u->tool == MPV;
+    bool yt = u->tool == YTDLP, self = u->tool == SELF, mpv = u->tool == MPV, helpers = u->tool == HELPERS;
     Str archive = ToolArchive(u->tool), fresh = ToolFolder(u->tool) + L".new";
     if (!Enough(u->tool)) { u->error = "there is not enough room on the disk"; return false; }
     if (!n) { u->error = "no network"; return false; }
     g_updateDone = g_updateTotal = g_updateUnpacks = 0;
+    std::string list, helperSum;
+    if (helpers) {
+        if (!FetchText(n, ReleaseFile(SELF_REPO, HELPERS_TAG, SELF_SUMS), &list, &u->error)) return false;
+        helperSum = SumOf(list, HelpersFile());
+        if (helperSum.empty()) { u->error = "their release is not complete"; return false; }
+    }
     if (!Download(n, yt ? ReleaseFile(RightYtDlp().repo, u->ytNew, RightYtDlp().file) :
-                  self ? ReleaseFile(SELF_REPO, u->selfNew, SelfFile(u->selfNew)) : mpv ? MPV_URL : MPLAYER_URL, archive.c_str(),
-                  yt ? u->ytSum : self ? u->selfSum : mpv ? MPV_SUM : MPLAYER_SUM, Progress, NULL, &u->error)) return false;
+                  self ? ReleaseFile(SELF_REPO, u->selfNew, SelfFile(u->selfNew)) :
+                  helpers ? ReleaseFile(SELF_REPO, HELPERS_TAG, HelpersFile()) : mpv ? MPV_URL : MPLAYER_URL, archive.c_str(),
+                  yt ? u->ytSum : self ? u->selfSum : helpers ? helperSum : mpv ? MPV_SUM : MPLAYER_SUM, Progress, NULL, &u->error)) return false;
     // Unpacking needs the processor and up to 110 MB of memory, and a video that is playing needs them more.
-    while (g_playerView && !g_updateStop) Sleep(500);
+    // The helpers are small, and someone who wants to save the video that is playing waits for them.
+    while (!helpers && g_playerView && !g_updateStop) Sleep(500);
     g_updateDone = g_updateTotal = 0;
     g_updateUnpacks = 1;
     DeleteTree(fresh);
@@ -251,8 +274,9 @@ static bool Install(Update* u, Net* n) {
     bool ok = Unpack(archive.c_str(), fresh.c_str(), o, &u->error);
     DeleteFileW(archive.c_str());
     if (ok && yt) NameYtDlp(fresh);
-    Str exe = fresh + (yt ? L"\\yt-dlp.exe" : self ? L"\\TubeXPerience.exe" : mpv ? L"\\mpv.exe" : L"\\mplayer.exe");
+    Str exe = fresh + (yt ? L"\\yt-dlp.exe" : self ? L"\\TubeXPerience.exe" : mpv ? L"\\mpv.exe" : helpers ? L"\\qjs.exe" : L"\\mplayer.exe");
     if (ok && (!Exists(exe) || !(yt ? YtDlpFits(exe) : RunsHere(exe)))) { ok = false; u->error = "it does not run on this Windows"; }
+    if (ok && helpers && !(RightHelper(QJS, fresh + L"\\") && RightHelper(JOIN, fresh + L"\\"))) { ok = false; u->error = "they are not the ones for this version"; }
     if (ok && self) {
         // A release with the wrong program in it would be offered again and again.
         if (CompareVersions(ToUtf8(FileVersion(exe)).c_str(), u->selfNew.c_str())) { ok = false; u->error = "the release holds another version"; }
@@ -285,7 +309,7 @@ static DWORD WINAPI UpdateThread(void* p) {
     Net* n = NetOpen();
     UpdateStage stage = STAGE_CHECKED;
     if (!u->offer) { CheckTools(u, n); CheckSelf(u, n); }
-    int todo = u->offer & u->agreed;
+    int todo = u->todo = u->offer & u->agreed;
     if (todo) {
         if (!(todo & YTDLP)) u->error.clear();         // it was about yt-dlp
         stage = STAGE_DONE;
@@ -368,17 +392,36 @@ static void StartUpdates() {
 
 // For a program that is needed right now and not there. True if it is on its way already.
 static bool ToolOnItsWay(int tool) {
-    if (!(g_held & tool) && !(g_updateRunning && (g_update->agreed & tool))) return false;
-    Status(Str(ToolName(tool)) + L" is being installed. Please try again in a moment.");
+    if (!((g_held | g_updateNext) & tool) && !(g_updateRunning && (g_update->agreed & tool))) return false;
+    Status(Str(ToolName(tool)) + IsOrAre(tool, false) + L" being installed. Please try again in a moment.");
     return true;
 }
 
 static void FetchTool(int tool) {
-    if (g_updateRunning) {             // it is only looking so far
-        g_update->agreed |= tool;      // read when that is over, here or in the thread
+    if (g_updateRunning) {
+        g_update->agreed |= tool;      // if it is only looking so far, this is read when that is over, here or in the thread
+        g_updateNext |= tool;          // and if not, it is the next one
         return;
     }
     CheckForUpdates(tool, true);
+}
+
+// One of our helpers, for something that the user wants now. If it is not there, offers to download it, and says in
+// *why what to tell the user. Another window can close while the question is on the screen.
+static Str FindHelper(int which, HWND owner, const wchar_t* what, Str* why) {
+    if (!ToolOnItsWay(HELPERS)) {
+        Str p = HelperHere(which);
+        if (!p.empty()) return p;
+        g_updateDialog = true;         // so that no other question comes on top
+        bool yes = MessageBoxW(owner, (Str(what) + L" needs TubeXPerience's helpers, two small programs. " +
+            (AnyHelper() ? L"The ones in this folder are for another version of TubeXPerience.\n\n" : L"They are not in this folder yet.\n\n") +
+            L"Download and install them now? They are 2 MB.").c_str(), L"TubeXPerience", MB_YESNO | MB_ICONINFORMATION) == IDYES;
+        g_updateDialog = false;
+        if (!yes) { *why = Str(what) + L" needs TubeXPerience's helpers. Check now in Options downloads them."; return Str(); }
+        FetchTool(HELPERS);
+    }
+    *why = L"TubeXPerience's helpers are being installed. Please try again in a moment.";
+    return Str();
 }
 
 // Neither in the way of a video or a search, nor of a menu, another question or someone who is typing.
@@ -396,7 +439,7 @@ static void AskToUpdate() {
     Update* u = g_update;
     g_updateAsk = false;
     Str s = u->missing ? L"TubeXPerience needs these programs, and they are not there or not the right ones:\n"
-                       : L"There is something to update:\n";
+                       : L"There is something to install or update:\n";
     if (u->offer & YTDLP) {
         s += L"\n    yt-dlp " + FromUtf8(u->ytNew) + L" for " + RightYtDlp().windows + L", " + Num(RightYtDlp().mb) + L" MB";
         s += u->ytUnfit ? Str(L"\n        It finds the videos. The one in this folder is made for another version of Windows.") :
@@ -412,6 +455,9 @@ static void AskToUpdate() {
     if (u->offer & MPV)
         s += Str(L"\n    mpv 0.41, 30 MB\n        ") + (u->missing & MPV ? L"It plays the videos." :
              L"It plays the videos on Windows 10 and 11, also VP9 and AV1, and can use the graphics card.\n        Without it, MPlayer goes on playing them.");
+    if (u->offer & HELPERS)
+        s += Str(L"\n    TubeXPerience's helpers, 2 MB\n        For downloading videos and for age-restricted ones.") +
+             (u->helpersOld ? L"\n        Yours are for another version of TubeXPerience." : L"");
     if (u->offer & SELF)
         s += L"\n    TubeXPerience " + SelfVersion(u) + L", 2 MB\n        You have " + OwnVersion() +
              L". Your settings and sign-in stay as they are.\n        What is new: github.com/" + FromUtf8(SELF_REPO) + L"/releases";
@@ -432,6 +478,8 @@ static void AskToUpdate() {
     if (u->offer & ~u->missing & YTDLP) WritePrivateProfileStringW(L"Updates", L"NotYtDlp", FromUtf8(u->ytNew).c_str(), g_ini.c_str());
     if (u->offer & ~u->missing & MPLAYER) WritePrivateProfileStringW(L"Updates", L"NotMPlayer", L"38677", g_ini.c_str());
     if (u->offer & ~u->missing & MPV) WritePrivateProfileStringW(L"Updates", L"NotMpv", L"1", g_ini.c_str());
+    // They are offered again when they are needed.
+    if ((u->offer & HELPERS) && !u->missing) WritePrivateProfileStringW(L"Updates", L"NotHelpers", FromUtf8(HELPERS_TAG).c_str(), g_ini.c_str());
     if (u->offer & SELF) WritePrivateProfileStringW(L"Updates", L"NotSelf", FromUtf8(u->selfNew).c_str(), g_ini.c_str());
     EndUpdate();
 }
@@ -446,6 +494,7 @@ static void OnChecked() {
         if (!(u->missing & YTDLP) && Ini(L"Updates", L"NotYtDlp", L"") == FromUtf8(u->ytNew)) u->offer &= ~YTDLP;
         if (!(u->missing & MPLAYER) && !Ini(L"Updates", L"NotMPlayer", L"").empty()) u->offer &= ~MPLAYER;
         if (!(u->missing & MPV) && !Ini(L"Updates", L"NotMpv", L"").empty()) u->offer &= ~MPV;
+        if (!u->missing && !(u->agreed & HELPERS) && Ini(L"Updates", L"NotHelpers", L"") == FromUtf8(HELPERS_TAG)) u->offer &= ~HELPERS;
         if (Ini(L"Updates", L"NotSelf", L"") == FromUtf8(u->selfNew)) u->offer &= ~SELF;
     }
     if ((u->offer & YTDLP) && u->ytSum.empty()) {              // we do not know what to fetch
@@ -464,26 +513,29 @@ static void OnChecked() {
         g_updateBad = true;
     } else if (u->asked && !u->offer && g_selfInstalled.empty()) {
         g_updateNews = L"You have the newest TubeXPerience, " + OwnVersion() + L", the newest yt-dlp for " + RightYtDlp().windows + L", " +
-                       u->ytHave + (u->mpvHere ? L", and mpv." : L", and the right MPlayer.");
+                       u->ytHave + (u->mpvHere ? L", mpv" : L", the right MPlayer") + L" and the right helpers.";
         g_updateBad = false;
     }
     if (u->asked && !g_selfInstalled.empty()) g_selfAsk = true;
+    g_updateNext = 0;
     if (u->offer) g_updateAsk = true;
     else EndUpdate();
 }
+
+static void SavingHelpersHere();       // see saving.h
 
 static void OnInstalled() {
     Update* u = g_update;
     Str names;
     for (int t = YTDLP; t <= LAST_TOOL; t <<= 1) if (u->installed & t) {
         // An address in the ini file would lead to the old one.
-        if (t != SELF) WritePrivateProfileStringW(L"Paths", t == YTDLP ? L"YtDlp" : t == MPV ? L"Mpv" : L"MPlayer", L"", g_ini.c_str());
+        if (t != SELF && t != HELPERS) WritePrivateProfileStringW(L"Paths", t == YTDLP ? L"YtDlp" : t == MPV ? L"Mpv" : L"MPlayer", L"", g_ini.c_str());
         names += (names.empty() ? L"" : L" and ") + Str(ToolName(t)) +
-                 (t == YTDLP ? L" " + FromUtf8(u->ytNew) : t == MPLAYER ? Str(L" 38677") : t == MPV ? Str(L" 0.41") : L" " + SelfVersion(u));
+                 (t == YTDLP ? L" " + FromUtf8(u->ytNew) : t == MPLAYER ? Str(L" 38677") : t == MPV ? Str(L" 0.41") : t == HELPERS ? Str() : L" " + SelfVersion(u));
     }
     if (u->installed & MPLAYER) { g_opusPlayer.clear(); PrepareOpus(); }
     if (u->installed & YTDLP) WritePrivateProfileStringW(L"Updates", L"LastCheck", CheckDay().c_str(), g_ini.c_str());
-    if (u->installed && g_job == JOB_NONE && !g_playerView) {
+    if ((u->installed & ~HELPERS) && g_job == JOB_NONE && !g_playerView) {
         DropYtDlp();                   // it was told which sounds to look for
         WarmYtDlp(false);
     }
@@ -493,11 +545,17 @@ static void OnInstalled() {
         Log(L"Update: " + FromUtf8(u->error));
         if (u->error != "stopped") {
             g_updateNews = (names.empty() ? Str() : names + L" installed.\n\n") + ToolName(u->failed ? u->failed : YTDLP) +
-                L" was not installed:\n" + FromUtf8(u->error) + L".";
+                IsOrAre(u->failed, true) + L" not installed:\n" + FromUtf8(u->error) + L".";
             g_updateBad = true;
+            Status(Str(ToolName(u->failed ? u->failed : YTDLP)) + IsOrAre(u->failed, true) + L" not installed.");
         } else Status(L"The download was stopped.");
     }
+    int next = u->error == "stopped" ? 0 : g_updateNext & ~u->todo;
+    bool helpers = u->installed & HELPERS;
+    g_updateNext = 0;
     EndUpdate();
+    if (next) CheckForUpdates(next, true);
+    if (helpers) SavingHelpersHere();
 }
 
 static void OnUpdate(int stage, bool over) {
@@ -537,7 +595,8 @@ static void AskToRestart() {
 static void UpdateTick() {
     if (g_updateRunning && g_updateReady) {
         bool yt = g_update->tool == YTDLP;
-        if (yt ? g_job == JOB_NONE && !SavingUsesYtDlp() : !g_playerProc) {
+        if (yt ? g_job == JOB_NONE && !SavingUsesYtDlp() :
+            g_update->tool == HELPERS ? g_job == JOB_NONE && !SavingUsesYtDlp() && !SavingsRunning() : !g_playerProc) {
             g_updateReady = false;
             g_held = g_update->tool;
             if (yt) DropYtDlp();

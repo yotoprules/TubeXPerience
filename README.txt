@@ -12,10 +12,13 @@ sign-in, unless you tick the box there. To take the settings of a .zip version a
 TubeXPerience.ini to that folder.
 
 1. Run TubeXPerience.exe. If yt-dlp or the player is missing, it
-   offers to download them into this folder, 33 to 53 MB together. That needs up to 210 MB of
+   offers to download them into this folder, 35 to 55 MB together with two small helpers. That needs up to 210 MB of
    disk space and takes a few minutes on a slow PC. The player is mpv on 64-bit Windows 10 and
    11, and MPlayer on all others. You can also put them there yourself: yt-dlp\yt-dlp.exe,
    mpv\mpv.exe and mplayer\mplayer.exe. MPlayer is also found in C:\mplayer.
+   The helpers are qjs.exe, for age-restricted videos, and join.exe, for downloading videos. Until
+   0.18 they were inside TubeXPerience.exe. To put them there yourself, extract helpers-<number>.zip
+   from https://github.com/yotoprules/TubeXPerience/releases, and call its folder helpers.
 2. With MPlayer: for Opus sound and for seeking, TubeXPerience makes a copy of MPlayer on the
    first start, called mplayer-opus4.exe, with a few bytes changed. Your mplayer.exe is not
    touched.
@@ -72,7 +75,8 @@ Downloading videos
   the download. Until it is finished, the parts are in a folder that ends in .download. They need
   about twice the space of the video, for a short time.
   Live videos can be downloaded once they are over.
-  The program that makes the files, join.exe, appears next to TubeXPerience.exe.
+  The program that makes the files is join.exe, one of the helpers. TubeXPerience offers to
+  download them if they are not there.
 
 Going on where you stopped
   Videos of 3 minutes and more continue where you stopped. The red line in a picture shows how
@@ -162,7 +166,7 @@ VP9, AV1 and the graphics card
   If YouTube refuses the VP9 or AV1 video, H.264 is used. If mpv is not there or does not work,
   MPlayer plays the videos, if you have it.
 
-Updates of yt-dlp and the player
+Updates of yt-dlp, the player and the helpers
   About 20 seconds after the start, once a day, TubeXPerience asks GitHub for the version of the
   newest yt-dlp for your Windows (see Newer versions of Windows). If yours is older it asks
   whether to update. If you say no, it does not offer that version again. Options has a switch
@@ -172,6 +176,10 @@ Updates of yt-dlp and the player
   Opus, seeking and sync only fit that one. A different one is offered to be replaced by it,
   never by a newer one. It comes from https://sourceforge.net/projects/mplayer-win32, without
   mencoder.exe.
+  The helpers in the helpers folder have to be the ones that belong to this version of
+  TubeXPerience. If they are missing or different, for example after an update, it offers the right
+  ones, 2 MB from https://github.com/yotoprules/TubeXPerience. If you say no, it asks again when you
+  need them. Those that 0.18 has put next to TubeXPerience.exe are used as long as they are right.
   An old MPlayer in the mplayer folder is kept as mplayer-old. One in C:\mplayer is not touched.
   Every download is checked before the old program is replaced, and unpacking waits until no
   video is playing. After an installation, the addresses of these programs in the .ini
@@ -244,8 +252,9 @@ Age-restricted videos
   tries that too.
   The first one takes longer, because a part of YouTube's player has to be worked out: almost a
   minute on a Pentium 4. That is only needed again when YouTube changes its player, every few days
-  or weeks. The program for that, qjs.exe, appears next to TubeXPerience.exe, and what it has worked
-  out in up to three files named qjs-....cache. You can delete those at any time.
+  or weeks. The program for that is qjs.exe, one of the helpers, which TubeXPerience offers to
+  download if they are not there. What it has worked out is next to it, in up to three files named
+  qjs-....cache. You can delete those at any time.
   The similar videos next to such a video are those that YouTube shows at its end on other websites.
 
 Website sign-in

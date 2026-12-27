@@ -4,8 +4,6 @@ APP_ICON ICON "app.ico"
 1 RT_MANIFEST "app.manifest"
 ICON_DATA RCDATA "icons.bin"
 EMOJI_DATA RCDATA "emoji.bin"
-QUICKJS_DATA RCDATA "qjs.exe"      // build.sh makes these two
-JOIN_DATA RCDATA "join.exe"
 1 VERSIONINFO
 FILEVERSION 0,18,0,0
 PRODUCTVERSION 0,18,0,0

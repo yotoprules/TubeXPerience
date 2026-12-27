@@ -66,7 +66,7 @@ static int Run(const char* text, size_t size) {
     JSRuntime* r = JS_NewRuntime();
     JSContext* c = r ? JS_NewContext(r) : NULL;
     if (!c) { fputs("Not enough memory\n", stderr); return 1; }
-    JS_SetMaxStackSize(r, 12 << 20);   // build.sh gives us 16 MB: the player's script is deeply nested
+    JS_SetMaxStackSize(r, 12 << 20);   // build-helpers.sh gives us 16 MB: the player's script is deeply nested
     JSValue all = JS_GetGlobalObject(c), console = JS_NewObject(c);
     JS_SetPropertyStr(c, console, "log", JS_NewCFunction(c, Print, "log", 1));
     JS_SetPropertyStr(c, all, "console", console);
