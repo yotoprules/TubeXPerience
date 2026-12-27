@@ -9,7 +9,18 @@ OBJ=$(mktemp -d)
 FLAGS="-march=pentium4 -mtune=pentium4 -ffunction-sections -fdata-sections
   -DUNICODE -D_UNICODE -DWINVER=0x0501 -D_WIN32_WINNT=0x0501 -D_WIN32_IE=0x0600
   -Imbedtls/include -DMBEDTLS_CONFIG_FILE=<mbedtls-config.h> -I."
-$T-windres app.rc "$OBJ/res.o"
+# QuickJS 2026-06-04 becomes a program of its own, which goes into ours: yt-dlp needs one to run YouTube's player.
+# Its code is unchanged but for the Atomics, which are left out in quickjs.c: they need pthread.
+JS=$(mktemp -d)
+for f in qjs.c quickjs/*.c; do
+  $T-gcc -O2 $FLAGS -fwrapv -D_GNU_SOURCE -D__USE_MINGW_ANSI_STDIO -DCONFIG_VERSION='"2026-06-04"' -c $f -o "$JS/$(basename $f .c).o" &
+done
+wait
+(LC_ALL=C; export LC_ALL
+$T-gcc "$JS"/*.o -o "$OBJ/qjs.exe" -municode -static -s -Wl,--gc-sections -Wl,--no-insert-timestamp -Wl,--stack,16777216 \
+  -Wl,--major-os-version,5,--minor-os-version,1 -Wl,--major-subsystem-version,5,--minor-subsystem-version,1)
+rm -rf "$JS"
+$T-windres -I "$OBJ" -I . app.rc "$OBJ/res.o"
 for f in main net relay account website watch livechat channel download unpack playlist; do
   $T-g++ -std=c++17 -Os $FLAGS -Wall -Wextra -fno-rtti -fno-exceptions -fno-threadsafe-statics -c $f.cpp -o "$OBJ/$f.o" &
 done
@@ -30,9 +41,9 @@ $T-gcc "$OBJ"/*.o -o "$OUT/TubeXPerience.exe" \
   -Wl,--major-os-version,5,--minor-os-version,1 \
   -Wl,--major-subsystem-version,5,--minor-subsystem-version,1 \
   -lcomctl32 -lcomdlg32 -lgdi32 -ladvapi32 -lgdiplus -lole32 -lws2_32 -lcrypt32 -lshell32 -lmsimg32 -luxtheme -lwinmm -lversion
-rm -rf "$OBJ"
 
 # Stop if a function that arrived after XP slipped in.
-if $T-objdump -p "$OUT/TubeXPerience.exe" | grep -wE 'GetThreadId|GetTickCount64|InitializeSRWLock|AcquireSRWLock[A-Za-z]*|[A-Za-z]*ConditionVariable[A-Za-z]*|InitOnce[A-Za-z]*|InitializeCriticalSectionEx|FlsAlloc|CancelIoEx|_?v?[a-z]*_s|inet_pton|inet_ntop|bcrypt.dll|api-ms-win[a-z0-9.-]*|ucrtbase.dll'; then
+if { $T-objdump -p "$OUT/TubeXPerience.exe"; $T-objdump -p "$OBJ/qjs.exe"; } | grep -wE 'GetThreadId|GetTickCount64|InitializeSRWLock|AcquireSRWLock[A-Za-z]*|[A-Za-z]*ConditionVariable[A-Za-z]*|InitOnce[A-Za-z]*|InitializeCriticalSectionEx|FlsAlloc|CancelIoEx|_?v?[a-z]*_s|inet_pton|inet_ntop|bcrypt.dll|api-ms-win[a-z0-9.-]*|ucrtbase.dll'; then
   echo "ERROR: the functions above do not exist on Windows XP" >&2; exit 1
 fi
+rm -rf "$OBJ"

@@ -212,6 +212,16 @@ Live chat
   sign-in of YouTube's website, see below. There you can also open the chat in your browser instead.
   The chat only uses the internet while it is open. Replays of old chats are not shown.
 
+Age-restricted videos
+  YouTube shows these only to accounts that it knows to be of age. When a video turns out to be
+  age-restricted and you are signed in, TubeXPerience asks for it once more with your account. All
+  other videos are still asked for without it. If YouTube refuses, confirm your age on its website,
+  signed in with the same account, and try again. With a website sign-in, see below, TubeXPerience
+  tries that too.
+  The first one takes longer, because a part of YouTube's player has to be worked out: about half a
+  minute on a Pentium 4 (estimated). That is only needed again when YouTube changes its player. The
+  program for that, qjs.exe, appears next to TubeXPerience.exe.
+
 Website sign-in
   Some things, such as live chat messages, need the sign-in of YouTube's website. TubeXPerience can
   use the one of a browser, if you copy its cookies over once. Click your name at the top right and

@@ -284,6 +284,7 @@ Section "Uninstall"
   ; Only what TubeXPerience puts there, never the whole folder.
   Delete "$INSTDIR\${APP}.exe"
   Delete "$INSTDIR\${APP}.old.exe"
+  Delete "$INSTDIR\qjs.exe"
   Delete "$INSTDIR\README.txt"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\COPYRIGHT.txt"

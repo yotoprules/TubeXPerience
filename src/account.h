@@ -34,6 +34,7 @@ Request PollRequest();             // asks if the user has typed in the code
 Request TokenRequest();            // asks for the next key, each works for an hour
 TokenAnswer ReadToken(const std::string& json, bool polling, std::string* error);
 bool TokenFresh();
+std::string AccountKeyHeader();         // for yt-dlp. Never for the log
 void TokenDrop();                  // YouTube did not accept it
 
 // second: the other server and the whole answer, for when the first try brought nothing.

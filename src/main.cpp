@@ -81,11 +81,15 @@ static const Format FORMATS[] = {
     { L"271", 1440, 30, L'v' }, { L"308", 1440, 60, L'v' }, { L"313", 2160, 30, L'v' }, { L"315", 2160, 60, L'v' },
     { L"394", 144, 30, L'a' }, { L"395", 240, 30, L'a' }, { L"396", 360, 30, L'a' }, { L"397", 480, 30, L'a' },
     { L"398", 720, 0, L'a' }, { L"399", 1080, 0, L'a' }, { L"400", 1440, 0, L'a' }, { L"401", 2160, 0, L'a' },
+    // H.264 as one large file. Only used where YouTube offers no HLS, see restricted.h.
+    { L"160", 144, 30, L'f' }, { L"133", 240, 30, L'f' }, { L"134", 360, 30, L'f' }, { L"135", 480, 30, L'f' },
+    { L"136", 720, 30, L'f' }, { L"298", 720, 60, L'f' }, { L"137", 1080, 30, L'f' }, { L"299", 1080, 60, L'f' },
 };
 enum { FORMAT_COUNT = sizeof FORMATS / sizeof FORMATS[0] };
 struct Sound { int format; Str url, info; };
-// codec: h, v or a as in FORMATS, and h for b too. sound: what the stream has as sound itself, if it is one of those.
-struct Stream { Str name, url, info, sound; int width, height, fps; wchar_t codec; };
+// codec: h, v or a as in FORMATS, and h for b and f too. sound: what the stream has as sound itself, if it is one of
+// those. file: H.264 as one large file.
+struct Stream { Str name, url, info, sound; int width, height, fps; wchar_t codec; bool file; };
 
 // Passes a program's output to the window line by line.
 struct Reader { HANDLE pipe; int serial; UINT lineMsg, exitMsg; };
@@ -134,6 +138,11 @@ static int g_attempts;                  // how often we have asked for this vide
 static int g_renewals;                  // how often we have asked for a new link for its sound
 static Str g_newSound;                  // that link
 static Str g_ytError;
+static bool g_ageLimit;            // yt-dlp says that the video is age-restricted
+// Who the video that is playing was asked for as: nobody, or the user, with one of the two sign-ins.
+enum Via { VIA_NOBODY, VIA_CODE, VIA_WEBSITE };
+static Via g_via;
+static bool g_keyWait;             // g_job waits for a key of the account, see restricted.h
 static Str g_busyText;
 
 static bool g_barShown;            // full screen only: the controls are over the video
@@ -289,7 +298,7 @@ static bool Start(const Str& cmd, const Str& dir, HANDLE job, HANDLE* outRead, H
     CreatePipe(&outR, &outW, &sa, 0);
     SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
     if (inWrite) {
-        CreatePipe(&inR, &inW, &sa, 0);
+        CreatePipe(&inR, &inW, &sa, 64 << 10);     // room for a whole sign-in, see restricted.h
         SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
         DWORD mode = PIPE_NOWAIT;         // a stalled MPlayer must never freeze our window
         SetNamedPipeHandleState(inW, &mode, NULL, NULL);
@@ -576,7 +585,26 @@ static Str AudioFormats() {
     return r.empty() ? Str(L"ba[format_id^=234],ba[format_id^=233]") : r;
 }
 
-// Starts the waiting copy of yt-dlp, if there is none. The same options serve searches and videos.
+// What yt-dlp is asked for in every case. The same options serve searches and videos.
+static Str YtDlpOptions(bool files) {
+    Str f;
+    for (int i = 0; i < FORMAT_COUNT; i++) {
+        wchar_t c = FORMATS[i].codec;
+        if (c == L'f' && !files) continue;
+        f += Str(c == L'b' ? L"b[format_id^=" : L"bv[format_id^=") + FORMATS[i].id + (c == L'h' || c == L'b' ? L"]," : L"][protocol=https],");
+    }
+    f += AudioFormats() + L",ba[format_id=140][protocol=https],b[height<=480]";
+    // Every format of a video is printed on a line of its own, then DONE. A search prints
+    // its results the same way, then LIST.
+    // Without --simulate, yt-dlp would download it all after answering.
+    return Str(L" --ignore-config --encoding utf-8 --flat-playlist --no-playlist --simulate -f ") + Quote(f) +
+        L" --print \"@@%(id)s\t%(duration|0)d\t%(live_status|)s\t%(channel,uploader|)s\t%(title)s\t%(format_id|)s\t%(url|)s\t"
+        L"%(vcodec|)s\t%(acodec|)s\t%(width|0)s\t%(height|0)s\t%(fps|0)s\t%(tbr,abr|0)s\t%(asr|0)s\t%(audio_channels|0)s\t"
+        L"%(view_count|)s\t%(like_count|)s\t%(protocol|)s\""
+        L" --print \"after_video:@@DONE\" --print \"playlist:@@LIST\"";
+}
+
+// Starts the waiting copy of yt-dlp, if there is none.
 static bool WarmYtDlp(bool ask) {
     if (g_ytIn) return true;
     if (!ask && (g_held || ToolHere(L"YtDlp", YtDlpGuesses()).empty())) return false;
@@ -584,22 +612,8 @@ static bool WarmYtDlp(bool ask) {
     if (exe.empty()) return false;     // the status line says why
     int n = _wtoi(Ini(L"Search", L"Results", L"20").c_str());
     if (n < 1 || n > 100) n = 20;
-    Str f;
-    for (int i = 0; i < FORMAT_COUNT; i++) {
-        wchar_t c = FORMATS[i].codec;
-        f += Str(c == L'b' ? L"b[format_id^=" : L"bv[format_id^=") + FORMATS[i].id + (c == L'h' || c == L'b' ? L"]," : L"][protocol=https],");
-    }
-    f += AudioFormats() + L",ba[format_id=140][protocol=https],b[height<=480]";
-    // Every format of a video is printed on a line of its own, then DONE. A search prints
-    // its results the same way, then LIST.
-    // Without --simulate, yt-dlp would download it all after answering.
-    Str cmd = Quote(exe) + L" --ignore-config --no-warnings --encoding utf-8 "
-        L"--extractor-args \"youtube:player_client=visionos;formats=incomplete\" --flat-playlist --no-playlist --simulate -I 1:" + Num(n) +
-        L" -f " + Quote(f) +
-        L" --print \"@@%(id)s\t%(duration|0)d\t%(live_status|)s\t%(channel,uploader|)s\t%(title)s\t%(format_id|)s\t%(url|)s\t"
-        L"%(vcodec|)s\t%(acodec|)s\t%(width|0)s\t%(height|0)s\t%(fps|0)s\t%(tbr,abr|0)s\t%(asr|0)s\t%(audio_channels|0)s\t"
-        L"%(view_count|)s\t%(like_count|)s\t%(protocol|)s\""
-        L" --print \"after_video:@@DONE\" --print \"playlist:@@LIST\" -a -";
+    Str cmd = Quote(exe) + YtDlpOptions(false) + L" --extractor-args \"youtube:player_client=visionos;formats=incomplete\" -I 1:" +
+        Num(n) + L" -a -";
     HANDLE out;
     DWORD err;
     g_ytSerial++;
@@ -620,11 +634,16 @@ static bool WarmYtDlp(bool ask) {
 static void DropYtDlp() {
     g_ytSerial++;
     g_job = JOB_NONE;
+    g_keyWait = false;
     g_busyText.clear();
     if (g_ytIn) { CloseHandle(g_ytIn); g_ytIn = NULL; }
 }
 
+static bool AskAsUser(Job job, const Str& busy);       // see restricted.h
+static void KeyIsHere();
+static void NoKeyToPlay(const Str& why);
 static bool RunYtDlp(Job job, const Str& address, const Str& busy) {
+    if (g_via && job != JOB_SEARCH) return AskAsUser(job, busy);
     if (g_job != JOB_NONE) DropYtDlp();
     if (!WarmYtDlp(true)) return false;
     std::string line = ToUtf8(address) + "\n";
@@ -634,6 +653,7 @@ static bool RunYtDlp(Job job, const Str& address, const Str& busy) {
     g_ytIn = NULL;
     g_job = job;
     g_ytError.clear();
+    g_ageLimit = false;
     g_busySince = GetTickCount();
     g_busyText = busy;
     Status(busy + L"...");
@@ -799,6 +819,11 @@ static void StartPlayer(int from) {
         L"-lavfdopts o=extension_picky=0");
     size_t skip = options.find(L"skiploopfilter=all");
     if (skip != Str::npos && !OptionOn(L"FastPicture")) options.replace(skip, 18, L"skiploopfilter=default");
+    if (st.file) {                     // only HLS knows this option, and MPlayer refuses the file because of it
+        size_t picky = options.find(L"-lavfdopts o=extension_picky=0");
+        if (picky != Str::npos) options.erase(picky, 30);
+        options += L" -demuxer lavf";
+    }
     Str cmd = Quote(exe) + L" " + options +
         L" -slave -quiet -osdlevel 0 -softvol -volume " + Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)) +
         L" -wid " + Num((int)(INT_PTR)g_video);
@@ -822,7 +847,7 @@ static void StartPlayer(int from) {
         std::string pieces;
         video = FromUtf8(RelayLive(ToUtf8(st.url), ToUtf8(g_liveSound), &pieces, g_main, WM_FILM_REFUSED, ++g_filmSerial));
         sound = FromUtf8(pieces);
-    } else if (st.codec != L'h') video = FromUtf8(RelayFilm(ToUtf8(st.url), g_main, WM_FILM_REFUSED, ++g_filmSerial));
+    } else if (st.codec != L'h' || st.file) video = FromUtf8(RelayFilm(ToUtf8(st.url), g_main, WM_FILM_REFUSED, ++g_filmSerial));
     else if (st.height && !g_live && !g_relay.empty()) video = FromUtf8(RelayVideo(ToUtf8(st.url)));
     else if (g_live && !g_mpv) {               // mpv follows a live playlist by itself
         std::string pieces;
@@ -1056,6 +1081,7 @@ static void Play(const Str& id, const Str& title) {
     ResetSide();
     ExtrasNewVideo();
     g_attempts = g_renewals = g_filmRefusals = 0;
+    g_via = VIA_NOBODY;
     g_mpvFailed = false;
     g_resume = ResumePosition();
     g_views.clear();
@@ -1111,7 +1137,7 @@ static void RedrawItem(int i);
 static void LayoutGrid();
 enum { WAIT_HOME = 1, WAIT_MORE = 2, WAIT_CHANNELS = 4, WAIT_SIDE = 8,
        WAIT_CHANNEL = 16, WAIT_SUBSCRIBE = 32, WAIT_HISTORY = 64,
-       WAIT_EDIT = 256, WAIT_SAVE = 512 };
+       WAIT_EDIT = 256, WAIT_SAVE = 512, WAIT_PLAY = 1024 };
 static void WhenTokenReady(int what);
 static void OnAccountFetched(Fetch* f);
 static void SendSide();
@@ -2078,6 +2104,8 @@ static void AddStream(const std::vector<Str>& r) {
     bool https = r.size() > 17 && r[17] == L"https";
     if (n == L"140") {            // goes with VP9 and AV1 of a live video, see RelayLive
         if (g_live && https) g_liveSound = r[6];
+        // Without HLS it is the only AAC.
+        if (!g_live && https && g_via) { Sound s = { 140, r[6], audio + rate }; g_sounds.push_back(s); }
         return;
     }
     if (n == L"251" || n == L"234" || n == L"233") {
@@ -2090,12 +2118,14 @@ static void AddStream(const std::vector<Str>& r) {
     st.url = r[6];
     st.height = st.fps = 0;
     st.codec = L'h';
+    st.file = false;
     st.width = _wtoi(r[9].c_str());
     for (int i = 0; i < FORMAT_COUNT; i++) if (n == FORMATS[i].id) {
         if (FORMATS[i].codec == L'b') {
             if (!g_live) break;        // only as "Auto"
             st.sound = audio;
-        } else st.codec = FORMATS[i].codec;
+        } else if (FORMATS[i].codec == L'f') st.file = true;
+        else st.codec = FORMATS[i].codec;
         st.height = FORMATS[i].height;
         st.fps = FORMATS[i].fps ? FORMATS[i].fps : wcstod(r[11].c_str(), NULL) > 31 ? 60 : 30;
         st.name = Num(st.height) + (st.fps > 30 ? L"p60" : L"p");
@@ -2105,7 +2135,7 @@ static void AddStream(const std::vector<Str>& r) {
         g_offered.clear();             // there is only a smaller one so far
     }
     // yt-dlp lists what a live video that is over was made of, but that can no longer be played this way.
-    if (st.codec != L'h' && r[2] == L"post_live") return;
+    if ((st.codec != L'h' || st.file) && r[2] == L"post_live") return;
     st.info = VideoCodec(r[7]);
     if (st.width) st.info += L", " + r[9] + L"x" + r[10];
     if (_wtoi(r[11].c_str())) st.info += L", " + Num((int)(wcstod(r[11].c_str(), NULL) + 0.5)) + L" fps";
@@ -2242,8 +2272,10 @@ static void OnFilmRefused(int status) {
     if (g_pos) g_resume = g_pos;
     EnablePlayerControls(false);
     SetWindowTextW(g_pause, L"Pause");
+    const wchar_t* why = L"YouTube refuses this video. Please try again.";
+    bool last = g_streams[g_stream].codec == L'h';     // there is nothing else to try
     if (++g_filmRefusals == 1) { Log(L"Asking for new links"); LookUp(); return; }
-    UseH264(L"YouTube refuses this video. Please try again.");
+    if (last) BackToResults(why); else UseH264(why);
 }
 
 static void OnSoundReady(int status) {
@@ -2266,6 +2298,8 @@ static void OnSoundReady(int status) {
     UseAac();
 }
 
+#include "restricted.h"
+
 // The answer is complete (or yt-dlp gave up).
 static void FinishYtDlp() {
     Job job = g_job;
@@ -2282,6 +2316,7 @@ static void FinishYtDlp() {
     }
     ChooseStreams();
     if (g_streams.empty()) {
+        if (AskOtherwise()) return;
         BackToResults(g_ytError.empty() ? L"This video has no stream that can be played." : g_ytError);
         return;
     }
@@ -2304,7 +2339,12 @@ static void OnYtDlpLine(const std::string& raw) {
     }
     if (l == L"@@DONE") { if (g_job == JOB_LINKS || g_job == JOB_RENEW) FinishYtDlp(); return; }
     if (l == L"@@LIST") { if (g_job == JOB_SEARCH) FinishYtDlp(); return; }
-    if (l.compare(0, 2, L"@@") != 0) { Log(L"yt-dlp: " + l); g_ytError = l; return; }
+    if (l.compare(0, 2, L"@@") != 0) {
+        Log(L"yt-dlp: " + l);
+        if (SaysAgeLimit(l)) g_ageLimit = true;
+        if (l.compare(0, 8, L"WARNING:") && l.compare(0, 11, L"Deprecated ")) g_ytError = l;
+        return;
+    }
     std::vector<Str> r = Split(l.substr(2), L'\t');
     if (r.size() < 17) return;
     if (g_job == JOB_SEARCH) { AddVideo(r); return; }

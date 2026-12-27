@@ -185,6 +185,8 @@ bool TokenFresh() {
     return !g_access.empty() && (GetTickCount() - g_accessTime) / 1000 + 300 < g_accessLife;
 }
 
+std::string AccountKeyHeader() { return "Authorization:Bearer " + g_access; }
+
 void TokenDrop() { g_access.clear(); }
 
 // ---------------------------------------------------------------- asking YouTube as a TV
