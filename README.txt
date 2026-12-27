@@ -218,9 +218,11 @@ Age-restricted videos
   other videos are still asked for without it. If YouTube refuses, confirm your age on its website,
   signed in with the same account, and try again. With a website sign-in, see below, TubeXPerience
   tries that too.
-  The first one takes longer, because a part of YouTube's player has to be worked out: about half a
-  minute on a Pentium 4 (estimated). That is only needed again when YouTube changes its player. The
-  program for that, qjs.exe, appears next to TubeXPerience.exe.
+  The first one takes longer, because a part of YouTube's player has to be worked out: almost a
+  minute on a Pentium 4. That is only needed again when YouTube changes its player, every few days
+  or weeks. The program for that, qjs.exe, appears next to TubeXPerience.exe, and what it has worked
+  out in up to three files named qjs-....cache. You can delete those at any time.
+  The similar videos next to such a video are those that YouTube shows at its end on other websites.
 
 Website sign-in
   Some things, such as live chat messages, need the sign-in of YouTube's website. TubeXPerience can

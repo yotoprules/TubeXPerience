@@ -40,7 +40,7 @@ static WatchInfo g_watch;
 static Str g_sideError;                // why there is nothing to see
 static std::vector<Video> g_similar;
 static std::string g_similarMore;
-static bool g_similarAsked;
+static bool g_similarAsked, g_endAsked;      // g_endAsked: with EndAsk
 static std::vector<Comment> g_comments;
 static std::string g_commentsMore;
 static bool g_commentsAsked, g_commentsHere, g_newest;
@@ -168,7 +168,7 @@ static void ResetSide() {
     for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
     g_similar.clear();
     g_similarMore.clear();
-    g_similarAsked = g_watchAsked = g_watchHere = g_rateBusy = g_rateTouched = g_writing = g_writeFailed = false;
+    g_similarAsked = g_endAsked = g_watchAsked = g_watchHere = g_rateBusy = g_rateTouched = g_writing = g_writeFailed = false;
     g_watch = WatchInfo();
     g_likeCount = -1;
     g_rated = g_rateWanted = RATE_NONE;
@@ -476,6 +476,58 @@ static void AddSimilar(const std::string& json) {
     }
 }
 
+// The same from the answer to EndAsk. Live videos have no length there.
+static void AddEnd(const std::string& json) {
+    static const char mark[] = "\"endScreenVideoRenderer\":";
+    for (const char* p = json.c_str(); (p = strstr(p, mark)) != NULL; ) {
+        p += sizeof mark - 1;
+        Video v = NewVideo(FromUtf8(JsonString(JsonGet(p, "videoId"))));
+        const char* by = JsonFirst(JsonGet(JsonGet(p, "shortBylineText"), "runs"));
+        v.title = Rich(FromUtf8(JsonText(JsonGet(p, "title"))));
+        v.channel = Rich(FromUtf8(JsonString(JsonGet(by, "text"))));
+        v.channelId = JsonString(JsonGet(JsonGet(JsonGet(by, "navigationEndpoint"), "browseEndpoint"), "browseId"));
+        v.avatar = NewPicture("");
+        v.duration = FromUtf8(JsonText(JsonGet(p, "lengthText")));
+        v.views = FromUtf8(JsonText(JsonGet(p, "shortViewCountText")));
+        v.age = FromUtf8(JsonText(JsonGet(p, "publishedTimeText")));
+        bool have = v.id.empty() || v.id == g_sideVideo;
+        for (size_t i = 0; i < g_similar.size(); i++) if (g_similar[i].id == v.id) have = true;
+        if (!have) g_similar.push_back(v);
+    }
+}
+
+// A number as YouTube words it, such as "1,234 likes", "19 million likes" or "1.2M views". Below 0 if it is none.
+static double ReadCount(const std::string& s) {
+    double n = 0, part = 0;
+    size_t i = 0;
+    for (; i < s.size() && ((s[i] >= '0' && s[i] <= '9') || s[i] == ',' || (s[i] == '.' && !part)); i++) {
+        if (s[i] == '.') part = 1;
+        else if (s[i] != ',') { n = n * 10 + (s[i] - '0'); part *= 10; }
+    }
+    if (!i || s[0] == ',' || s[0] == '.') return -1;
+    if (part) n /= part;
+    if (i < s.size() && s[i] == ' ') i++;
+    std::string unit = s.substr(i, s.find(' ', i) - i);
+    return unit == "thousand" || unit == "K" ? n * 1e3 : unit == "million" || unit == "M" ? n * 1e6 :
+           unit == "billion" || unit == "B" ? n * 1e9 : n;
+}
+
+// What yt-dlp did not find out. For the user's own account, it asks as a TV and gets neither title nor numbers.
+static void FillTitle() {
+    if (!g_noTitle || g_watch.title.empty()) return;
+    g_playTitle = Plain(FromUtf8(g_watch.title));
+    if (g_playerView) SetWindowTextW(g_main, (g_playTitle + L" - TubeXPerience").c_str());
+}
+
+static void FillGaps() {
+    FillTitle();
+    if (g_likeCount < 0) g_likeCount = ReadCount(g_watch.likes);
+    if (g_views.empty()) {
+        double n = ReadCount(g_watch.views);
+        if (n >= 0) { g_views = Short(n) + L" views"; ShowInfo(); }
+    }
+}
+
 // Emoji that are newer than our pictures are left out, and then there can be nothing left.
 static Str CommentRich(const Str& s) {
     Str r = Rich(s + L"|");
@@ -553,7 +605,7 @@ static void SideFailed(SideAsk* a, const Str& why) {
     Log(L"No answer about the video: " + why);
     g_sideError = L"YouTube did not answer: " + why;
     if (a->kind == FETCH_WATCH) g_watchAsked = false;
-    if (a->kind == FETCH_SIMILAR) { g_similarMore.clear(); g_similarAsked = false; }
+    if (a->kind == FETCH_SIMILAR) { g_similarMore.clear(); g_similarAsked = g_endAsked = false; }
     if (a->kind == FETCH_COMMENTS) { g_commentsMore.clear(); g_commentsAsked = false; }
     if (a->kind == FETCH_REPLIES) g_wanted.clear();
     if (a->kind == FETCH_REPLIES)
@@ -625,13 +677,14 @@ static void OnSideAnswer(Fetch* f) {
             g_similarMore = g_watch.more;
             g_rated = g_watch.rating;
             if (!g_rateTouched) g_rateWanted = g_rated;
+            FillGaps();
             ShowRating();
             Log(Num((int)g_similar.size()) + L" similar videos" + (g_watch.top.empty() ? L", no comments" : L", has comments") +
                 (g_watch.title.empty() ? L", no description" : L"") + size);
         }
     } else if (good && a->kind == FETCH_SIMILAR) {
         size_t before = g_similar.size();
-        AddSimilar(f->body);
+        if (a->ask.embed) AddEnd(f->body); else AddSimilar(f->body);
         g_similarMore = g_similar.size() > before ? ReadSimilarMore(f->body) : "";
         g_similarAsked = false;
         Log(Num((int)(g_similar.size() - before)) + L" more similar videos" + size);
@@ -829,6 +882,10 @@ static void WantSide() {
         if (bottom + S(200) > g_sideAll && !g_similarMore.empty() && !g_similarAsked && g_similar.size() < MOST_SIMILAR) {
             g_similarAsked = true;
             QueueSide(NewSide(FETCH_SIMILAR, SimilarAsk(g_similarMore)));
+        }
+        if (g_watchHere && g_similar.empty() && !g_endAsked && g_sideError.empty()) {
+            g_endAsked = g_similarAsked = true;
+            QueueSide(NewSide(FETCH_SIMILAR, EndAsk(ToUtf8(g_sideVideo))));
         }
         return;
     }

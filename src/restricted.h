@@ -5,8 +5,8 @@
 // The app gets around nothing here. If YouTube does not show the video to this account, neither do we.
 //
 // For a signed-in TV, yt-dlp has to run a part of YouTube's player, which is JavaScript. For that we bring QuickJS
-// along, see qjs.c. It takes a few seconds, on a Pentium 4 rather half a minute, but only once for each version of
-// the player: yt-dlp keeps the result. The video comes as one large file instead of HLS, see RelayFilm.
+// along, see qjs.c. For a new version of the player that takes a Pentium 4 almost a minute, and a few
+// seconds after that: qjs.exe keeps the result. The video comes as one large file instead of HLS, see RelayFilm.
 
 static bool SaysAgeLimit(const Str& l) {
     return l.find(L"confirm your age") != Str::npos || l.find(L"age-restricted") != Str::npos ||

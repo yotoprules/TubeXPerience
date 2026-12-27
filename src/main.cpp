@@ -157,6 +157,7 @@ static bool g_playerView, g_fullscreen, g_started, g_paused, g_live, g_dragging;
 static HANDLE g_playerProc, g_playerJob, g_playerIn;
 static int g_playerSerial, g_length, g_pos;
 static Str g_playTitle;
+static bool g_noTitle;                 // yt-dlp does not know it, see FillTitle
 static bool g_ended;               // the video is over but stays open, because the panel next to it is in use
 static bool g_noPicture;           // MPlayer could not set up the graphics card for this video
 static int g_filmRefusals;             // how often YouTube has refused the VP9 or AV1 file of this video
@@ -1091,6 +1092,7 @@ static void Play(const Str& id, const Str& title) {
     CancelSignIn();
     CancelFeed();
     g_playTitle = NoEmoji(title);
+    g_noTitle = false;
     g_length = 0;
     g_live = false;
     g_liveSound.clear();
@@ -2410,8 +2412,9 @@ static void OnYtDlpLine(const std::string& raw) {
     if (g_job != JOB_LINKS) return;
     g_length = _wtoi(r[1].c_str());
     g_live = r[2] == L"is_live";
-    g_playTitle = Plain(r[4]);
-    g_views = r[15].empty() ? Str() : Short(wcstod(r[15].c_str(), NULL)) + L" views";
+    g_noTitle = r[4].compare(0, 15, L"youtube video #") == 0;         // yt-dlp made it up
+    if (g_noTitle) FillTitle(); else g_playTitle = Plain(r[4]);
+    if (!r[15].empty()) g_views = Short(wcstod(r[15].c_str(), NULL)) + L" views";
     if (!r[16].empty()) { g_likeCount = wcstod(r[16].c_str(), NULL); ShowRating(); }
     AddStream(r);
 }

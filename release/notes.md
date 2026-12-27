@@ -5,7 +5,7 @@ Live videos get their chat and better picture codecs, and there is a dark mode, 
 **What is new**
 - The Comments button of a live video opens the live chat. You can read it in real time. To write in it, YouTube wants the sign-in of its website: click your name, choose Website sign-in, and open a cookies.txt file from your browser. The cookies are encrypted for your Windows user.
 - Live videos can play in VP9 and AV1 on 64-bit Windows 10 and 11, if YouTube has them for that video. Many live videos only have H.264.
-- Age-restricted videos play with your own account, if YouTube knows that it is of age.
+- Age-restricted videos play with your own account, if YouTube knows that it is of age. The first one takes longer to start, almost a minute on a Pentium 4.
 - Dark mode. On Windows 10 and 11 it follows the setting for apps. Options has light and dark too, on every version of Windows.
 - Smooth scrolling follows the refresh rate of the monitor, also in the panels next to the video. It is an option.
 - The full screen controls and the side panel can slide in and out. This is an option too, off at first.
