@@ -208,6 +208,9 @@ Live chat
   To write, sign in, type at the bottom and press Enter or Send. Everybody can see it. If YouTube
   does not take a message, the reason is shown above your text. Some chats are only for subscribers
   or members, or let you write only now and then.
+  YouTube refuses most chat messages from a sign-in with a code, which is what TubeXPerience uses.
+  Send then becomes Browser: it copies your text and opens the chat on YouTube's website, where you
+  can paste it. That needs a browser that YouTube still supports and that is signed in there.
   The chat only uses the internet while it is open. Replays of old chats are not shown.
 
 Likes and writing comments

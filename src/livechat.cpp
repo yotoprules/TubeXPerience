@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <objbase.h>
 #include "json.h"
 #include "livechat.h"
 
@@ -220,22 +221,29 @@ VideoAsk ChatSendAsk(const std::string& video, const std::string& mark, const st
     Field(&ids, 2, video);
     Field(&in, 5, ids);
     Field(&m, 1, in);
-    m += "\x10\x02\x18\x04";           // as the website: 2 and 4 say where it was written
+    m += "\x10\x01\x18\x04";           // as the website: 1 and 4 say where it was written
     // YouTube wants this in Base64 twice. The outer one goes without the signs for web addresses.
     std::string twice = Base64(Base64(m));
     for (size_t p; (p = twice.find('%')) != std::string::npos; )
         twice.replace(p, 3, twice[p + 2] == 'D' ? "=" : twice[p + 2] == 'B' ? "+" : "/");
     VideoAsk a;
     a.path = "live_chat/send_message";
-    a.what = "\"params\":" + Quoted(twice) + ",\"richMessage\":{\"textSegments\":[{\"text\":" + Quoted(text) + "}]}";
+    GUID g = {};
+    CoCreateGuid(&g);
+    char id[40];
+    wsprintfA(id, "%08lx-%04x-4%03x-%04x-%08lx%04x", g.Data1, g.Data2, g.Data3 & 0xFFF, (g.Data4[0] & 0x3F) << 8 | 0x8000 | g.Data4[1],
+              *(DWORD*)(g.Data4 + 2), *(WORD*)(g.Data4 + 6));
+    a.what = "\"clientMessageId\":" + Quoted(id) + ",\"params\":" + Quoted(twice) + ",\"richMessage\":{\"textSegments\":[{\"text\":" + Quoted(text) + "}]}";
     return a;
 }
 
 Written ReadChatSent(const std::string& json, int status, ChatText* text, std::string* reason) {
     const char* p = json.c_str();
     if (status >= 400 && status < 500) {
-        *reason = JsonString(JsonGet(JsonGet(p, "error"), "message"));
-        return WRITE_REFUSED;
+        const char* e = JsonGet(p, "error");
+        *reason = JsonString(JsonGet(e, "message"));
+        // What YouTube says to a sign-in with a TV code in most chats: it only wants the website's.
+        return JsonString(JsonGet(e, "status")) == "FAILED_PRECONDITION" ? WRITE_ELSEWHERE : WRITE_REFUSED;
     }
     if (status != 200) return WRITE_UNSURE;    // it may have arrived although no proper answer came back
     for (const char* a = JsonFirst(JsonGet(p, "actions")); a; a = JsonNext(a))
