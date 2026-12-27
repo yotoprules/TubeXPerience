@@ -444,10 +444,10 @@ static void PaintAccount() {
     RECT rc;
     GetClientRect(g_account, &rc);
     int state = SaveDC(dc), x = PHOTO + S(8), w = rc.right - x, line = g_lineH ? g_lineH : S(14);
-    COLORREF back = GetSysColor(COLOR_BTNFACE);
-    FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+    COLORREF back = ColorOf(SHADE_FACE);
+    FillRect(dc, &rc, BrushOf(SHADE_FACE));
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+    SetTextColor(dc, ColorOf(SHADE_LABEL));
     if (AccountSignedIn()) {
         Str name = Rich(FromUtf8(AccountChannel().name));
         DrawPicture(dc, mem, &g_photo, 0, S(2), PHOTO, PHOTO, PHOTO / 2, back);
@@ -455,7 +455,7 @@ static void PaintAccount() {
         SelectObject(dc, g_bold);
         Text(dc, name.empty() ? L"YouTube account" : name, x, top, w, line, DT_SINGLELINE);
         SelectObject(dc, g_font);
-        SetTextColor(dc, RGB(0, 112, 0));
+        SetTextColor(dc, ColorOf(SHADE_SIGNED));
         Text(dc, g_channels.size() > 1 ? L"Signed in, switch..." : L"Signed in", x, top + line, w, line, DT_SINGLELINE);
     } else {
         Picture none = NewPicture("");
@@ -522,9 +522,9 @@ static LRESULT CALLBACK CodeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     int w = rc.right, y = rc.bottom > S(420) ? rc.bottom / 2 - S(190) : S(12), state = SaveDC(dc);
     HBITMAP bmp = CreateCompatibleBitmap(to, w, rc.bottom);
     SelectObject(dc, bmp);
-    PatBlt(dc, 0, 0, w, rc.bottom, WHITENESS);
+    FillRect(dc, &rc, BrushOf(SHADE_PAGE));
     SetBkMode(dc, TRANSPARENT);
-    COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96);
+    COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY);
     y = CodeLine(dc, g_large, dark, L"Sign in to YouTube", y, w) + S(24);
     if (!g_codeError.empty())
         CodeLine(dc, g_font, dark, g_codeError + L".\nPress Cancel, then Sign in to try again.", y, w);

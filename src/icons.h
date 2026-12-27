@@ -31,7 +31,7 @@ static const struct { const wchar_t* text; Icon icon; } BUTTON_ICONS[] = {
     { L"Live", ICON_LIVE }, { L"Podcasts", ICON_PODCASTS }, { L"Courses", ICON_PLAYLISTS }, { L"Releases", ICON_PLAYLISTS },
 };
 
-struct Dressed { HWND window; bool checked, hot; };
+struct Dressed { HWND window; bool checked, hot, box; };       // box: a check box, only in dark mode
 static std::vector<Dressed> g_dressed;
 static WNDPROC g_buttonProc;
 static HTHEME g_buttonTheme;
@@ -89,8 +89,38 @@ static void DrawIconAt(HDC dc, int icon, int x, int y, bool grey) {
         bmp = fresh;
         made = side;
     }
-    BLENDFUNCTION f = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-    AlphaBlend(dc, x, y, side, side, mem, 0, (icon + (grey ? ICON_COUNT : 0)) * side, side, side, f);
+    // The grey ones would be too dark on a dark button, so there the colored ones are made faint.
+    BLENDFUNCTION f = { AC_SRC_OVER, 0, (BYTE)(grey && g_dark ? 90 : 255), AC_SRC_ALPHA };
+    AlphaBlend(dc, x, y, side, side, mem, 0, (icon + (grey && !g_dark ? ICON_COUNT : 0)) * side, side, side, f);
+}
+
+static void DrawBox(HDC dc, const Dressed& b, RECT rc, bool off, bool focus) {
+    int side = S(13), y = (rc.bottom - side) / 2;
+    RECT box = { 0, y, side, y + side };
+    FillRect(dc, &rc, BrushOf(SHADE_FACE));
+    FillRect(dc, &box, BrushOf(off ? SHADE_FACE : b.checked ? SHADE_DOWN : b.hot ? SHADE_HOT : SHADE_FIELD));
+    FrameRect(dc, &box, BrushOf(off ? SHADE_LINE : b.checked || b.hot ? SHADE_MARK : SHADE_THUMB));
+    if (b.checked) {
+        HPEN pen = CreatePen(PS_SOLID, S(2), ColorOf(off ? SHADE_OFF : SHADE_TEXT));
+        POINT tick[] = { { S(3), y + S(6) }, { S(5), y + S(9) }, { S(10), y + S(3) } };
+        HGDIOBJ was = SelectObject(dc, pen);
+        Polyline(dc, tick, 3);
+        SelectObject(dc, was);
+        DeleteObject(pen);
+    }
+    Str s = WindowText(b.window);
+    RECT t = { side + S(4), 0, rc.right, rc.bottom }, all = t;
+    SelectObject(dc, (HFONT)SendMessageW(b.window, WM_GETFONT, 0, 0));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, ColorOf(off ? SHADE_OFF : SHADE_TEXT));
+    DrawTextW(dc, s.c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER);
+    if (!focus) return;
+    DrawTextW(dc, s.c_str(), -1, &all, DT_SINGLELINE | DT_CALCRECT);
+    OffsetRect(&all, 0, (rc.bottom - all.bottom) / 2);
+    InflateRect(&all, 1, 1);
+    SetTextColor(dc, 0);
+    SetBkColor(dc, RGB(255, 255, 255));
+    DrawFocusRect(dc, &all);
 }
 
 // The answer to WM_DRAWITEM, which goes to the window that the button is in.
@@ -105,16 +135,31 @@ static LRESULT DrawButton(const DRAWITEMSTRUCT* d) {
     int state = SaveDC(dc);
     SelectObject(dc, bmp);
     RECT rc = { 0, 0, w, h };
+    if (b->box) {
+        DrawBox(dc, *b, rc, off, (d->itemState & ODS_FOCUS) && !(d->itemState & ODS_NOFOCUSRECT));
+        BitBlt(d->hDC, 0, 0, w, h, dc, 0, 0, SRCCOPY);
+        RestoreDC(dc, state);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+        return TRUE;
+    }
     // The corners are round, so what is behind the button shows there.
-    FillRect(dc, &rc, GetParent(b->window) == g_side ? (HBRUSH)GetStockObject(WHITE_BRUSH) : GetSysColorBrush(COLOR_BTNFACE));
+    FillRect(dc, &rc, BrushOf(GetParent(b->window) == g_side ? SHADE_PAGE : SHADE_FACE));
     if (!g_themeAsked) { g_themeAsked = true; g_buttonTheme = OpenThemeData(g_main, L"Button"); }
-    if (g_buttonTheme)
+    if (g_dark) {
+        HPEN edge = CreatePen(PS_SOLID, 1, ColorOf(off ? SHADE_BUTTON : down ? SHADE_MARK : SHADE_LINE));
+        HGDIOBJ pen = SelectObject(dc, edge);
+        SelectObject(dc, BrushOf(off ? SHADE_FACE : down ? SHADE_DOWN : b->hot ? SHADE_HOT : SHADE_BUTTON));
+        RoundRect(dc, 0, 0, w, h, S(5), S(5));
+        SelectObject(dc, pen);
+        DeleteObject(edge);
+    } else if (g_buttonTheme)
         DrawThemeBackground(g_buttonTheme, dc, BP_PUSHBUTTON, off ? PBS_DISABLED : down ? PBS_PRESSED : b->hot ? PBS_HOT : PBS_NORMAL, &rc, NULL);
     else
         DrawFrameControl(dc, &rc, DFC_BUTTON, DFCS_BUTTONPUSH | (down ? DFCS_PUSHED : 0));
 
     Str s = WindowText(b->window);
-    int icon = IconOf(s), push = down && !g_buttonTheme ? 1 : 0;
+    int icon = IconOf(s), push = down && !g_buttonTheme && !g_dark ? 1 : 0;
     if (s == L"X") s.clear();
     SelectObject(dc, (HFONT)SendMessageW(b->window, WM_GETFONT, 0, 0));
     SIZE size = { 0, 0 };
@@ -128,7 +173,7 @@ static LRESULT DrawButton(const DRAWITEMSTRUCT* d) {
     }
     if (!s.empty()) {
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, GetSysColor(off ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
+        SetTextColor(dc, ColorOf(off ? SHADE_OFF : SHADE_LABEL));
         RECT t = { x + push, push, w - S(3), h + push };
         DrawTextW(dc, s.c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
@@ -168,6 +213,9 @@ static LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         b->hot = false;
         InvalidateRect(h, NULL, FALSE);
         break;
+    case WM_LBUTTONUP: case WM_KEYUP:  // a click, unless the mouse has left it
+        if (b->box && (m == WM_LBUTTONUP || wp == VK_SPACE) && (CallWindowProcW(g_buttonProc, h, BM_GETSTATE, 0, 0) & BST_PUSHED)) b->checked = !b->checked;
+        break;
     case WM_LBUTTONDBLCLK: m = WM_LBUTTONDOWN; break;      // two quick clicks are two clicks
     case WM_GETDLGCODE:
         if (lp && ((MSG*)lp)->message == WM_KEYDOWN && ((MSG*)lp)->wParam == VK_RETURN) return DLGC_BUTTON | DLGC_WANTALLKEYS;
@@ -193,8 +241,9 @@ static BOOL CALLBACK DressButton(HWND h, LPARAM) {
     GetClassNameW(h, cls, 16);
     LONG style = GetWindowLongW(h, GWL_STYLE), type = style & BS_TYPEMASK;
     if (lstrcmpiW(cls, L"Button") != 0 || FindDressed(h)) return TRUE;
-    if (type != BS_PUSHBUTTON && type != BS_DEFPUSHBUTTON && !(type == BS_CHECKBOX && (style & BS_PUSHLIKE))) return TRUE;
-    Dressed b = { h, false, false };
+    bool box = g_dark && type == BS_AUTOCHECKBOX && !(style & BS_PUSHLIKE);
+    if (!box && type != BS_PUSHBUTTON && type != BS_DEFPUSHBUTTON && !(type == BS_CHECKBOX && (style & BS_PUSHLIKE))) return TRUE;
+    Dressed b = { h, box && SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED, false, box };
     g_dressed.push_back(b);
     SetWindowLongW(h, GWL_STYLE, (style & ~(BS_TYPEMASK | BS_PUSHLIKE)) | BS_OWNERDRAW);
     g_buttonProc = (WNDPROC)(INT_PTR)SetWindowLongW(h, GWL_WNDPROC, (LONG)(INT_PTR)ButtonProc);
@@ -203,4 +252,9 @@ static BOOL CALLBACK DressButton(HWND h, LPARAM) {
 
 // Takes over every push button that a window has by now, also those further inside. The windows that
 // the buttons are in must pass WM_DRAWITEM to DrawButton.
-static void DressButtons(HWND parent) { EnumChildWindows(parent, DressButton, 0); }
+// The other controls and the title bar get the colors of the theme.
+static void DressButtons(HWND parent) {
+    EnumChildWindows(parent, DressButton, 0);
+    EnumChildWindows(parent, ThemeControl, FALSE);
+    if (!(GetWindowLongW(parent, GWL_STYLE) & WS_CHILD)) ThemeTitleBar(parent);
+}

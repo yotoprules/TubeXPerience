@@ -827,7 +827,7 @@ static void ScrollSide(int y) {
     si.nMax = all - 1;
     si.nPage = rc.bottom;
     si.nPos = y;
-    if (BarDue(&g_sideGlide, y, all, rc.bottom)) SetScrollInfo(g_sideList, SB_VERT, &si, TRUE);
+    if (BarDue(&g_sideGlide, y, all, rc.bottom)) SetBar(g_sideList, &si);
     int d = g_sideScroll - y;
     g_sideScroll = y;
     if (d) ScrollWindowEx(g_sideList, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
@@ -933,14 +933,14 @@ static void DrawSimilar(HDC dc, HDC mem, int i, int y, int w) {
     DrawLength(dc, v.duration, S(8) + SIDE_THUMB_W, y + SIDE_THUMB_H - (WatchedPercent(v) ? S(4) : 0));
     DrawWatched(dc, v, S(8), y + SIDE_THUMB_H, SIDE_THUMB_W);
     int x = S(8) + SIDE_THUMB_W + S(8), room = w - x - S(6);
-    SetTextColor(dc, RGB(15, 15, 15));
+    SetTextColor(dc, ColorOf(SHADE_TEXT));
     SelectObject(dc, g_bold);
     int lines = (WrappedHeight(dc, v.title, room) + g_lineH - 2) / (g_lineH - 1);
     lines = lines < 1 ? 1 : lines > 3 ? 3 : lines;
     Text(dc, v.title, x, y, room, lines * g_lineH, DT_WORDBREAK | DT_EDITCONTROL);
     y += lines * g_lineH + S(2);
     SelectObject(dc, g_font);
-    SetTextColor(dc, RGB(96, 96, 96));
+    SetTextColor(dc, ColorOf(SHADE_GREY));
     Text(dc, v.channel, x, y, room, g_lineH, DT_SINGLELINE);
     Text(dc, v.views, x, y + g_lineH, room, g_lineH, DT_SINGLELINE);
     Text(dc, v.age, x, y + 2 * g_lineH, room, g_lineH, DT_SINGLELINE);
@@ -956,7 +956,7 @@ static void DrawComment(HDC dc, HDC mem, Comment& c, int y, int w) {
     CommentParts p = PartsOf(dc, c, w);
     RECT* all[] = { &p.photo, &p.name, &p.text, &p.more, &p.likes, &p.like, &p.reply, &p.replies };
     for (int i = 0; i < 8; i++) OffsetRect(all[i], 0, y);
-    COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96), link = RGB(6, 95, 212);
+    COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY), link = ColorOf(SHADE_LINK);
     if (!c.id.empty()) {
         int a = p.photo.right - p.photo.left;
         DrawPicture(dc, mem, &c.photo, p.photo.left, p.photo.top, a, a, a / 2);
@@ -1004,7 +1004,8 @@ static void PaintSide() {
         HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
         int state = SaveDC(back);
         SelectObject(back, bmp);
-        PatBlt(back, 0, 0, w, h, WHITENESS);
+        RECT all = { 0, 0, w, h };
+        FillRect(back, &all, BrushOf(SHADE_PAGE));
         SetWindowOrgEx(back, c.left, c.top, NULL);
         SetBkMode(back, TRANSPARENT);
         if (g_sideMode == SIDE_SIMILAR) {
@@ -1020,7 +1021,7 @@ static void PaintSide() {
         }
         Str note = SideNote();
         SelectObject(back, g_font);
-        SetTextColor(back, RGB(96, 96, 96));
+        SetTextColor(back, ColorOf(SHADE_GREY));
         Text(back, note, S(10), g_sideAll - g_sideScroll + S(6), width - S(20), S(60), DT_WORDBREAK);
         BitBlt(dc, c.left, c.top, w, h, back, c.left, c.top, SRCCOPY);
         RestoreDC(back, state);
@@ -1102,20 +1103,15 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == TIMER_GLIDE) GlideStep(h, &g_sideGlide);
         return 0;
-    case WM_VSCROLL: {
-        SCROLLINFO si;
-        ZeroMemory(&si, sizeof si);
-        si.cbSize = sizeof si;
-        si.fMask = SIF_TRACKPOS;
-        GetScrollInfo(h, SB_VERT, &si);
+    case WM_VSCROLL:
         switch (LOWORD(wp)) {
         case SB_LINEUP: SideBy(-S(40)); break;
         case SB_LINEDOWN: SideBy(S(40)); break;
         case SB_PAGEUP: SideBy(S(40) - rc.bottom); break;
         case SB_PAGEDOWN: SideBy(rc.bottom - S(40)); break;
-        case SB_THUMBTRACK: case SB_THUMBPOSITION: ScrollSide(si.nTrackPos); break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: ScrollSide(BarTrack(h)); break;
         }
-        return 0; }
+        return 0;
     case WM_MOUSEWHEEL:
         g_sideWheel += GET_WHEEL_DELTA_WPARAM(wp);
         SideBy(-(g_sideWheel / WHEEL_DELTA * S(90)));
@@ -1147,6 +1143,7 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 static LRESULT CALLBACK SideProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_COMMAND || m == WM_DRAWITEM) return SendMessageW(g_main, m, wp, lp);
+    if (LRESULT brush = ControlColor(m, wp, SHADE_PAGE)) return brush;
     if (m == WM_CTLCOLORSTATIC && (HWND)lp != g_write) {
         SetBkColor((HDC)wp, RGB(255, 255, 255));
         return (LRESULT)GetStockObject(WHITE_BRUSH);
