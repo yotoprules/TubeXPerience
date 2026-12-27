@@ -43,6 +43,9 @@ enum { IDC_PAGE = 220 };    // IDC_PAGE: and the numbers after it
 static int g_page = PAGE_NONE;             // the one in the grid, PAGE_NONE for search results and without a sign-in
 static HWND g_pages[PAGE_COUNT];
 static bool g_pagesShown;
+static int g_pagesRight;                    // where the row ends
+
+static int PagesRight() { return g_pagesRight; }
 
 // A channel can lie over a page, and its list is read like the start page.
 static const Page* OwnPage();               // the playlist that was opened from a page, or NULL. See lists.h
@@ -67,6 +70,7 @@ static int LayoutPages(int y) {
         GetTextExtentPoint32W(dc, PAGES[i].button, lstrlenW(PAGES[i].button), &s);
         MoveWindow(g_pages[i], x, y, s.cx + S(42), S(24), TRUE);     // with room for the icon
         x += s.cx + S(46);
+        g_pagesRight = x;
         ShowWindow(g_pages[i], g_pagesShown ? SW_SHOW : SW_HIDE);
     }
     SelectObject(dc, old);

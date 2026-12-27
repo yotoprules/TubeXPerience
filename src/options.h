@@ -63,6 +63,7 @@ static const Option OPTIONS[] = {
     { L"Window", L"SmoothScrolling", L"0", L"Smooth scrolling", NULL },
     { L"Window", L"Animations", L"0", L"Slide the full screen controls and the side panel in and out", NULL },
     { L"Window", L"NavigationSound", L"1", L"Play the Windows \"Start Navigation\" sound", NULL },
+    { L"Window", L"SearchSuggestions", L"1", L"Suggest searches while I type", NULL },
     { NULL, NULL, NULL, L"Subtitles", NULL },
     { L"Subtitles", L"Show", L"0", L"Show subtitles if a video has them", NULL },
     { L"Subtitles", L"Language", L"auto", L"Language:", LANGUAGES },
@@ -176,12 +177,14 @@ static Str MpvHere();
 static void OfferMpv();                // see updates.h
 static void PressCheckNow();
 static bool g_resumeOn, g_historyOn;    // see history.h
+static bool g_suggest;                  // see search.h
 static void ReadOptions() {
     g_resumeOn = OptionOn(L"Resume");
     g_historyOn = OptionOn(L"YouTubeHistory");
     g_smooth = OptionOn(L"SmoothScrolling");
     g_animate = OptionOn(L"Animations");
     g_navSound = OptionOn(L"NavigationSound");
+    g_suggest = OptionOn(L"SearchSuggestions");
 }
 
 static void ApplyOptions(const std::vector<Str>& changed) {

@@ -46,7 +46,9 @@ static std::vector<HeadSpot> g_spots;
 // Where the Back button of a channel leads: a list, another channel, or a video that was playing.
 struct Place {
     Listing list;
-    bool searched = false, channel = false;
+    bool searched = false, forVideos = false, channel = false;
+    Str searchText;
+    Filters filters;
     int page = PAGE_NONE;
     OpenedChannel ch;
     Str video, title;
@@ -112,6 +114,8 @@ static void FindChannels() {
     NavSound();
     CancelSignIn();
     g_notice.clear();
+    HideSuggestions();
+    g_typing = g_forVideos = false;
     g_searchText = q.substr(a, b - a + 1);
     g_searched = true;
     SetPage(PAGE_NONE);
@@ -406,6 +410,9 @@ static void LeavePlace() {
     StopPart();
     TakeList(&p->list);
     p->searched = g_searched;
+    p->forVideos = g_forVideos;
+    p->searchText = g_searchText;
+    p->filters = g_filters;
     p->page = g_page;
     p->channel = g_channelOpen;
     if (g_channelOpen) {
@@ -510,11 +517,15 @@ static void GoBack() {
     Place* p = g_places.back();
     g_places.pop_back();
     g_searched = p->searched;
+    g_forVideos = p->forVideos;
+    g_searchText = p->searchText;
+    g_filters = p->filters;
     g_page = p->page;
     if (p->channel) { g_channelOpen = true; g_ch = p->ch; }
     ShowTabs();
     ShowSubscribe();
     ShowPages();
+    ShowFilters();
     Layout();
     PutList(&p->list);
     Status((g_page >= 0 && !g_channelOpen ? Str(PAGES[g_page].title) : Str()) + ListText());
