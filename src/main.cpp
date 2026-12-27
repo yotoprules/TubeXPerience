@@ -624,6 +624,7 @@ static bool RunYtDlp(Job job, const Str& address, const Str& busy) {
 }
 
 #include "mpv.h"
+#include "waiting.h"
 
 // ---------------------------------------------------------------- player
 
@@ -667,7 +668,7 @@ static void StopPlayer() {
     if (g_playerIn) { CloseHandle(g_playerIn); g_playerIn = NULL; }
     if (g_playerJob) { TerminateJobObject(g_playerJob, 0); CloseHandle(g_playerJob); g_playerJob = NULL; }
     if (g_playerProc) { TerminateProcess(g_playerProc, 0); CloseHandle(g_playerProc); g_playerProc = NULL; }
-    g_started = g_paused = g_dragging = g_asked = g_ended = false;
+    g_started = g_paused = g_dragging = g_asked = g_ended = g_idle = false;
     g_pos = 0;
 }
 
@@ -721,6 +722,7 @@ static void ShowPlayerView(bool on) {
         SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
     }
     Layout();
+    RingTick();
     WantPictures();
     SetWindowTextW(g_main, on ? (g_playTitle + L" - TubeXPerience").c_str() : L"TubeXPerience");
     SetFocus(on ? g_video : g_list);
@@ -846,6 +848,7 @@ static void TogglePause() {
     }
     if (!g_started) return;
     g_paused = !g_paused;
+    NotStuck();
     PlayerCmd(L"pause");
     SetWindowTextW(g_pause, g_paused ? L"Play" : L"Pause");
     Status(g_paused ? L"Paused" : L"Playing");
@@ -858,6 +861,7 @@ static int LastSeek() { return g_length - (g_length > 30 ? 10 : 2); }
 static void SeekPlayer(double to) {
     int tenths = (int)(to * 10);
     g_pos = tenths / 10;
+    NotStuck();
     SponsorSought();
     PlayerCmd(L"pausing_keep seek " + Num(g_pos) + L"." + Num(tenths % 10) + L" 2");
     SendMessageW(g_seek, TBM_SETPOS, TRUE, g_pos);
@@ -906,7 +910,10 @@ static void OnPlayerLine(const std::string& raw) {
     Str s = FromUtf8(raw);
     if (raw.compare(0, 4, "ANS_") == 0) g_asked = false;
     if (raw.compare(0, 13, "ANS_time_pos=") == 0) {
+        static double last;
         double now = strtod(raw.c_str() + 13, NULL);
+        if (!g_mpv && now != last) NotStuck();
+        last = now;
         g_pos = (int)now;
         if (!g_dragging) SendMessageW(g_seek, TBM_SETPOS, TRUE, g_pos);
         ShowTime();
@@ -921,6 +928,7 @@ static void OnPlayerLine(const std::string& raw) {
         return;
     }
     if (raw.compare(0, 4, "ANS_") == 0 || raw.compare(0, 11, "Cache fill:") == 0) return;
+    if (raw == "MPV_IDLE" || raw == "MPV_RUNS") { g_idle = raw == "MPV_IDLE"; NotStuck(); return; }
     if (raw == "MPV_SILENT") { Log(L"mpv does not answer"); MpvGaveUp(true); return; }
     if (g_mpv && !MpvNews(s)) return;
     Log((g_mpv ? L"mpv: " : L"mplayer: ") + s);
@@ -935,6 +943,7 @@ static void OnPlayerLine(const std::string& raw) {
     }
     if (raw.find("Starting playback") != std::string::npos) {
         g_started = true;
+        NotStuck();
         g_attempts = 1;
         g_busyText.clear();
         EnablePlayerControls(true);
@@ -2539,6 +2548,10 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_SIZE:
         if (wp != SIZE_MINIMIZED) Layout();
+        if (g_ringShown) RingTick();
+        return 0;
+    case WM_MOVE:
+        if (g_ringShown) RingTick();
         return 0;
     case 0x02E0:                       // WM_DPICHANGED, from Windows 10 on
         OnScale(HIWORD(wp), (const RECT*)lp);
@@ -2587,7 +2600,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         if (wp == TIMER_POLL) { Poll(); return 0; }
         if (wp == TIMER_SKIP) { SkipTimer(); return 0; }
-        if (wp == TIMER_MOUSE) { CheckMouse(); return 0; }
+        if (wp == TIMER_MOUSE) { CheckMouse(); RingTick(); return 0; }
         if (g_signing) TickCode();
         SideTick();
         ExtrasTick();

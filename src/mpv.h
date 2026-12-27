@@ -69,9 +69,12 @@ static void MpvPost(int serial, const std::string& s) {
 
 static void MpvLine(int serial, const std::string& line, bool* playing) {
     const char *p = line.c_str(), *id = JsonGet(p, "request_id"), *data = JsonGet(p, "data");
-    if (!*playing && data && *data == 'f' && JsonString(JsonGet(p, "name")) == "core-idle") {
-        *playing = true;
-        MpvPost(serial, "Starting playback...");
+    if (data && JsonString(JsonGet(p, "name")) == "core-idle") {
+        if (!*playing && *data == 'f') {
+            *playing = true;
+            MpvPost(serial, "Starting playback...");
+        }
+        MpvPost(serial, *data == 'f' ? "MPV_RUNS" : "MPV_IDLE");
     }
     if (!id) return;
     std::string value = data && *data != 'n' ? *data == '"' ? JsonString(data) : std::string(data, JsonSkip(data) - data) : std::string();
