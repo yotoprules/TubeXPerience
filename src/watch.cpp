@@ -29,12 +29,14 @@ VideoAsk WatchAsk(const std::string& video) {
         "continuation.reloadContinuationData.continuation),"
         "overlayPanelHeaderRenderer(image.thumbnails.url,title(simpleText,runs.text),subtitle(simpleText,runs.text))),"
         "content(sectionListRenderer.contents.itemSectionRenderer.continuations.reloadContinuationData.continuation,"
+        "itemSectionRenderer.contents." SUBSCRIBE_BUTTON ","
         "structuredDescriptionContentRenderer.items(videoDescriptionHeaderRenderer(title(simpleText,runs.text),"
         "views.simpleText,publishDate.simpleText,factoid.factoidRenderer.accessibilityText),"
         "expandableVideoDescriptionBodyRenderer.descriptionBodyText(simpleText,runs.text)))),"
         "contents.singleColumnWatchNextResults.results.results.contents.itemSectionRenderer.contents.videoMetadataRenderer."
         "owner.videoOwnerRenderer(title(simpleText,runs.text),thumbnail.thumbnails.url,subscriberCountText.simpleText,"
-        "navigationEndpoint.browseEndpoint.browseId)";
+        "navigationEndpoint.browseEndpoint.browseId,subscribeButton." SUBSCRIBE_BUTTON "),"
+        SUBSCRIBED;
     return a;
 }
 
@@ -148,6 +150,7 @@ static void ReadOwner(const char* p, WatchInfo* w) {
             n.photo = FirstPhoto(JsonGet(o, "thumbnail"));
             n.subscribers = JsonText(JsonGet(o, "subscriberCountText"));
             n.id = JsonString(JsonGet(JsonGet(JsonGet(o, "navigationEndpoint"), "browseEndpoint"), "browseId"));
+            ReadSubscribeButton(JsonGet(JsonGet(o, "subscribeButton"), "subscribeButtonRenderer"), &n.sub);
             w->owners.push_back(n);
             return;
         }
@@ -171,6 +174,8 @@ static void ReadOwners(const char* p, WatchInfo* w) {
         n.subscribers = JsonText(JsonGet(h, "subtitle"));      // "@name \xC2\xB7 167K subscribers"
         size_t dot = n.subscribers.rfind("\xC2\xB7 ");
         if (dot != std::string::npos) n.subscribers.erase(0, dot + 3);
+        const char* c = JsonFirst(JsonGet(JsonGet(JsonGet(panel, "content"), "itemSectionRenderer"), "contents"));
+        for (; c; c = JsonNext(c)) ReadSubscribeButton(JsonGet(c, "subscribeButtonRenderer"), &n.sub);
         if (!n.name.empty()) all.push_back(n);
     }
     if (!all.empty()) w->owners.swap(all);
@@ -188,6 +193,10 @@ WatchInfo ReadWatch(const std::string& json) {
     }
     ReadOwner(p, &w);
     ReadOwners(p, &w);
+    for (size_t i = 0; i < w.owners.size(); i++) {
+        int state = w.owners[i].id.empty() ? -1 : ReadSubscribed(json, w.owners[i].id);
+        if (state >= 0) { w.owners[i].sub.known = true; w.owners[i].sub.subscribed = state == 1; }
+    }
     w.more = Next(JsonGet(JsonGet(JsonGet(JsonGet(p, "contents"), "singleColumnWatchNextResults"), "pivot"), "sectionListRenderer"));
     for (const char* e = JsonFirst(JsonGet(p, "engagementPanels")); e; e = JsonNext(e)) {
         const char* panel = JsonGet(e, "engagementPanelSectionListRenderer");

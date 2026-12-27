@@ -282,3 +282,80 @@ static bool InfoAt(int x, int y, bool press) {
     }
     return false;
 }
+
+// ---------------------------------------------------------------- the buttons above it
+
+// These are further down in the program.
+static void CopyText(const Str& s);
+static Str VideoLink(const Str& id);
+static void ChoosePlaylists(const Video& v);
+static bool SubscribeBusy();
+static void ChangeSubscription(const Str& id, const Str& name, const SubscribeState& state);
+
+enum { INFO_BUTTONS = 3 };
+static HWND g_infoTools[INFO_BUTTONS];     // Subscribe, Copy link, Add to playlist
+
+// The channels of this video that can be subscribed to. Usually one, but several can make a video together.
+static std::vector<size_t> InfoChannels() {
+    std::vector<size_t> all;
+    for (size_t i = 0; g_watchHere && i < g_watch.owners.size(); i++) if (!g_watch.owners[i].id.empty()) all.push_back(i);
+    return all;
+}
+
+static void ShowInfoButtons() {
+    std::vector<size_t> all = InfoChannels();
+    bool on = all.size() == 1 && AccountSignedIn() && g_watch.owners[all[0]].sub.subscribed;
+    SetWindowTextW(g_infoTools[0], SubscribeBusy() ? L"Wait..." : all.size() > 1 ? L"Subscribe..." : on ? L"Unsubscribe" : L"Subscribe");
+    EnableWindow(g_infoTools[0], !all.empty() && !SubscribeBusy());
+}
+
+static void PressInfoSubscribe() {
+    std::vector<size_t> all = InfoChannels();
+    if (all.empty()) return;
+    size_t pick = 0;
+    if (all.size() > 1) {
+        // A menu of the channels, in which those that the user is subscribed to have a check mark.
+        HMENU menu = CreatePopupMenu();
+        for (size_t i = 0; i < all.size(); i++) {
+            const Owner& o = g_watch.owners[all[i]];
+            Str name = NoEmoji(Rich(FromUtf8(o.name))), shown;
+            for (size_t k = 0; k < name.size(); k++) shown += name[k] == L'&' ? Str(L"&&") : Str(1, name[k]);
+            AppendMenuW(menu, MF_STRING | (AccountSignedIn() && o.sub.subscribed ? MF_CHECKED : 0), i + 1, shown.c_str());
+        }
+        RECT r;
+        GetWindowRect(g_infoTools[0], &r);
+        int serial = g_sideSerial;
+        pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, r.left, r.bottom, 0, g_main, NULL);
+        DestroyMenu(menu);
+        if (!pick || serial != g_sideSerial) return;   // or another video has started meanwhile
+        pick--;
+    }
+    if (all[pick] >= g_watch.owners.size()) return;
+    Owner o = g_watch.owners[all[pick]];
+    ChangeSubscription(FromUtf8(o.id), NoEmoji(Rich(FromUtf8(o.name))), o.sub);
+}
+
+static void CopyInfoLink() {
+    CopyText(VideoLink(g_sideVideo));
+    SetWindowTextW(g_infoTools[1], L"Copied");         // the status bar is not there in full screen
+    SetTimer(g_side, TIMER_COPIED, 1500, NULL);
+}
+
+static void SaveInfoVideo() {
+    Video v = NewVideo(g_sideVideo);
+    v.title = g_infoTitle.empty() ? g_playTitle : g_infoTitle;
+    ChoosePlaylists(v);
+}
+
+// Puts them in a row at the top. Returns how much room they take.
+static int LayoutInfoButtons(int y, int w) {
+    const int wide[] = { 104, 90, 128 };
+    int all = T(wide[0] + wide[1] + wide[2]) + S(12), room = w - S(16), x = S(8);
+    for (int i = 0; i < INFO_BUTTONS; i++) {
+        int b = T(wide[i]);
+        if (all > room) b = MulDiv(b, room - S(12), all - S(12));
+        MoveWindow(g_infoTools[i], x, y, b, S(23), TRUE);
+        x += b + S(6);
+    }
+    return S(30);
+}

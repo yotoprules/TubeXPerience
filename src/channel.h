@@ -15,15 +15,12 @@ std::vector<FoundChannel> ReadFoundChannels(const std::string& json);
 
 struct ChannelPage {
     std::string name, info, photo;
-    bool known, subscribed;        // known: YouTube said whether the account is subscribed
-    std::string on, off;           // params for subscribing and unsubscribing
+    SubscribeState sub;
 };
 // False if the answer is not the page of a channel.
 bool ReadChannelPage(const std::string& json, ChannelPage* page);
 // The part of the page with the newest videos and their continuation mark, or everything if it has no such part.
 std::string ReadChannelVideos(const std::string& json);
-// 1 if the answer says that the account is subscribed now, 0 if it is not, -1 if it does not say.
-int ReadSubscribed(const std::string& json, const std::string& id);
 
 // The rest of the page is what the website shows, because the TV app has no tabs and no links.
 // Such a request never says who is asking.

@@ -175,6 +175,9 @@ Next to the video
   Info shows the title, views, date, likes, channel (or channels) and full description. Click a time in
   the description to go there, the channel to open its page, or a link to open it.
   Links to YouTube videos play here, other links open in your web browser.
+  The buttons above it subscribe to the channel, copy the video's link, and add the video to
+  Watch later or your playlists. If several channels made the video, Subscribe... shows them all.
+  Those with a check mark are the ones you are subscribed to, and a click on one ends that.
   Click a similar video to play it. More of them load as you scroll down.
   Comments start with the top ones, or press Newest first. Click "12 replies" to read
   the replies. A reply to another reply is shown below that one, if it starts with the name of
@@ -189,7 +192,7 @@ Likes and writing comments
   Everybody can see your comments, so read them once more before you press the button.
   Press Like or Dislike again to take it back. The number on Like is the video's likes.
   To like a comment, press Like below it. Press Liked to take it back.
-  To answer someone, press Reply below the comment.
+  To answer someone, press Reply below the comment. You write in the box at the bottom.
   If YouTube refuses a comment, the reason is shown above the text and your text is kept.
   The logs say whether it worked, but not what you wrote.
 

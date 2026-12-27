@@ -852,9 +852,20 @@ static void SideChanged() {
     SetWindowTextW(g_sideTitle, title.c_str());
     EnableWindow(g_sort, !g_watch.newest.empty() && !g_commentsAsked);
     ShowWriting();
+    ShowInfoButtons();
     MeasureSide();
     ScrollSide(g_sideScroll);
     InvalidateRect(g_sideList, NULL, FALSE);
+}
+
+// Puts what is needed for writing at the bottom of the panel. Returns how much room it takes.
+static int LayoutWriting(int w, int bottom) {
+    int all = High(16) + S(88), top = bottom - all;
+    MoveWindow(g_writeText, T(10), top + S(5), w - T(20), High(16), TRUE);
+    MoveWindow(g_write, T(8), bottom - S(81), w - T(16), S(50), TRUE);
+    MoveWindow(g_send, w - T(100), bottom - S(28), T(92), S(23), TRUE);
+    MoveWindow(g_noReply, w - T(184), bottom - S(28), T(80), S(23), TRUE);
+    return all;
 }
 
 static void LayoutSide(int x, int y, int w, int h) {
@@ -864,13 +875,9 @@ static void LayoutSide(int x, int y, int w, int h) {
     MoveWindow(g_sort, w - T(140), S(5), T(102), S(23), TRUE);
     MoveWindow(g_sideClose, w - T(32), S(5), T(24), S(23), TRUE);
     int top = SIDE_HEAD;
-    if (comments) {
-        MoveWindow(g_writeText, T(10), top + S(18) - High(16), w - T(20), High(16), TRUE);
-        MoveWindow(g_write, T(8), top + S(20), w - T(16), S(50), TRUE);
-        MoveWindow(g_send, w - T(100), top + S(74), T(92), S(23), TRUE);
-        MoveWindow(g_noReply, w - T(184), top + S(74), T(80), S(23), TRUE);
-        top += S(102);
-    }
+    if (comments) h -= LayoutWriting(w, h);
+    if (g_sideMode == SIDE_INFO) top += LayoutInfoButtons(top, w);
+    for (int i = 0; i < INFO_BUTTONS; i++) ShowWindow(g_infoTools[i], g_sideMode == SIDE_INFO ? SW_SHOW : SW_HIDE);
     HWND c[] = { g_writeText, g_write, g_send, g_sort };
     for (int i = 0; i < 4; i++) ShowWindow(c[i], comments ? SW_SHOW : SW_HIDE);
     if (!comments) ShowWindow(g_noReply, SW_HIDE);
@@ -1147,6 +1154,11 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 static LRESULT CALLBACK SideProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_COMMAND || m == WM_DRAWITEM) return SendMessageW(g_main, m, wp, lp);
+    if (m == WM_TIMER && wp == TIMER_COPIED) {
+        KillTimer(h, TIMER_COPIED);
+        SetWindowTextW(g_infoTools[1], L"Copy link");
+        return 0;
+    }
     if (m == WM_CTLCOLORSTATIC && (HWND)lp != g_write) {
         SetBkColor((HDC)wp, RGB(255, 255, 255));
         return (LRESULT)GetStockObject(WHITE_BRUSH);
@@ -1165,6 +1177,9 @@ static bool SideCommand(int id) {
     case IDC_SORT: PressSort(); break;
     case IDC_SEND: SendComment(); return true;
     case IDC_NOREPLY: CancelReply(); return true;
+    case IDC_INFO_SUBSCRIBE: PressInfoSubscribe(); break;
+    case IDC_INFO_COPY: CopyInfoLink(); break;
+    case IDC_INFO_SAVE: SaveInfoVideo(); break;
     default: return false;
     }
     SetFocus(g_video);
@@ -1218,5 +1233,8 @@ static void CreateSide() {
     SendMessageW(g_write, EM_LIMITTEXT, 9000, 0);
     g_noReply = SideChild(L"BUTTON", L"Cancel", WS_TABSTOP, IDC_NOREPLY);
     g_send = SideChild(L"BUTTON", L"Comment", WS_TABSTOP, IDC_SEND);
+    g_infoTools[0] = SideChild(L"BUTTON", L"Subscribe", WS_TABSTOP, IDC_INFO_SUBSCRIBE);
+    g_infoTools[1] = SideChild(L"BUTTON", L"Copy link", WS_TABSTOP, IDC_INFO_COPY);
+    g_infoTools[2] = SideChild(L"BUTTON", L"Add to playlist", WS_TABSTOP, IDC_INFO_SAVE);
     g_sideList = SideChild(L"TxpSideList", L"", WS_VISIBLE | WS_VSCROLL, 0);
 }

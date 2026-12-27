@@ -19,7 +19,24 @@ VideoAsk RateAsk(const std::string& video, Rating rating);
 // parent: the comment that is replied to, or empty. text: with \n between lines.
 VideoAsk WriteAsk(const std::string& video, const std::string& parent, const std::string& text);
 
-struct Owner { std::string name, id, photo, subscribers; };    // id is empty if not known
+// What a Subscribe button of YouTube says: whether the account is subscribed, and what to send to change it.
+#define SUBSCRIBE_BUTTON "subscribeButtonRenderer(subscribed,serviceEndpoints(authDeterminedCommand.authenticatedCommand." \
+    "subscribeEndpoint.params,subscribeEndpoint.params,unsubscribeEndpoint.params))"
+// Whether the account is subscribed also stands apart from the button, and only this one is always right.
+#define SUBSCRIBED "frameworkUpdates.entityBatchUpdate.mutations.payload.subscriptionStateEntity"
+struct SubscribeState {
+    bool known = false, subscribed = false;        // known: YouTube said whether the account is subscribed
+    std::string on, off;           // params for subscribing and unsubscribing
+};
+// p: the subscribeButtonRenderer. Both are in channel.cpp.
+void ReadSubscribeButton(const char* p, SubscribeState* state);
+// 1 if the answer says that the account is subscribed now, 0 if it is not, -1 if it does not say.
+int ReadSubscribed(const std::string& json, const std::string& id);
+
+struct Owner {
+    std::string name, id, photo, subscribers;      // id is empty if not known
+    SubscribeState sub;
+};
 
 struct WatchInfo {
     Rating rating;

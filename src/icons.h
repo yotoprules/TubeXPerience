@@ -27,7 +27,8 @@ static const struct { const wchar_t* text; Icon icon; } BUTTON_ICONS[] = {
     { L"Subscriptions", ICON_SUBSCRIBED }, { L"Options", ICON_OPTIONS }, { L"Settings", ICON_OPTIONS },
     { L"Info", ICON_INFO }, { L"Video info", ICON_INFO }, { L"About", ICON_INFO }, { L"OK", ICON_OK }, { L"Save", ICON_OK },
     { L"Apply", ICON_OK }, { L"Close", ICON_CANCEL }, { L"Skip", ICON_SKIP }, { L"Shorts", ICON_SHORTS },
-    { L"Playlists", ICON_PLAYLISTS }, { L"Links", ICON_LINK }, { L"Copy link", ICON_LINK },
+    { L"Playlists", ICON_PLAYLISTS }, { L"Links", ICON_LINK }, { L"Copy link", ICON_LINK }, { L"Copied", ICON_OK },
+    { L"Subscribe...", ICON_SUBSCRIBE }, { L"Add to playlist", ICON_PLAYLISTS },
     { L"Live", ICON_LIVE }, { L"Podcasts", ICON_PODCASTS }, { L"Courses", ICON_PLAYLISTS }, { L"Releases", ICON_PLAYLISTS },
 };
 
