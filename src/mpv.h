@@ -157,6 +157,7 @@ static void MpvCommand(const Str& s) {
     else if (s == L"buffer") MpvSend("{\"command\":[\"get_property\",\"demuxer-cache-time\"],\"request_id\":" + ToUtf8(Num(ASK_BUFFER)) + "}");
     else if ((at = s.find(L"seek ")) != Str::npos)
         MpvSend("{\"command\":[\"seek\"," + ToUtf8(s.substr(at + 5, s.find(L' ', at + 5) - at - 5)) + ",\"absolute+exact\"]}");
+    else if (s.compare(0, 6, L"speed ") == 0) MpvSend("{\"command\":[\"set_property\",\"speed\"," + ToUtf8(s.substr(6)) + "]}");
     else if ((at = s.find(L"volume ")) != Str::npos)
         MpvSend("{\"command\":[\"set_property\",\"volume\"," + ToUtf8(Num(_wtoi(s.c_str() + at + 7))) + "]}");
 }

@@ -28,9 +28,6 @@ static const COLORREF SUB_BACK = RGB(16, 16, 16), SUB_COLOR = RGB(255, 255, 255)
 struct SubLine { Str text; RECT place; };      // in g_subs
 static std::vector<SubLine> g_subLines;
 
-// How fast the video plays, 1 for normal. The speed control of 0.20 has that in g_speed.
-static double SubSpeed() { return 1; }
-
 static bool SubsWanted() { return Ini(L"Subtitles", L"Show", L"0") == L"1"; }
 
 // ---------------------------------------------------------------- which ones there are
@@ -306,7 +303,7 @@ static void OnSubtitles(Fetch* f) {
 static double SubsNow() {
     if (!g_started || g_paused || !g_moving) return g_subTime;
     DWORD since = GetTickCount() - g_subTick;
-    return g_subTime + (since > 3000 ? 3000 : since) / 1000.0 * SubSpeed();
+    return g_subTime + (since > 3000 ? 3000 : since) / 1000.0 * g_speed;
 }
 
 // The video is at this time, because the player says so or was told to go there.

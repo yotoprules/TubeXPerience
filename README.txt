@@ -219,6 +219,7 @@ Keys while playing
   Left, Right  10 seconds back / forward
   Up, Down     volume
   Home         back to the beginning
+  +, -         faster / slower
   F            full screen (or double-click the video)
   N            next video, from the queue or the playlist
   C            subtitles on / off
@@ -231,6 +232,10 @@ Keys while playing
   Move the mouse near the bottom in full screen to show the controls.
   The list next to the volume sets the resolution, and is remembered (see Options). Only
   those that the video really has are listed.
+  The list below the Info button sets the speed, from 0.25x to 2x. The sound keeps its pitch. It
+  stays for the next videos until you close TubeXPerience. Live videos always play at 1x. Faster
+  means more work: if a slow PC leaves out pictures, pick a lower resolution.
+  In the narrowest windows there is no room for the list, but the keys work.
   Videos made at 60 fps have no 30 fps version above 480p. They play at 480p unless
   you pick 720p60 or 1080p60 yourself, which is remembered too. With Avoid60fps=0
   in TubeXPerience.ini, 60 fps is used whenever it is the best fit.

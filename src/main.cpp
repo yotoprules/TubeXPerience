@@ -160,6 +160,7 @@ static Str g_opusPlayer;           // MPlayer copy that can play Opus, if we hav
 static bool g_playerView, g_fullscreen, g_started, g_paused, g_live, g_dragging;
 static HANDLE g_playerProc, g_playerJob, g_playerIn;
 static int g_playerSerial, g_length, g_pos;
+static double g_speed = 1;            // how fast the video plays, see speed.h. Always 1 for live videos
 static Str g_playTitle;
 static bool g_goingOn;                 // the next video starts from queue.h, not from a click
 static bool g_noTitle;                 // yt-dlp does not know it, see FillTitle
@@ -671,6 +672,7 @@ static bool RunYtDlp(Job job, const Str& address, const Str& busy) {
 }
 
 #include "mpv.h"
+#include "speed.h"
 #include "waiting.h"
 
 // ---------------------------------------------------------------- player
@@ -864,6 +866,7 @@ static void StartPlayer(int from) {
     // it go up to 20 ms for each picture. Only for our copy: without the change to check_framedrop
     // MPlayer would run away from the sound after a seek.
     if (!g_opusPlayer.empty() && !g_live) cmd += L" -mc 0.02";
+    cmd += SpeedOptions();
     if (from > 0) cmd += L" -ss " + Num(from);
     // MPlayer asks the graphics card for a buffer as large as the video, and old ones refuse that
     // for 1080p. With -xy the buffer is no wider than the screen. If that is not enough either,
@@ -890,7 +893,7 @@ static void StartPlayer(int from) {
     if (!g_mpv && !sound.empty() && st.height) cmd += L" -audiofile " + Quote(sound);
     if (g_mpv) {
         cmd = Quote(exe) + L" " + MpvOptions() + L" --wid=" + Num((int)(INT_PTR)g_video) +
-            L" --volume=" + Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0));
+            L" --volume=" + Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)) + SpeedOptions();
         if (from > 0) cmd += L" --start=" + Num(from);
         if (!sound.empty()) cmd += L" " + Quote(L"--audio-file=" + sound);
     }
@@ -1003,7 +1006,7 @@ static void MpvGaveUp(bool broken) {
 
 static void OnPlayerLine(const std::string& raw) {
     Str s = FromUtf8(raw);
-    if (SeekAnswered(raw) || BufferAnswered(raw)) return;
+    if (SeekAnswered(raw) || BufferAnswered(raw) || SpeedAnswered(raw)) return;
     if (raw.compare(0, 4, "ANS_") == 0) g_asked = false;
     if (raw.compare(0, 13, "ANS_time_pos=") == 0) {
         double now = strtod(raw.c_str() + 13, NULL);
@@ -1059,6 +1062,7 @@ static void OnPlayerLine(const std::string& raw) {
             PlayerCmd(L"hardware");
             MpvFit();                  // the same for its size
         }
+        SpeedStarted();
         Status(PlayingText());
     }
 }
@@ -2529,6 +2533,7 @@ static void HoldControls(HWND parent) {
                  g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
     if (GetParent(c[0]) == parent) return;
     for (size_t i = 0; i < sizeof c / sizeof *c; i++) SetParent(c[i], parent);
+    SetParent(g_speedList, parent);
 }
 
 static void Layout() {
@@ -2599,7 +2604,8 @@ static void Layout() {
     MoveWindow(g_downloadButton, T(378) + more, y + S(31), T(92), S(24), TRUE);
     MoveWindow(g_subButton, T(472) + more, y + S(31), T(88), S(24), TRUE);
     MoveWindow(g_nextButton, T(562) + more, y + S(31), T(94), S(24), TRUE);
-    MoveWindow(g_info, T(666) + more, y + S(36) - (High(16) - S(16)) / 2, w - T(674) - more, High(16), TRUE);
+    int end = LayoutSpeed(T(660) + more, w, y + S(31));
+    MoveWindow(g_info, T(666) + more, y + S(36) - (High(16) - S(16)) / 2, end - T(666) - more, High(16), TRUE);
     ShowWindow(g_video, play);
     HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full, g_info,
                  g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
@@ -2640,7 +2646,7 @@ static void CheckMouse() {
     inside = inside && p.x < rc.left + g_barWidth;
     bool onBar = g_barShown && inside && p.y >= rc.bottom - BAR_HEIGHT;
     bool coming = inside && p.y >= rc.bottom - BAR_HEIGHT - S(70) && now - g_mouseMoved < 300;
-    bool busy = g_barShown && (GetCapture() || SendMessageW(g_quality, CB_GETDROPPEDSTATE, 0, 0));
+    bool busy = g_barShown && (GetCapture() || SpeedOpen() || SendMessageW(g_quality, CB_GETDROPPEDSTATE, 0, 0));
     if (onBar || coming || busy) {
         g_barSeen = now;
         if (!g_barShown) ShowBar(true);
@@ -2831,6 +2837,7 @@ static void CreateControls() {
     SendMessageW(g_volume, TBM_SETRANGE, FALSE, MAKELPARAM(0, 100));
     SendMessageW(g_volume, TBM_SETPOS, TRUE, _wtoi(Ini(L"Playback", L"Volume", L"80").c_str()));
     g_full = Child(L"BUTTON", L"Full screen", WS_TABSTOP, IDC_FULL);
+    CreateSpeed();
     g_info = Child(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS | SS_NOPREFIX, IDC_INFO);
     CreateSide();
     g_subButton = Child(L"BUTTON", L"Subtitles", WS_TABSTOP | WS_DISABLED, IDC_SUBTITLES);
@@ -2873,6 +2880,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_COMMAND:
+        if (SpeedCommand(wp)) return 0;
         if (HIWORD(wp) == BN_CLICKED && SideCommand(LOWORD(wp))) return 0;
         if (HIWORD(wp) == BN_CLICKED && FindCommand(LOWORD(wp))) return 0;
         if (HIWORD(wp) == BN_CLICKED && PageCommand(LOWORD(wp))) return 0;
@@ -3011,7 +3019,8 @@ static bool HandleKey(const MSG& msg) {
         SetFocus(g_video);
         return true;
     }
-    if (SendMessageW(g_quality, CB_GETDROPPEDSTATE, 0, 0)) return false;
+    if (SpeedOpen() || SendMessageW(g_quality, CB_GETDROPPEDSTATE, 0, 0)) return false;
+    if (SpeedKey(msg.wParam)) return true;
     int vol = (int)SendMessageW(g_volume, TBM_GETPOS, 0, 0);
     switch (msg.wParam) {
     case VK_ESCAPE:

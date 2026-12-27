@@ -188,10 +188,10 @@ static void SponsorAt(double now) {
         const Sponsor& s = g_sponsors[i];
         if (s.done || now >= s.to) continue;
         if (now >= s.from) { SkipSponsor((int)i, now); return; }
-        if (s.from - now > 1.3) return;
+        if (s.from - now > 1.3 * (g_speed > 1 ? g_speed : 1)) return;
         g_skipNext = (int)i;           // before the next answer, so a timer takes over
         g_skipSerial = g_playerSerial;
-        SetTimer(g_main, TIMER_SKIP, (UINT)((s.from - now) * 1000) + 1, NULL);
+        SetTimer(g_main, TIMER_SKIP, (UINT)((s.from - now) * 1000 / g_speed) + 1, NULL);
         return;
     }
 }
