@@ -671,7 +671,9 @@ static volatile LONG g_soundEnds;               // see RelaySoundEnds
 // MPlayer only knows that the sound is over when we end the connection, so that is done close to the end.
 // It knows the length of a piece of video. For a video that is one file, the same goes as for the sound.
 enum Kind { PIECE, SOUND, FILM };
-// little: MPlayer asked for the last bytes only, has read them at once and waits for the end.
+// little: MPlayer has read all of it at once and waits for the end. It gives up after 10 seconds, which made short
+// videos with hardly any sound start late. Its cache is far larger than this.
+enum { LITTLE = 512 << 10 };
 static void Finish(SOCKET s, int turn, Kind kind, bool little) {
     bool sound = kind == SOUND;
     while ((sound ? Current(turn) : CurrentVideo(turn)) && !little && (kind == PIECE || !g_soundEnds) && !HungUp(s)) Sleep(200);
@@ -1022,7 +1024,7 @@ static DWORD WINAPI ServeThread(void* p) {
         Sleep(400);
     }
     if (n) ReturnNet(n);
-    Finish(s, turn, SOUND, total - at < 16 << 10);
+    Finish(s, turn, SOUND, total - at < LITTLE);
     return 0;
 }
 
