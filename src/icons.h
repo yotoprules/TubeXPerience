@@ -9,7 +9,7 @@ enum Icon { ICON_HOME, ICON_SEARCH, ICON_SIGN_IN, ICON_SIGN_OUT, ICON_CANCEL, IC
             ICON_REPLAY, ICON_FULL, ICON_EXIT_FULL, ICON_LIKE, ICON_DISLIKE, ICON_SIMILAR, ICON_COMMENTS,
             ICON_NEWEST, ICON_SEND, ICON_ANSWER, ICON_SUBSCRIBE, ICON_SUBSCRIBED, ICON_CHANNEL, ICON_VIDEOS,
             ICON_OPTIONS, ICON_INFO, ICON_OK, ICON_SKIP, ICON_SHORTS, ICON_PLAYLISTS, ICON_LINK,
-            ICON_LIVE, ICON_PODCASTS, ICON_DOWNLOAD, ICON_HISTORY,
+            ICON_LIVE, ICON_PODCASTS, ICON_DOWNLOAD, ICON_HISTORY, ICON_SUBTITLES,
             ICON_COUNT };
 static const Px ICON_SIZE = { 16 };
 
@@ -30,7 +30,7 @@ static const struct { const wchar_t* text; Icon icon; } BUTTON_ICONS[] = {
     { L"Apply", ICON_OK }, { L"Close", ICON_CANCEL }, { L"Skip", ICON_SKIP }, { L"Shorts", ICON_SHORTS },
     { L"Playlists", ICON_PLAYLISTS }, { L"Links", ICON_LINK }, { L"Copy link", ICON_LINK }, { L"Copied", ICON_OK },
     { L"Subscribe...", ICON_SUBSCRIBE }, { L"Add to playlist", ICON_PLAYLISTS },
-    { L"Download", ICON_DOWNLOAD }, { L"Try again", ICON_REPLAY }, { L"Open folder", ICON_VIDEOS },
+    { L"Download", ICON_DOWNLOAD }, { L"Subtitles", ICON_SUBTITLES }, { L"Try again", ICON_REPLAY }, { L"Open folder", ICON_VIDEOS },
     { L"Live", ICON_LIVE }, { L"Podcasts", ICON_PODCASTS }, { L"Courses", ICON_PLAYLISTS }, { L"Releases", ICON_PLAYLISTS },
 };
 

@@ -78,6 +78,15 @@ Downloading videos
   The program that makes the files is join.exe, one of the helpers. TubeXPerience offers to
   download them if they are not there.
 
+Subtitles
+  Press Subtitles below a video that is playing, and pick a language. "(automatic)" is what YouTube
+  has made from the speech by itself, so it has mistakes, and not every video has it. The button is
+  grey if there is nothing. The key C switches subtitles on and off.
+  The choice is kept for the next videos. If one does not have your language, you get the one that is
+  spoken. Options has the language too, and the size of the text. Live videos have no subtitles here.
+  Some letters, such as Japanese or Hindi, need the fonts for them, which XP has in Control Panel,
+  Regional and Language Options, Languages.
+
 Going on where you stopped
   Videos of 3 minutes and more continue where you stopped. The red line in a picture shows how
   far you got. The Home key goes back to the beginning, and so does "Play from the beginning"
@@ -126,6 +135,7 @@ Options
   - Continue long videos where you stopped, and add videos to your YouTube history, both on
     at first.
   - The folder for downloads.
+  - Subtitles: whether to show them, in which language and how large. They are off at first.
   - Colors: light, dark, or as in Windows. Windows 10 and 11 have a setting for light or dark
     apps, and "As in Windows" follows it, also while TubeXPerience is open. On older versions of
     Windows it means light, but you can pick dark there too. The title bar, menus and message
@@ -198,6 +208,7 @@ Keys while playing
   Up, Down     volume
   Home         back to the beginning
   F            full screen (or double-click the video)
+  C            subtitles on / off
   Live videos play what is happening now and have no seek bar. With MPlayer, one that was paused for
   long goes on with what is happening then.
   While a video is loading or has to wait for more data, a ring of dots turns in the middle of it.

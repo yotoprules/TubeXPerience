@@ -21,6 +21,23 @@ static const Choice SOUNDS[] = {
 static const Choice THEMES[] = {
     { L"auto", L"As in Windows" }, { L"light", L"Light" }, { L"dark", L"Dark" }, { NULL, NULL } };
 
+// The first one stands for none in particular. See subtitles.h, which also takes the names from here.
+static const Choice LANGUAGES[] = {
+    { L"auto", L"As in Windows" },
+    { L"en", L"English" }, { L"de", L"German" }, { L"fr", L"French" }, { L"es", L"Spanish" }, { L"it", L"Italian" },
+    { L"pt", L"Portuguese" }, { L"nl", L"Dutch" }, { L"pl", L"Polish" }, { L"ru", L"Russian" },
+    { L"uk", L"Ukrainian" }, { L"tr", L"Turkish" }, { L"cs", L"Czech" }, { L"sk", L"Slovak" },
+    { L"hu", L"Hungarian" }, { L"ro", L"Romanian" }, { L"bg", L"Bulgarian" }, { L"el", L"Greek" },
+    { L"sr", L"Serbian" }, { L"hr", L"Croatian" }, { L"sl", L"Slovenian" }, { L"da", L"Danish" },
+    { L"sv", L"Swedish" }, { L"no", L"Norwegian" }, { L"fi", L"Finnish" }, { L"et", L"Estonian" },
+    { L"lv", L"Latvian" }, { L"lt", L"Lithuanian" }, { L"iw", L"Hebrew" }, { L"ar", L"Arabic" },
+    { L"fa", L"Persian" }, { L"ur", L"Urdu" }, { L"hi", L"Hindi" }, { L"bn", L"Bengali" }, { L"ta", L"Tamil" },
+    { L"te", L"Telugu" }, { L"id", L"Indonesian" }, { L"ms", L"Malay" }, { L"fil", L"Filipino" },
+    { L"vi", L"Vietnamese" }, { L"th", L"Thai" }, { L"zh-Hans", L"Chinese (simplified)" },
+    { L"zh-Hant", L"Chinese (traditional)" }, { L"ja", L"Japanese" }, { L"ko", L"Korean" }, { NULL, NULL } };
+static const Choice SUB_SIZES[] = {
+    { L"75", L"Small" }, { L"100", L"Normal" }, { L"140", L"Large" }, { L"180", L"Very large" }, { NULL, NULL } };
+
 // Stands for a folder, which is typed in or picked.
 static const Choice FOLDER[] = { { NULL, NULL } };
 
@@ -45,6 +62,10 @@ static const Option OPTIONS[] = {
     { L"Window", L"SmoothScrolling", L"0", L"Smooth scrolling", NULL },
     { L"Window", L"Animations", L"0", L"Slide the full screen controls and the side panel in and out", NULL },
     { L"Window", L"NavigationSound", L"1", L"Play the Windows \"Start Navigation\" sound", NULL },
+    { NULL, NULL, NULL, L"Subtitles", NULL },
+    { L"Subtitles", L"Show", L"0", L"Show subtitles if a video has them", NULL },
+    { L"Subtitles", L"Language", L"auto", L"Language:", LANGUAGES },
+    { L"Subtitles", L"Size", L"100", L"Text size:", SUB_SIZES },
     { NULL, NULL, NULL, L"Extras", NULL },
     { L"Extras", L"SkipSponsors", L"0", L"Skip sponsors automatically (SponsorBlock)", NULL },
     { L"Extras", L"DislikeEstimate", L"0", L"Show estimated dislikes (Return YouTube Dislike)", NULL },
@@ -147,6 +168,7 @@ static void ApplyTheme();
 static void DressButtons(HWND window);
 static LRESULT DrawButton(const DRAWITEMSTRUCT* d);
 static void ExtrasChanged();
+static void SubsChanged();             // see subtitles.h
 static bool UpdateRunning();
 static bool MpvPossible();             // see mpv.h
 static Str MpvHere();
@@ -175,6 +197,8 @@ static void ApplyOptions(const std::vector<Str>& changed) {
     }
     for (size_t i = 0; i < changed.size(); i++)
         if (changed[i] == L"SkipSponsors" || changed[i] == L"DislikeEstimate") { ExtrasChanged(); break; }
+    for (size_t i = 0; i < changed.size(); i++)
+        if (changed[i] == L"Show" || changed[i] == L"Language" || changed[i] == L"Size") { SubsChanged(); break; }
     for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"Theme") g_themeDue = true;       // once this window is closed
     for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"GraphicsCard" || changed[i] == L"Codec") { OfferMpv(); break; }
 }

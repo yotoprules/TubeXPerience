@@ -126,6 +126,9 @@ ICONS = [
                 '<path d="M3.1 10.2A6 6 0 1 0 3.4 5" fill="none" stroke="#58cc30" stroke-width="1.3"/>'
                 '<path d="M.7 2.2L6.4 3.4L2.2 7.6Z" fill="url(#green)" stroke="#176008" stroke-width=".7" stroke-linejoin="round"/>'
                 '<path d="M8.6 4.8V8.2L11 9.6" fill="none" stroke="#1b3f9c" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'),
+    ("SUBTITLES", '<rect x=".9" y="1.9" width="14.2" height="12.2" rx="1.2" fill="url(#steel)" stroke="#4c5a78" stroke-width=".9"/>'
+                  '<rect x="2.6" y="3.6" width="10.8" height="8.8" fill="url(#blue)" stroke="#1c3f94" stroke-width=".6"/>'
+                  '<path d="M3.4 7.6H12.6V11.6H3.4Z" fill="#101828"/><path d="M4.4 8.8H11.6M5.6 10.6H10.4" stroke="#fff" stroke-width="1.1"/>'),
 ]
 
 def draw(body, size):
