@@ -10,7 +10,7 @@
 #include "roots.h"
 #include "roots-extras.h"
 
-enum { CONNECTIONS = 3, MAX_BODY = 4 << 20, TIMEOUT_MS = 15000 };
+enum { CONNECTIONS = 3, MAX_BODY = 8 << 20, TIMEOUT_MS = 15000 };
 
 struct Connection {
     std::string host;

@@ -52,6 +52,8 @@ struct WebItem {
     std::string id, title, channel, channelId, views, age;
     std::string length;                // "12:34", "Live", or "16 videos" for a playlist. Empty for a Short
     std::string photo;                 // of a playlist
+    int startAt = 0, watched = 0;      // where the user stopped, in seconds and in percent, if someone is signed in
+    bool isShort = false;
 };
 // more: the mark for what comes after these, or empty. False if the answer is something else.
 bool ReadItems(const std::string& json, std::vector<WebItem>* all, std::string* more);

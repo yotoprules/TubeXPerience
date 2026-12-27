@@ -41,7 +41,9 @@ void TokenDrop();                  // YouTube did not accept it
 Request ChannelsRequest(bool second);
 std::vector<Channel> ReadChannels(const std::string& json);
 // A page of the TV app. browse: its name. more: YouTube's mark for the next part of the list, empty for the start.
-Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second, bool simple = false);
+Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second);
+// The watch history the way the website gets it, but with the sign-in of the app. more: as above.
+Request WebHistoryRequest(const std::string& country, const std::string& more);
 // Something about one video. Also works without a sign-in, for whatever does not need one.
 Request VideoRequest(const std::string& path, const std::string& country, const std::string& what,
                      const std::string& mask, bool second, bool account = true);     // account: say who is asking

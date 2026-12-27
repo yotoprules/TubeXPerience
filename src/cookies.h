@@ -3,7 +3,7 @@
 enum { IDC_COOKIES = 980, IDC_COOKIES_FILE, IDC_COOKIES_REMOVE, IDC_COOKIES_BROWSER };
 
 // What the window says that the cookies are for.
-#define WEBSITE_USES L"such as live chat messages and perhaps age-restricted videos"
+#define WEBSITE_USES L"such as live chat messages, the whole watch history and perhaps age-restricted videos"
 
 static void CheckWebsite() {
     Status(L"Checking the website sign-in...");
@@ -26,6 +26,7 @@ static void OnWebsiteChecked(Fetch* f) {
     Str name = Plain(FromUtf8(ReadWebsiteName(f->body)));
     Status(!f->ok ? Str(L"The cookies are saved, but YouTube did not answer when they were checked.") :
            L"The website sign-in works" + (name.empty() ? Str(L".") : L", as " + name + L"."));
+    if (f->ok && g_page == PAGE_HISTORY && !g_channelOpen && !g_playerView && !OwnPage()) OpenPage(PAGE_HISTORY);      // now with all of it
 }
 
 static bool TakeCookies(HWND d, const std::string& text) {

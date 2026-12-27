@@ -47,8 +47,9 @@ Subscriptions, Watch later, Playlists and History
   opens. Subscriptions shows the newest videos of the channels you follow, from new to old, and
   gets more while you scroll. Playlists shows all of yours. Click one to open it, and Back to
   return. History shows the videos that you watched last with your account, here or on another
-  device, the newest first. A red line shows how far you got. Shorts are left out. Press History
-  again to get the list anew.
+  device, the newest first, and gets more while you scroll. A red line shows how far you got.
+  Shorts are left out. Press History again to get the list anew. YouTube gives some accounts only
+  about 15 videos there. With the website sign-in, see below, you get all of them.
   To put a video in a list, click it with the right mouse button. "Add to Watch later" does it
   at once. "Add to playlist..." shows your playlists, to tick the ones it should be in. Unticking
   takes it out. In Watch later and in your own playlists there is also "Remove from ...".
@@ -248,9 +249,9 @@ Age-restricted videos
   The similar videos next to such a video are those that YouTube shows at its end on other websites.
 
 Website sign-in
-  Some things, such as live chat messages, need the sign-in of YouTube's website. TubeXPerience can
-  use the one of a browser, if you copy its cookies over once. Click your name at the top right and
-  choose Website sign-in, or press Set up in the live chat.
+  Some things, such as live chat messages and the whole watch history, need the sign-in of YouTube's
+  website. TubeXPerience can use the one of a browser, if you copy its cookies over once. Click your
+  name at the top right and choose Website sign-in, or press Set up in the live chat.
   1. On any PC with a current browser, install an add-on that saves cookies as a cookies.txt file, and
      allow it in private windows. Take one that keeps them on your PC: whoever gets them can use your
      account.
