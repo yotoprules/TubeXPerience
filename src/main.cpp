@@ -1478,8 +1478,9 @@ static void OnFetched(Fetch* f) {
         }
         if (f->kind == FETCH_AVATAR && g_videos[f->item].face) OnFacePicture(g_videos[f->item], f->ok);
         if (!f->ok) WantPictures();
-        else if (g_smooth && !g_playerView) SetTimer(g_list, TIMER_AHEAD, 30, NULL);
-        RedrawItem(f->item);
+        // It is unpacked in the background, and only then drawn.
+        if (f->ok && g_smooth && !g_playerView && !g_videos[f->item].isChannel) SetTimer(g_list, TIMER_AHEAD, 1, NULL);
+        else RedrawItem(f->item);
         delete f;
         return;
     }
@@ -1545,6 +1546,23 @@ static bool HasBars(Gdiplus::GpImage* image, UINT w, UINT h) {
     return true;
 }
 
+// Gives a picture of 24 bits round corners, with the color of what is behind it.
+static void RoundCorners(BYTE* bits, int w, int h, int round, COLORREF back) {
+    int line = (w * 3 + 3) & ~3;
+    BYTE color[3] = { GetBValue(back), GetGValue(back), GetRValue(back) };
+    for (int y = 0; y < round; y++) for (int x = 0; x < round; x++) {
+        int in = 0;                    // how many of 8 x 8 points are inside
+        for (int k = 0; k < 64; k++) {
+            int dx = 16 * (round - x) - 2 * (k % 8) - 1, dy = 16 * (round - y) - 2 * (k / 8) - 1;
+            if (dx * dx + dy * dy <= 256 * round * round) in++;
+        }
+        if (in == 64) continue;
+        BYTE* p[] = { bits + y * line + x * 3, bits + y * line + (w - 1 - x) * 3,
+                      bits + (h - 1 - y) * line + x * 3, bits + (h - 1 - y) * line + (w - 1 - x) * 3 };
+        for (int i = 0; i < 4; i++) for (int c = 0; c < 3; c++) p[i][c] = (BYTE)((p[i][c] * in + color[c] * (64 - in) + 32) / 64);
+    }
+}
+
 // Unpacks a picture and gives it round corners, with the color of what is behind it.
 static HBITMAP Unpack(const std::string& data, int w, int h, int round, COLORREF back) {
     using namespace Gdiplus;
@@ -1577,7 +1595,24 @@ static HBITMAP Unpack(const std::string& data, int w, int h, int round, COLORREF
         }
         void* bits;
         bmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-        if (bmp && iw && ih) {
+        // At 100% the pictures come in the right size. Then nothing has to be scaled, which saves an old PC a lot.
+        bool ready = false;
+        if (bmp && (int)iw == w && (int)ih == h && round * 2 <= w && round * 2 <= h) {
+            Rect all(0, 0, w, h);
+            BitmapData to;
+            to.Width = w;
+            to.Height = h;
+            to.Stride = (w * 3 + 3) & ~3;
+            to.PixelFormat = PixelFormat24bppRGB;
+            to.Scan0 = bits;
+            to.Reserved = 0;
+            if (GdipBitmapLockBits((GpBitmap*)image, &all, ImageLockModeRead | ImageLockModeUserInputBuf, PixelFormat24bppRGB, &to) == Ok) {
+                GdipBitmapUnlockBits((GpBitmap*)image, &to);
+                RoundCorners((BYTE*)bits, w, h, round, back);
+                ready = true;
+            }
+        }
+        if (bmp && iw && ih && !ready) {
             HDC dc = CreateCompatibleDC(NULL);
             HGDIOBJ old = SelectObject(dc, bmp);
             RECT all = { 0, 0, w, h };
@@ -1638,13 +1673,15 @@ static void FreePictures() {
 // Unpacking a picture takes long enough on an old PC to be seen as a stop in the middle of smooth scrolling.
 // So a thread does it in advance, one picture at a time, for the rows around those that are visible. A picture
 // that is needed on the way before it is ready is grey at first.
-struct Unpacking { std::string data; int w, h, round; COLORREF back; HBITMAP bitmap; };
+struct Unpacking { std::string data; int w, h, round; COLORREF back; HBITMAP bitmap; int took; };
 static Unpacking* g_unpacked;          // ready, but it does not know which picture it belongs to
 static bool g_unpacking;               // the thread is at work, or its answer is on the way
 
 static DWORD WINAPI UnpackThread(void* p) {
     Unpacking* u = (Unpacking*)p;
+    LONGLONG start = Micros();
     u->bitmap = Unpack(u->data, u->w, u->h, u->round, u->back);
+    u->took = (int)(Micros() - start);
     if (!PostMessageW(g_main, WM_UNPACKED, 0, (LPARAM)u)) { DeleteObject(u->bitmap); delete u; }
     return 0;
 }
@@ -1676,6 +1713,16 @@ static bool Unpacked(Picture* p, int w, int h, int round, COLORREF back) {
     return false;
 }
 
+static void DrawGrid(HDC dc, HDC mem, const RECT& c);
+
+static void RedrawPicture(int i, bool thumb) {
+    RECT r = ItemRect(i);
+    if (!thumb) r.top += THUMB_H + S(8);
+    r.right = r.left + (thumb ? THUMB_W : AVATAR);
+    r.bottom = r.top + (thumb ? THUMB_H : AVATAR);
+    RedrawPart(&g_glide, g_list, r, BrushOf(SHADE_PAGE), DrawGrid);
+}
+
 static void UnpackAhead() {
     KillTimer(g_list, TIMER_AHEAD);
     if (g_playerView || !g_smooth || !g_itemH) return;
@@ -1690,7 +1737,7 @@ static void UnpackAhead() {
         Picture* p = thumb ? &v.thumb : &v.avatar;
         bool here = thumb ? Unpacked(p, THUMB_W, THUMB_H, S(8), ColorOf(SHADE_PAGE))
                           : Unpacked(p, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE));
-        if (here && p->grey) { p->grey = false; RedrawItem(i); }
+        if (here && p->grey) { p->grey = false; RedrawPicture(i, thumb); }
         if (here) i--;                 // its other picture
         else if (!g_unpacked) return;  // the thread has something to do, and says when it is done
     }
@@ -1716,7 +1763,8 @@ static void WantPictures() {
     RECT rc;
     GetClientRect(g_list, &rc);
     int first = (g_scroll - g_headH - GAP) / g_itemH * g_columns, last = ((g_scroll - g_headH + rc.bottom) / g_itemH + 2) * g_columns;
-    int page = (rc.bottom / g_itemH + 1) * g_columns;
+    // While scrolling smoothly, more of them stay unpacked, about 12 MB at 100%, for the way back.
+    int page = (rc.bottom / g_itemH + 1) * g_columns * (g_smooth ? 3 : 1);
     for (int i = 0; i < (int)g_videos.size(); i++) {
         Video& v = g_videos[i];
         if (i < first - page || i >= last + page) { FreePicture(&v.thumb); FreePicture(&v.avatar); }
@@ -1783,7 +1831,9 @@ static void ScrollTo(int y) {
     int d = g_scroll - y;
     if (g_glide.on) UpdateWindow(g_list);      // what is still to be drawn would not move along
     g_scroll = y;
+    LONGLONG start = Micros();
     ScrollWindowEx(g_list, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
+    g_spent.move += (int)(Micros() - start);
     // On the way it is enough to ask for pictures when another row comes into view.
     if (!g_glide.on || y / g_itemH != (y + d) / g_itemH) WantPictures();
     UpdateWindow(g_list);
@@ -1858,7 +1908,7 @@ static void PlaySelected() {
 static void DrawPicture(HDC dc, HDC mem, Picture* p, int x, int y, int w, int h, int round,
                         COLORREF back = ColorOf(SHADE_PAGE), bool later = false) {
     if (!later) UnpackPicture(p, w, h, round, back);
-    p->grey = p->state == PIC_HERE && !p->bitmap;
+    p->grey = !p->bitmap;
     if (p->bitmap) {
         HGDIOBJ old = SelectObject(mem, p->bitmap);
         BitBlt(dc, x, y, w, h, mem, 0, 0, SRCCOPY);
@@ -1913,18 +1963,24 @@ static void DrawWatched(HDC dc, const Video& v, int x, int bottom, int w) {
     FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
 }
 
+// The list moves, or has just stopped. Until a moment later, no picture is unpacked while drawing.
+static bool Scrolling() { return g_smooth && (g_glide.on || Micros() - g_glide.when < 1000000); }
+
 static void DrawVideo(HDC dc, HDC mem, Video& v, const RECT& r) {
     int x = r.left, y = r.top;
-    DrawPicture(dc, mem, &v.thumb, x, y, THUMB_W, THUMB_H, S(8), ColorOf(SHADE_PAGE), g_glide.on);
+    // Often only a strip of the picture or of the texts is wanted.
+    RECT picture = { x, y, x + THUMB_W, y + THUMB_H }, texts = { r.left, picture.bottom, r.right, r.bottom };
+    bool later = Scrolling();
     SetBkMode(dc, TRANSPARENT);
-    SelectObject(dc, g_bold);
-
-    if (!v.duration.empty()) DrawLength(dc, v.duration, x + THUMB_W, y + THUMB_H - (WatchedPercent(v) ? S(4) : 0));
-    DrawWatched(dc, v, x, y + THUMB_H, THUMB_W);
-
+    if (RectVisible(dc, &picture)) {
+        DrawPicture(dc, mem, &v.thumb, x, y, THUMB_W, THUMB_H, S(8), ColorOf(SHADE_PAGE), later);
+        if (!v.duration.empty()) DrawLength(dc, v.duration, x + THUMB_W, y + THUMB_H - (WatchedPercent(v) ? S(4) : 0));
+        DrawWatched(dc, v, x, y + THUMB_H, THUMB_W);
+    }
+    if (!RectVisible(dc, &texts)) return;
     y += THUMB_H + S(8);
     int left = S(2);
-    if (v.face || !v.avatar.url.empty()) { DrawPicture(dc, mem, &v.avatar, x, y, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE), g_glide.on); left = AVATAR + S(10); }
+    if (v.face || !v.avatar.url.empty()) { DrawPicture(dc, mem, &v.avatar, x, y, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE), later); left = AVATAR + S(10); }
     SetTextColor(dc, ColorOf(SHADE_TEXT));
     SelectObject(dc, g_bold);
     int lines = WrappedHeight(dc, v.title, THUMB_W - left) > g_lineH + 2 ? 2 : 1;

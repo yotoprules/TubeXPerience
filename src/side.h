@@ -880,6 +880,8 @@ static void SideAhead() {
 static void OnUnpacked(Unpacking* u) {
     g_unpacking = false;
     g_unpacked = u;
+    g_spent.unpack += u->took;
+    g_spent.unpacked++;
     for (int i = 0; i < 2 && !g_unpacking; i++) {      // the second time for those before the one that was ready
         if (!g_playerView) UnpackAhead(); else SideAhead();
         if (!g_unpacked) continue;
@@ -910,7 +912,9 @@ static void ScrollSide(int y) {
     if (d) UpdateWindow(g_sideList);      // what is still to be drawn would not move along
     g_sideScroll = y;
     ChatScrolled((g_sideGlide.on ? g_sideGlide.to : y) >= all - rc.bottom - S(12));
+    LONGLONG start = Micros();
     if (d) ScrollWindowEx(g_sideList, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
+    g_spent.move += (int)(Micros() - start);
     // On the way it is enough to ask for pictures now and then.
     if (!g_sideGlide.on || y / S(60) != (y + d) / S(60)) WantSide();
     if (d) UpdateWindow(g_sideList);
