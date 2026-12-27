@@ -5,6 +5,10 @@
 #include <vector>
 #include "account.h"
 
+// A text field of a small protobuf message, and such a message in Base64 for web addresses.
+void Field(std::string* m, int number, const std::string& s);
+std::string Base64(const std::string& s);
+
 // The answer to each comes from YouTube's TV app, the only one that accepts a TV sign-in.
 enum Rating { RATE_NONE, RATE_LIKE, RATE_DISLIKE };
 

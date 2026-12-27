@@ -1,8 +1,8 @@
-// What stands next to the video: similar videos, comments, or what the video is about. Also the like buttons.
+// What stands next to the video: similar videos, comments, the live chat, or what the video is about. Also the like buttons.
 // Part of the window, included once, by main.cpp.
 // ---------------------------------------------------------------- asking YouTube about a video
 
-enum SideMode { SIDE_NONE, SIDE_SIMILAR, SIDE_COMMENTS, SIDE_INFO };
+enum SideMode { SIDE_NONE, SIDE_SIMILAR, SIDE_COMMENTS, SIDE_INFO, SIDE_CHAT };
 static const Px SIDE_HEAD = { 32 }, SIDE_THUMB_W = { 168 }, SIDE_THUMB_H = { 94 }, SMALL_AVATAR = { 24 };
 enum { MOST_SIMILAR = 100, MOST_COMMENTS = 600, SHORT_LINES = 6 };
 
@@ -15,6 +15,7 @@ struct SideAsk {
     Str video, text;
     Rating rating;
     bool second, like;                 // like: a comment, or take that back
+    int run = 0;                       // of the live chat
     SideAsk() : kind(FETCH_NONE), serial(0), rating(RATE_NONE), second(false), like(false) {}
 };
 
@@ -58,27 +59,30 @@ static void SideFailed(SideAsk* a, const Str& why);
 
 #include "info.h"
 
+static void SendAsk(SideAsk* a) {
+    Request r = a->ask.web ? WebRequest(a->ask, Country(), a->second) :
+                VideoRequest(a->ask.path, Country(), a->ask.what, a->ask.mask, a->second);
+    Fetch* f = new Fetch;
+    f->kind = a->kind;
+    f->list = a->serial;
+    f->item = 0;
+    f->host = r.host;
+    f->path = r.path;
+    f->headers = r.headers;
+    f->json = r.json;
+    f->once = a->kind == FETCH_WRITE || a->kind == FETCH_CHAT_SEND;
+    f->side = a;
+    Ask(f, true);
+}
+
 static void SendSide() {
     std::vector<SideAsk*> all;
     all.swap(g_sideQueue);
-    for (size_t i = 0; i < all.size(); i++) {
-        SideAsk* a = all[i];
-        Request r = VideoRequest(a->ask.path, Country(), a->ask.what, a->ask.mask, a->second);
-        Fetch* f = new Fetch;
-        f->kind = a->kind;
-        f->list = a->serial;
-        f->item = 0;
-        f->host = r.host;
-        f->path = r.path;
-        f->headers = r.headers;
-        f->json = r.json;
-        f->once = a->kind == FETCH_WRITE;
-        f->side = a;
-        Ask(f, true);
-    }
+    for (size_t i = 0; i < all.size(); i++) SendAsk(all[i]);
 }
 
 static void QueueSide(SideAsk* a) {
+    if (a->ask.web) { SendAsk(a); return; }        // needs no key
     g_sideQueue.push_back(a);
     if (AccountSignedIn()) WhenTokenReady(WAIT_SIDE); else SendSide();
 }
@@ -99,6 +103,11 @@ static void DropSide(const Str& why) {
     for (size_t i = 0; i < all.size(); i++) { SideFailed(all[i], why); delete all[i]; }
 }
 
+static void ScrollSide(int y);
+static Glide g_sideGlide = { ScrollSide, &g_sideScroll };
+
+#include "chat.h"
+
 // Withdraws the pictures that have not been fetched yet.
 static void DropSidePictures() {
     std::string gone;
@@ -114,6 +123,10 @@ static void DropSidePictures() {
     if (gone.empty()) return;
     for (size_t i = 0; i < g_infoOwners.size(); i++) {
         Picture& p = g_infoOwners[i].photo;
+        if (p.state == PIC_ASKED && gone.find(p.url + "\n") != std::string::npos) p.state = PIC_NONE;
+    }
+    for (size_t i = 0; i < g_chat.size(); i++) {
+        Picture& p = g_chat[i].photo;
         if (p.state == PIC_ASKED && gone.find(p.url + "\n") != std::string::npos) p.state = PIC_NONE;
     }
     for (size_t i = 0; i < g_similar.size() + g_comments.size(); i++) {
@@ -150,6 +163,7 @@ static void ResetSide() {
     g_sideVideo = g_playId;
     ClearComments();
     ClearInfo();
+    ResetChat();
     for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
     g_similar.clear();
     g_similarMore.clear();
@@ -200,7 +214,11 @@ static void FillSide() {
 
 // Called every second. What the like buttons show is only asked for once the video runs, because
 // before that an old processor has enough to do. After an error it is up to the user to try again.
-static void SideTick() { if (g_started && g_playerView && g_sideError.empty()) AskWatch(); }
+static void SideTick() {
+    if (!g_started || !g_playerView) return;
+    if (g_sideError.empty()) AskWatch();
+    ChatTick();
+}
 
 // ---------------------------------------------------------------- like and dislike
 
@@ -430,6 +448,11 @@ static void OnSidePicture(Fetch* f) {
     for (size_t i = 0; i < g_similar.size(); i++) all.push_back(&g_similar[i].thumb);
     for (size_t i = 0; i < g_comments.size(); i++) all.push_back(&g_comments[i].photo);
     for (size_t i = 0; i < g_infoOwners.size(); i++) all.push_back(&g_infoOwners[i].photo);
+    for (size_t i = 0; i < g_chat.size(); i++) {
+        if (g_chat[i].photo.url != f->side->url) continue;
+        all.push_back(&g_chat[i].photo);
+        InvalidateChat(g_chat[i].y, g_chat[i].y + g_chat[i].h);
+    }
     for (size_t i = 0; i < all.size(); i++) {
         if (all[i]->state != PIC_ASKED || all[i]->url != f->side->url) continue;
         if (f->ok) { all[i]->data = f->body; all[i]->state = PIC_HERE; }
@@ -437,7 +460,7 @@ static void OnSidePicture(Fetch* f) {
         else all[i]->state = ++all[i]->tries < 2 ? PIC_NONE : PIC_FAILED;
     }
     if (again) WantSide();
-    InvalidateRect(g_sideList, NULL, FALSE);
+    if (g_sideMode != SIDE_CHAT) InvalidateRect(g_sideList, NULL, FALSE);
 }
 
 static void AddSimilar(const std::string& json) {
@@ -521,6 +544,7 @@ static void CloseReplies(size_t i) {
 }
 
 static void SideFailed(SideAsk* a, const Str& why) {
+    if (a->kind == FETCH_CHAT_SEND) { ChatNotSent(a, L"Not sent: " + why); return; }
     if (a->kind == FETCH_RATE) { OnRated(a, false, why); return; }
     if (a->kind == FETCH_LIKE_KEY || a->kind == FETCH_COMMENT_LIKE) { OnCommentLiked(a, false, why); return; }
     if (a->kind == FETCH_WRITE) { Log(L"The comment was not sent: " + why); OnWritten(a, WRITE_REFUSED, "", why); return; }
@@ -539,6 +563,11 @@ static void SideFailed(SideAsk* a, const Str& why) {
 static void OnSideAnswer(Fetch* f) {
     SideAsk* a = f->side;
     if (a->kind == FETCH_SIDE_PICTURE) { OnSidePicture(f); return; }
+    if (a->kind == FETCH_CHAT_SEND) { OnChatSent(f); return; }
+    if (a->kind == FETCH_CHAT || a->kind == FETCH_CHAT_MARK) {
+        if (a->serial == g_sideSerial) { if (a->kind == FETCH_CHAT) OnChatPart(f); else OnChatMark(f); }
+        return;
+    }
     bool reads = a->kind < FETCH_RATE;
     if (reads && a->serial != g_sideSerial) return;
     // Once more, with a new key or from the other server. After a refusal nothing was written, and
@@ -727,6 +756,7 @@ static void MeasureSide() {
     int w = SideWidth();
     if (g_sideMode == SIDE_SIMILAR) { g_sideAll = S(8) + (int)g_similar.size() * SimilarRow(); return; }
     if (g_sideMode == SIDE_INFO) { g_sideAll = MeasureInfo(w); return; }
+    if (g_sideMode == SIDE_CHAT) { g_sideAll = w < S(100) ? 0 : MeasureChat(w); return; }
     if (g_sideMode != SIDE_COMMENTS || w < S(100)) { g_sideAll = 0; return; }
     if (g_sideMeasured && measuredWidth == w) return;
     HDC dc = GetDC(g_sideList);
@@ -762,8 +792,8 @@ static void WantSidePicture(Picture* p) {
     if (p->url.compare(0, 8, "https://") != 0 || slash == std::string::npos) { p->state = PIC_FAILED; return; }
     p->state = PIC_ASKED;
     // Someone who comments twice needs one picture only.
-    for (size_t i = 0; i < g_comments.size(); i++) {
-        Picture* o = &g_comments[i].photo;
+    for (size_t i = 0; i < g_comments.size() + g_chat.size(); i++) {
+        Picture* o = i < g_comments.size() ? &g_comments[i].photo : &g_chat[i - g_comments.size()].photo;
         if (o == p || o->url != p->url) continue;
         if (o->state == PIC_ASKED) return;
         if (o->state == PIC_HERE) { p->data = o->data; p->state = PIC_HERE; return; }
@@ -804,6 +834,16 @@ static void WantSide() {
         for (size_t i = 0; g_watchHere && i < g_infoOwners.size(); i++) WantSidePicture(&g_infoOwners[i].photo);
         return;
     }
+    if (g_sideMode == SIDE_CHAT) {
+        for (size_t i = 0; i < g_chat.size(); i++) {
+            ChatLine& l = g_chat[i];
+            if (l.y + l.h < top - rc.bottom || l.y > bottom + rc.bottom) FreePicture(&l.photo);
+            if (l.y + l.h < top || l.y >= bottom || l.name.empty() || l.photo.state != PIC_NONE) continue;
+            WantSidePicture(&l.photo);
+            if (l.photo.state == PIC_HERE) InvalidateChat(l.y, l.y + l.h);     // taken from another message
+        }
+        return;
+    }
     for (size_t i = 0; i < g_comments.size(); i++) {
         Comment& c = g_comments[i];
         if (c.y + c.h < top - rc.bottom || c.y > bottom + rc.bottom) FreePicture(&c.photo);
@@ -811,9 +851,6 @@ static void WantSide() {
     }
     if (bottom + S(200) > g_sideAll && !g_commentsMore.empty() && g_comments.size() < MOST_COMMENTS) AskComments(g_commentsMore);
 }
-
-static void ScrollSide(int y);
-static Glide g_sideGlide = { ScrollSide, &g_sideScroll };
 
 // Unpacks the next picture that is about to come into view, see UnpackAhead.
 static void SideAhead() {
@@ -837,10 +874,13 @@ static void SideAhead() {
     KillTimer(g_sideList, TIMER_AHEAD);
 }
 
+// Room below the last entry for the line that says what is going on. The chat only has one now and then.
+static int SideRoom() { return g_sideMode == SIDE_CHAT && g_sideError.empty() && ChatPanelNote().empty() ? S(4) : S(44); }
+
 static void ScrollSide(int y) {
     RECT rc;
     GetClientRect(g_sideList, &rc);
-    int all = g_sideAll + S(44);          // room for the last line, which says what is going on
+    int all = g_sideAll + SideRoom();
     if (y > all - rc.bottom) y = all - rc.bottom;
     if (y < 0) y = 0;
     SCROLLINFO si;
@@ -852,7 +892,9 @@ static void ScrollSide(int y) {
     si.nPos = y;
     SetBar(&g_sideGlide, g_sideList, si);
     int d = g_sideScroll - y;
+    if (d) UpdateWindow(g_sideList);      // what is still to be drawn would not move along
     g_sideScroll = y;
+    ChatScrolled((g_sideGlide.on ? g_sideGlide.to : y) >= all - rc.bottom - S(12));
     if (d) ScrollWindowEx(g_sideList, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
     // On the way it is enough to ask for pictures now and then.
     if (!g_sideGlide.on || y / S(60) != (y + d) / S(60)) WantSide();
@@ -863,20 +905,22 @@ static void ScrollSide(int y) {
 static void SideBy(int d) {
     RECT rc;
     GetClientRect(g_sideList, &rc);
-    GlideTo(&g_sideGlide, GlideEnd(g_sideGlide) + d, g_sideAll + S(44) - rc.bottom);
+    GlideTo(&g_sideGlide, GlideEnd(g_sideGlide) + d, g_sideAll + SideRoom() - rc.bottom);
 }
 
 // The contents, the width or the kind of the panel are new.
 static void SideChanged() {
     if (!g_side || g_sideMode == SIDE_NONE) return;
-    Str title = g_sideMode == SIDE_SIMILAR ? L"Similar videos" : g_sideMode == SIDE_INFO ? L"About this video" : L"Comments";
+    Str title = g_sideMode == SIDE_SIMILAR ? L"Similar videos" : g_sideMode == SIDE_INFO ? L"About this video" :
+                g_sideMode == SIDE_CHAT ? L"Live chat" : L"Comments";
     if (g_sideMode == SIDE_COMMENTS && !g_watch.count.empty()) title += L"  (" + FromUtf8(g_watch.count) + L")";
     SetWindowTextW(g_sideTitle, title.c_str());
     EnableWindow(g_sort, !g_watch.newest.empty() && !g_commentsAsked);
     ShowWriting();
+    ShowChatWriting();
     ShowInfoButtons();
     MeasureSide();
-    ScrollSide(g_sideScroll);
+    ScrollSide(g_sideMode == SIDE_CHAT && g_chatFollow ? g_sideAll : g_sideScroll);
     InvalidateRect(g_sideList, NULL, FALSE);
 }
 
@@ -891,19 +935,36 @@ static int LayoutWriting(int w, int bottom) {
 }
 
 static void LayoutSide(int x, int y, int w, int h) {
-    bool comments = g_sideMode == SIDE_COMMENTS;
+    bool comments = g_sideMode == SIDE_COMMENTS, chat = g_sideMode == SIDE_CHAT;
     MoveWindow(g_side, x, y, w, h, TRUE);
-    MoveWindow(g_sideTitle, T(10), S(9) - (High(18) - S(18)) / 2, w - (comments ? T(154) : T(50)), High(18), TRUE);
+    MoveWindow(g_sideTitle, T(10), S(9) - (High(18) - S(18)) / 2, w - (comments || chat ? T(154) : T(50)), High(18), TRUE);
     MoveWindow(g_sort, w - T(140), S(5), T(102), S(23), TRUE);
+    MoveWindow(g_chatAllButton, w - T(144), S(5), T(106), S(23), TRUE);
     MoveWindow(g_sideClose, w - T(32), S(5), T(24), S(23), TRUE);
     int top = SIDE_HEAD;
     if (comments) h -= LayoutWriting(w, h);
+    if (chat) h -= LayoutChat(w, h);
+    HWND t[] = { g_chatText, g_chatWrite, g_chatSend, g_chatAllButton };
+    for (int i = 0; i < 4; i++) ShowWindow(t[i], chat ? SW_SHOW : SW_HIDE);
     if (g_sideMode == SIDE_INFO) top += LayoutInfoButtons(top, w);
     for (int i = 0; i < INFO_BUTTONS; i++) ShowWindow(g_infoTools[i], g_sideMode == SIDE_INFO ? SW_SHOW : SW_HIDE);
     HWND c[] = { g_writeText, g_write, g_send, g_sort };
     for (int i = 0; i < 4; i++) ShowWindow(c[i], comments ? SW_SHOW : SW_HIDE);
     if (!comments) ShowWindow(g_noReply, SW_HIDE);
     MoveWindow(g_sideList, 0, top, w, h - top, TRUE);
+    PlaceChatNote();
+}
+
+// The chat takes the place of the comments, or the other way around.
+static void SetSideMode(int mode) {
+    StopChat();
+    g_sideMode = mode;
+    g_sideScroll = 0;
+    g_sideMeasured = 0;
+    g_sideError.clear();
+    if (mode == SIDE_CHAT) StartChat();
+    Layout();
+    SideChanged();
 }
 
 static void OpenSide(int mode) {
@@ -912,7 +973,7 @@ static void OpenSide(int mode) {
     else if (!g_sideMode != !mode) { g_sideLeaving = !mode; SlideTo(&g_panelSlide, mode != SIDE_NONE); }
     g_sideMode = mode;
     SendMessageW(g_similarButton, BM_SETCHECK, mode == SIDE_SIMILAR ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(g_commentsButton, BM_SETCHECK, mode == SIDE_COMMENTS ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g_commentsButton, BM_SETCHECK, mode == SIDE_COMMENTS || mode == SIDE_CHAT ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_infoButton, BM_SETCHECK, mode == SIDE_INFO ? BST_CHECKED : BST_UNCHECKED, 0);
     g_sideScroll = 0;
     g_sideMeasured = 0;
@@ -922,6 +983,7 @@ static void OpenSide(int mode) {
         for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
         for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
     }
+    if (mode == SIDE_CHAT) StartChat(); else StopChat();
     FillSide();
     Layout();
     SideChanged();
@@ -953,6 +1015,8 @@ static Str SideNote() {
         if (!g_watchHere) return L"Loading...";
         return g_watch.description.empty() ? Str(L"This video has no description.") : Str();
     }
+    if (g_sideMode == SIDE_CHAT) return ChatPanelNote();
+    if (g_watchHere && g_watch.top.empty() && !g_chatWhy.empty()) return g_chatWhy;
     if (g_watchHere && g_watch.top.empty()) return L"This video has no comments, or they are turned off.";
     if (!g_commentsHere || g_commentsAsked) return L"Loading...";
     return g_comments.empty() ? Str(L"No comments yet.") : Str();
@@ -1046,6 +1110,10 @@ static void PaintSide() {
                 if (y < c.bottom && y + SimilarRow() > c.top) DrawSimilar(back, mem, i, y, width);
             }
         } else if (g_sideMode == SIDE_INFO) DrawInfo(back, mem, width, c);
+        else if (g_sideMode == SIDE_CHAT) for (size_t i = 0; i < g_chat.size(); i++) {
+            int y = g_chat[i].y - g_sideScroll;
+            if (y < c.bottom && y + g_chat[i].h > c.top) DrawChatLine(back, mem, g_chat[i], y, width);
+        }
         else for (size_t i = 0; i < g_comments.size(); i++) {
             Comment& k = g_comments[i];
             int y = k.y - g_sideScroll;
@@ -1073,11 +1141,14 @@ static bool SideAt(int x, int y, bool press) {
             g_sideError.clear();
             if (g_sideMode == SIDE_SIMILAR && g_watchHere) g_similarMore = g_watch.more;
             if (g_sideMode == SIDE_COMMENTS && g_commentsHere) { ClearComments(); g_sideMeasured = 0; }
+            if (g_sideMode == SIDE_CHAT) StartChat();
+            if (g_chatMark.empty() && g_chatWhy.empty()) g_chatAsked = false;      // the next tick asks
             FillSide();
             SideChanged();
         }
         return true;
     }
+    if (g_sideMode == SIDE_CHAT) return false;     // the messages move, so a click would often hit the wrong one
     if (g_sideMode == SIDE_INFO) return InfoAt(x, y, press);
     if (g_sideMode == SIDE_SIMILAR) {
         int row = SimilarRow(), i = (y - S(8)) / row;
@@ -1134,6 +1205,7 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_SIZE: SideChanged(); return 0;
     case WM_TIMER:
         if (wp == TIMER_AHEAD) SideAhead();
+        if (wp == TIMER_CHAT) ChatTimer();
         return 0;
     case WM_VSCROLL:
         switch (LOWORD(wp)) {
@@ -1191,12 +1263,15 @@ static bool SideCommand(int id) {
     case IDC_LIKE: PressRating(RATE_LIKE); break;
     case IDC_DISLIKE: PressRating(RATE_DISLIKE); break;
     case IDC_SIMILAR: OpenSide(SIDE_SIMILAR); return true;
-    case IDC_COMMENTS: OpenSide(SIDE_COMMENTS); return true;
+    case IDC_COMMENTS: OpenSide(g_chatMark.empty() ? SIDE_COMMENTS : SIDE_CHAT); return true;
     case IDC_ABOUT: OpenSide(SIDE_INFO); return true;
     case IDC_SIDECLOSE: OpenSide(SIDE_NONE); return true;
     case IDC_SORT: PressSort(); break;
     case IDC_SEND: SendComment(); return true;
     case IDC_NOREPLY: CancelReply(); return true;
+    case IDC_CHAT_SEND: SendChat(); return true;
+    case IDC_CHAT_ALL: PressChatAll(); break;
+    case IDC_CHAT_NEW: ToNewestChat(); break;
     case IDC_INFO_SUBSCRIBE: PressInfoSubscribe(); break;
     case IDC_INFO_COPY: CopyInfoLink(); break;
     case IDC_INFO_SAVE: SaveInfoVideo(); break;
@@ -1256,5 +1331,11 @@ static void CreateSide() {
     g_infoTools[0] = SideChild(L"BUTTON", L"Subscribe", WS_TABSTOP, IDC_INFO_SUBSCRIBE);
     g_infoTools[1] = SideChild(L"BUTTON", L"Copy link", WS_TABSTOP, IDC_INFO_COPY);
     g_infoTools[2] = SideChild(L"BUTTON", L"Add to playlist", WS_TABSTOP, IDC_INFO_SAVE);
+    g_chatText = SideChild(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS | SS_NOPREFIX, 0);
+    g_chatWrite = SideChild(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, IDC_CHAT_WRITE, WS_EX_CLIENTEDGE);
+    SendMessageW(g_chatWrite, EM_LIMITTEXT, 200, 0);       // YouTube takes no more
+    g_chatSend = SideChild(L"BUTTON", L"Send", WS_TABSTOP, IDC_CHAT_SEND);
+    g_chatNew = SideChild(L"BUTTON", L"Newest messages", WS_TABSTOP, IDC_CHAT_NEW);
+    g_chatAllButton = SideChild(L"BUTTON", L"All messages", push, IDC_CHAT_ALL);
     g_sideList = SideChild(L"TxpSideList", L"", WS_VISIBLE | WS_VSCROLL, 0);
 }

@@ -17,6 +17,7 @@
 #include "relay.h"
 #include "account.h"
 #include "watch.h"
+#include "livechat.h"
 #include "playlist.h"
 #include "resource.h"
 #include "channel.h"
@@ -45,6 +46,7 @@ enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_SEEK, IDC_TIME, IDC_VOLUME, IDC_FULL, IDC_QUALITY, IDC_HOME, IDC_INFO,
        IDC_ACCOUNT, IDC_SIGNIN, IDC_CODE, IDC_LIKE, IDC_DISLIKE, IDC_SIMILAR, IDC_COMMENTS,
        IDC_SIDECLOSE, IDC_SORT, IDC_WRITE, IDC_SEND, IDC_NOREPLY,
+       IDC_CHAT_WRITE, IDC_CHAT_SEND, IDC_CHAT_ALL, IDC_CHAT_NEW,
        IDC_INFO_SUBSCRIBE, IDC_INFO_COPY, IDC_INFO_SAVE,
        IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
@@ -93,6 +95,7 @@ static HWND g_account, g_signButton, g_codeView;
 static HWND g_quality, g_bar, g_back, g_pause, g_seek, g_time, g_volume, g_full;
 static HWND g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton;      // see side.h for all of these
 static HWND g_side, g_sideTitle, g_sideClose, g_sort, g_writeText, g_write, g_send, g_noReply, g_sideList;
+static HWND g_chatText, g_chatWrite, g_chatSend, g_chatNew, g_chatAllButton;        // see chat.h
 static bool g_sideStale;           // the account has changed since
 static int g_sideMode;             // what is next to the video, 0 for nothing
 static HFONT g_font, g_bold, g_large, g_huge;
@@ -1072,7 +1075,8 @@ enum FetchKind { FETCH_NONE, FETCH_HOME, FETCH_SEARCH, FETCH_THUMB, FETCH_AVATAR
                  FETCH_CODE, FETCH_POLL, FETCH_TOKEN, FETCH_CHANNELS, FETCH_PHOTO,
                  // These belong to the video that is playing, see side.h.
                  FETCH_WATCH, FETCH_SIMILAR, FETCH_COMMENTS, FETCH_REPLIES, FETCH_SIDE_PICTURE, FETCH_RATE, FETCH_WRITE,
-                 FETCH_LIKE_KEY, FETCH_COMMENT_LIKE };
+                 FETCH_LIKE_KEY, FETCH_COMMENT_LIKE,
+                 FETCH_CHAT_MARK, FETCH_CHAT, FETCH_CHAT_SEND };       // the live chat, see chat.h
 
 // One request to YouTube. A few threads work through them and post them back when done.
 struct Fetch {
@@ -2474,6 +2478,7 @@ static void FitPictures() {
     }
     for (size_t i = 0; i < g_similar.size(); i++) FitPicture(&g_similar[i].thumb, THUMB_W);
     for (size_t i = 0; i < g_comments.size(); i++) FitPicture(&g_comments[i].photo, AVATAR);
+    for (size_t i = 0; i < g_chat.size(); i++) FitPicture(&g_chat[i].photo, SMALL_AVATAR);
     for (size_t i = 0; i < g_infoOwners.size(); i++) FitPicture(&g_infoOwners[i].photo, INFO_PHOTO);
 }
 
@@ -2539,6 +2544,7 @@ static void ApplyTheme() {
     FreePictures();
     for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
     for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
+    for (size_t i = 0; i < g_chat.size(); i++) FreePicture(&g_chat[i].photo);
     FreeOwnerPhotos();
     FreeHead();
     FreePicture(&g_photo);
@@ -2726,7 +2732,8 @@ static bool HandleKey(const MSG& msg) {
         else Search();
         return true;
     }
-    if (f == g_write) {                // all other keys are for the text
+    if (f == g_chatWrite && msg.wParam == VK_RETURN) { SendChat(); return true; }
+    if (f == g_write || f == g_chatWrite) {        // all other keys are for the text
         if (msg.wParam != VK_ESCAPE) return false;
         SetFocus(g_video);
         return true;
