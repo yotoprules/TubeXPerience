@@ -23,6 +23,13 @@ static DWORD g_told;                  // when we reported that the current one i
 
 static std::string Number(int n) { char b[16]; wsprintfA(b, "%d", n); return b; }
 
+// For places in files, which can be larger than 2 GB.
+static std::string Big(long long n) {
+    std::string s;
+    do s.insert(s.begin(), (char)('0' + n % 10)); while (n /= 10);
+    return s;
+}
+
 static void Note(const std::string& s) {
     std::string* m = new std::string(s);
     if (!PostMessageW(g_window, g_logMsg, 0, (LPARAM)m)) delete m;
@@ -156,7 +163,7 @@ static void Refuse(SOCKET s) {
 
 // ---------------------------------------------------------------- video
 
-enum { AHEAD = 2, FETCHERS = 2 };
+enum { AHEAD = 2, FETCHERS = 2, FILM_PART = 10 << 20 };
 
 struct Part { int index; size_t length /* 0: unknown */; std::string data; bool busy, done, failed; };   // about 5 seconds of video
 static int g_videoTurn;                        // grows with every new video
@@ -168,6 +175,11 @@ static std::vector<int> g_waiting;             // what MPlayer waits for right n
 static int g_want;                             // the last one it asked for
 static bool g_mended;                          // this video's pieces need MendPiece
 static bool g_described;                       // the log has a line about them
+static std::string g_filmUrl;                  // the video if it is one file
+static long long g_filmTotal;                  // its length, 0 if not known yet
+static HWND g_filmWindow;
+static UINT g_filmMsg;                         // 0 after it was posted
+static int g_filmSerial;
 static HANDLE g_wake;                          // semaphore
 
 static Part* Held(int i) {
@@ -327,6 +339,7 @@ void RelayStopVideo() {
     EnterCriticalSection(&g_lock);
     g_videoTurn++;
     g_listState = -1;
+    g_filmUrl.clear();
     g_list.clear();
     g_pieces.clear();
     DropPieces(true);
@@ -347,6 +360,21 @@ std::string RelayVideo(const std::string& url) {
     if (!th) return url;
     CloseHandle(th);
     return g_base + "video/" + Number(turn) + ".m3u8";
+}
+
+std::string RelayFilm(const std::string& url, HWND window, UINT msg, int serial) {
+    RelayStopVideo();
+    if (g_base.empty()) return url;
+    size_t length = url.find("clen=");
+    EnterCriticalSection(&g_lock);
+    g_filmUrl = url;
+    g_filmTotal = length == std::string::npos ? 0 : _atoi64(url.c_str() + length + 5);
+    g_filmWindow = window;
+    g_filmMsg = msg;
+    g_filmSerial = serial;
+    int turn = g_videoTurn;
+    LeaveCriticalSection(&g_lock);
+    return g_base + "film/" + Number(turn) + (url.find("webm") != std::string::npos ? ".webm" : ".mp4");
 }
 
 bool RelayPieceAt(double at, double* from, double* to) {
@@ -614,23 +642,26 @@ static volatile LONG g_soundEnds;               // see RelaySoundEnds
 // sound at once, and MPlayer goes on reading it for minutes. If we ended the connection meanwhile, Windows
 // would drop it two minutes later, with everything that had not been read yet.
 // MPlayer only knows that the sound is over when we end the connection, so that is done close to the end.
-// It knows the length of a piece of video.
-static void Finish(SOCKET s, int turn, bool sound) {
-    while ((sound ? Current(turn) && !g_soundEnds : CurrentVideo(turn)) && !HungUp(s)) Sleep(200);
+// It knows the length of a piece of video. For a video that is one file, the same goes as for the sound.
+enum Kind { PIECE, SOUND, FILM };
+// little: MPlayer asked for the last bytes only, has read them at once and waits for the end.
+static void Finish(SOCKET s, int turn, Kind kind, bool little) {
+    bool sound = kind == SOUND;
+    while ((sound ? Current(turn) : CurrentVideo(turn)) && !little && (kind == PIECE || !g_soundEnds) && !HungUp(s)) Sleep(200);
     shutdown(s, SD_SEND);
-    while (sound && Current(turn) && !HungUp(s)) Sleep(200);
+    while (kind != PIECE && (sound ? Current(turn) : CurrentVideo(turn)) && !HungUp(s)) Sleep(200);
     closesocket(s);
 }
 
 void RelaySoundEnds(bool ends) { g_soundEnds = ends; }
 
-struct Passing { SOCKET to; int turn; long long at; bool lost; };
+struct Passing { SOCKET to; int turn; long long at; bool lost, film; };
 
-// Hands the sound to MPlayer as it arrives. Waits here while MPlayer has enough.
+// Hands the sound, or a video that is one file, to MPlayer as it arrives. Waits here while MPlayer has enough.
 static bool Pass(void* context, int status, size_t, const char* data, size_t size) {
     Passing* p = (Passing*)context;
     if (status != 206) return false;               // the file from its beginning, which is not what we asked for
-    if (!Current(p->turn) || !SendAll(p->to, data, size)) { p->lost = true; return false; }
+    if (!(p->film ? CurrentVideo(p->turn) : Current(p->turn)) || !SendAll(p->to, data, size)) { p->lost = true; return false; }
     p->at += size;
     return true;
 }
@@ -652,6 +683,53 @@ static void ReportRefusal(int turn, int link, int status) {
     LeaveCriticalSection(&g_lock);
 }
 
+// YouTube slows down requests for much more than 10 MB of a video, so it is fetched in parts of that size.
+// Returns whether there was only a little to send, or nothing.
+static bool ServeFilm(SOCKET s, int turn, bool ranged, long long at) {
+    EnterCriticalSection(&g_lock);
+    std::string url = turn == g_videoTurn ? g_filmUrl : std::string();
+    long long total = g_filmTotal;
+    LeaveCriticalSection(&g_lock);
+    Net* n = url.empty() ? NULL : TakeNet();
+    if (!n) { Refuse(s); return true; }
+    int status = 0;
+    if (!total) {
+        std::string some;
+        for (int i = 0; i < 4 && CurrentVideo(turn) && !Piece(n, url, 0, 1024, &some, &total, &status); i++) Sleep(400);
+        EnterCriticalSection(&g_lock);
+        if (turn == g_videoTurn) g_filmTotal = total;
+        LeaveCriticalSection(&g_lock);
+    }
+    if (at < 0 || (total && at >= total)) { ReturnNet(n); Refuse(s); return true; }
+    if (at) Note("Video from " + Number((int)(at >> 10)) + " of " + Number((int)(total >> 10)) + " KB");
+    int hold = 256 << 10, tries = 0;
+    setsockopt(s, SOL_SOCKET, SO_SNDBUF, (char*)&hold, sizeof hold);
+    std::string head = std::string("HTTP/1.1 ") + (ranged ? "206 Partial Content" : "200 OK") + "\r\nContent-Type: video/" +
+        (url.find("webm") != std::string::npos ? "webm" : "mp4") + "\r\nAccept-Ranges: bytes\r\nContent-Length: " + Big(total - at) +
+        (ranged ? "\r\nContent-Range: bytes " + Big(at) + "-" + Big(total - 1) + "/" + Big(total) : std::string()) + "\r\nConnection: close\r\n\r\n";
+    Passing to = { s, turn, at, false, true };
+    if (total) to.lost = !SendAll(s, head.data(), head.size());
+    DWORD since = GetTickCount();
+    while (total && !to.lost && to.at < total && CurrentVideo(turn) && !HungUp(s)) {
+        long long from = to.at, until = from + FILM_PART - 1;
+        // If a part is refused, every other try is for all of the rest.
+        std::string part = tries % 2 || until >= total ? std::string() : Big(until);
+        Get(n, url, "Range: bytes=" + Big(from) + "-" + part + "\r\n", Pass, &to, &status);
+        if (to.lost || to.at >= total) break;
+        if (to.at > from) { tries = 0; since = GetTickCount(); continue; }
+        if (!tries++) Note("The video from " + Number((int)(from >> 10)) + " KB was refused (" + Number(status) + "), trying again");
+        if (tries >= 4 && (status > 0 || GetTickCount() - since > 8000)) break;
+        Sleep(400);
+    }
+    ReturnNet(n);
+    if (to.lost || (total && to.at >= total) || HungUp(s)) return total - at < 64 << 10;
+    EnterCriticalSection(&g_lock);
+    if (turn == g_videoTurn && g_filmMsg) { PostMessageW(g_filmWindow, g_filmMsg, g_filmSerial, status ? status : -1); g_filmMsg = 0; }
+    LeaveCriticalSection(&g_lock);
+    if (!total) Refuse(s);
+    return true;
+}
+
 static DWORD WINAPI ServeThread(void* p) {
     SOCKET s = (SOCKET)(UINT_PTR)p;
     std::string in;
@@ -667,7 +745,7 @@ static DWORD WINAPI ServeThread(void* p) {
         int turn = atoi(in.c_str() + 11);
         if (piece == 0) {
             ServePiece(s, turn, atoi(in.c_str() + in.find('/', 11) + 1));
-            Finish(s, turn, false);
+            Finish(s, turn, PIECE, false);
             return 0;
         }
         ServeList(s, turn);
@@ -675,9 +753,15 @@ static DWORD WINAPI ServeThread(void* p) {
         closesocket(s);
         return 0;
     }
-    g_soundEnds = 0;
     size_t range = in.find("range: bytes=");
-    long long at = range == std::string::npos ? 0 : atoi(in.c_str() + range + 13);
+    long long at = range == std::string::npos ? 0 : _atoi64(in.c_str() + range + 13);
+    if (in.find("get /film/") == 0) {
+        int turn = atoi(in.c_str() + 10);
+        bool little = ServeFilm(s, turn, range != std::string::npos, at);
+        Finish(s, turn, FILM, little);
+        return 0;
+    }
+    g_soundEnds = 0;
 
     EnterCriticalSection(&g_lock);
     std::string url = g_url, data;
@@ -699,7 +783,7 @@ static DWORD WINAPI ServeThread(void* p) {
     // Windows holds about 15 seconds of sound for MPlayer, in case the connection breaks.
     int hold = 256 << 10;
     setsockopt(s, SOL_SOCKET, SO_SNDBUF, (char*)&hold, sizeof hold);
-    Passing to = { s, turn, at + (long long)data.size(), false };
+    Passing to = { s, turn, at + (long long)data.size(), false, false };
     to.lost = !SendAll(s, b, lstrlenA(b)) || !SendAll(s, data.data(), data.size());
     Net* n = to.lost ? NULL : TakeNet();
     int tries = 0, status = 0, link = 0;
@@ -730,7 +814,7 @@ static DWORD WINAPI ServeThread(void* p) {
         Sleep(400);
     }
     if (n) ReturnNet(n);
-    Finish(s, turn, true);
+    Finish(s, turn, SOUND, total - at < 16 << 10);
     return 0;
 }
 

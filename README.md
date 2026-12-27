@@ -1,10 +1,10 @@
 # TubeXPerience
 Lightweight YouTube client for Windows XP and newer, with account login, watch history, subscriptions, comments, etc. Designed with early 2000s hardware in mind.
 
-It needs Windows XP SP3 or newer, up to Windows 11, and a processor with SSE2, such as a Pentium 4. It is written in C++ with plain Win32 and has no browser engine. [yt-dlp](https://github.com/yt-dlp/yt-dlp) (on Windows 8.1 and older, the builds by [nicolaasjan](https://github.com/nicolaasjan/yt-dlp)) finds the streams and [MPlayer](https://sourceforge.net/projects/mplayer-win32/) plays them. Neither is part of this repository.
+It needs Windows XP SP3 or newer, up to Windows 11, and a processor with SSE2, such as a Pentium 4. It is written in C++ with plain Win32 and has no browser engine. [yt-dlp](https://github.com/yt-dlp/yt-dlp) (on Windows 8.1 and older, the builds by [nicolaasjan](https://github.com/nicolaasjan/yt-dlp)) finds the streams and [mpv](https://mpv.io) (on 64-bit Windows 10 and 11) or [MPlayer](https://sourceforge.net/projects/mplayer-win32/) plays them. None of them is part of this repository.
 
 ## Download
-Get the installer, `TubeXPerience-<version>-setup.exe`, from [the newest release](https://github.com/yotoprules/TubeXPerience/releases/latest). It needs no administrator. Or get the zip, extract it to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or MPlayer is missing, it offers to download them. Later versions are offered by the program itself.
+Get the installer, `TubeXPerience-<version>-setup.exe`, from [the newest release](https://github.com/yotoprules/TubeXPerience/releases/latest). It needs no administrator. Or get the zip, extract it to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or the player is missing, it offers to download them. Later versions are offered by the program itself.
 
 How to use it is in [README.txt](README.txt).
 

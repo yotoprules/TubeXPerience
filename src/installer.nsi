@@ -49,10 +49,10 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 yotoprules, GPL 3"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "setup.bmp"
 
 !define MUI_WELCOMEPAGE_TITLE "Install ${APP} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "A YouTube client for Windows XP SP3 and newer.$\r$\n$\r$\nTubeXPerience needs yt-dlp and MPlayer. If they are missing, it offers to download them when it starts, 33 to 38 MB together.$\r$\n$\r$\nIf TubeXPerience is already installed, your settings and sign-in stay.$\r$\n$\r$\nTubeXPerience is free software under the GNU General Public License, version 3, and comes without any warranty."
+!define MUI_WELCOMEPAGE_TEXT "A YouTube client for Windows XP SP3 and newer.$\r$\n$\r$\nTubeXPerience needs yt-dlp and a player, mpv or MPlayer. If they are missing, it offers to download them when it starts, 33 to 53 MB together.$\r$\n$\r$\nIf TubeXPerience is already installed, your settings and sign-in stay.$\r$\n$\r$\nTubeXPerience is free software under the GNU General Public License, version 3, and comes without any warranty."
 !insertmacro MUI_PAGE_WELCOME
 
-!define MUI_DIRECTORYPAGE_TEXT_TOP "TubeXPerience keeps its settings, yt-dlp and MPlayer in this folder, so you must be able to write to it. The suggested one always works. With yt-dlp and MPlayer it needs up to 170 MB."
+!define MUI_DIRECTORYPAGE_TEXT_TOP "TubeXPerience keeps its settings, yt-dlp and the player in this folder, so you must be able to write to it. The suggested one always works. With yt-dlp and the player it needs up to 210 MB."
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckFolder
 !insertmacro MUI_PAGE_DIRECTORY
 
@@ -263,7 +263,7 @@ Function un.AskPage
   !insertmacro MUI_HEADER_TEXT "Uninstall ${APP}" "Remove ${APP} from this computer."
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 36u "This removes TubeXPerience, its logs, and the yt-dlp and MPlayer that it downloaded, from:$\r$\n$INSTDIR"
+  ${NSD_CreateLabel} 0 0 100% 36u "This removes TubeXPerience, its logs, and the yt-dlp, MPlayer and mpv that it downloaded, from:$\r$\n$INSTDIR"
   Pop $0
   ${NSD_CreateCheckbox} 0 46u 100% 12u "Also remove my settings, sign-in and watch positions"
   Pop $ForgetBox
@@ -300,7 +300,10 @@ Section "Uninstall"
     ${Next}
   !macroend
   !insertmacro TOOL "yt-dlp_x86_winXP"
+  !insertmacro TOOL "yt-dlp_win7"
+  !insertmacro TOOL "yt-dlp_win"
   !insertmacro TOOL "mplayer"
+  !insertmacro TOOL "mpv"
   RMDir /r "$INSTDIR\logs"
   ${If} $Forget = 1
     Delete "$INSTDIR\${APP}.ini"
