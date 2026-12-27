@@ -14,7 +14,7 @@ enum Icon { ICON_HOME, ICON_SEARCH, ICON_SIGN_IN, ICON_SIGN_OUT, ICON_CANCEL, IC
 static const Px ICON_SIZE = { 16 };
 
 // The picture follows from what the button says, so it changes together with the text.
-// A number can follow, as in "Like 45K".
+// A number can follow, as in "Like 45K", or dots, as in "Like ...".
 static const struct { const wchar_t* text; Icon icon; } BUTTON_ICONS[] = {
     { L"Home", ICON_HOME }, { L"Search", ICON_SEARCH }, { L"Sign in", ICON_SIGN_IN }, { L"Sign out", ICON_SIGN_OUT },
     { L"Cancel", ICON_CANCEL }, { L"X", ICON_CANCEL }, { L"Back", ICON_BACK }, { L"Pause", ICON_PAUSE }, { L"Play", ICON_PLAY },
@@ -50,7 +50,7 @@ static int IconOf(const Str& s) {
     for (size_t i = 0; i < sizeof BUTTON_ICONS / sizeof BUTTON_ICONS[0]; i++) {
         size_t n = lstrlenW(BUTTON_ICONS[i].text);
         if (s.compare(0, n, BUTTON_ICONS[i].text) != 0) continue;
-        if (s.size() == n || (s.size() > n + 1 && s[n] == L' ' && s[n + 1] >= L'0' && s[n + 1] <= L'9')) return BUTTON_ICONS[i].icon;
+        if (s.size() == n || (s.size() > n + 1 && s[n] == L' ' && ((s[n + 1] >= L'0' && s[n + 1] <= L'9') || s[n + 1] == L'.'))) return BUTTON_ICONS[i].icon;
     }
     return -1;
 }

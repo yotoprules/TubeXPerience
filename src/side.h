@@ -47,6 +47,10 @@ static std::string g_commentsMore;
 static bool g_commentsAsked, g_commentsHere, g_newest;
 static Rating g_rated, g_rateWanted;   // what YouTube knows, and what the user wants
 static bool g_rateBusy, g_rateTouched;
+static LikeState g_likeState;          // the newest that YouTube said about it
+static int g_rateChecks;               // how often it was asked whether the rating has arrived
+static DWORD g_rateCheckAt;            // when to ask the next time, 0 for not
+static bool g_rateSecond;              // the rating went to the other server
 static std::string g_replyTo;          // the comment that is being replied to
 static Str g_replyName, g_writeNote;
 static std::string g_wanted;           // the reply whose own replies the user wants to see
@@ -148,14 +152,18 @@ static void ClearComments() {
     g_commentsAsked = g_commentsHere = false;
 }
 
+// The buttons show only what YouTube has confirmed. While a rating is on its way, its button says "...".
 static void ShowRating() {
+    Rating sent = g_rateWanted != RATE_NONE ? g_rateWanted : g_rated;
     // YouTube's number has the user's like in it if it was there before.
-    double count = g_likeCount + (g_rateWanted == RATE_LIKE) - (g_watch.rating == RATE_LIKE);
-    SetWindowTextW(g_like, (g_likeCount < 0 || count < 0 ? Str(L"Like") : L"Like " + Short(count)).c_str());
-    count = g_dislikeCount + (g_rateWanted == RATE_DISLIKE) - (g_watch.rating == RATE_DISLIKE);
-    SetWindowTextW(g_dislike, (g_dislikeCount < 0 || count < 0 ? Str(L"Dislike") : L"Dislike " + Short(count)).c_str());
-    SendMessageW(g_like, BM_SETCHECK, g_rateWanted == RATE_LIKE ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(g_dislike, BM_SETCHECK, g_rateWanted == RATE_DISLIKE ? BST_CHECKED : BST_UNCHECKED, 0);
+    double count = g_likeCount + (g_rated == RATE_LIKE) - (g_watch.like.rating == RATE_LIKE);
+    SetWindowTextW(g_like, (g_rateBusy && sent == RATE_LIKE ? Str(L"Like ...") :
+                            g_likeCount < 0 || count < 0 ? Str(L"Like") : L"Like " + Short(count)).c_str());
+    count = g_dislikeCount + (g_rated == RATE_DISLIKE) - (g_watch.like.rating == RATE_DISLIKE);
+    SetWindowTextW(g_dislike, (g_rateBusy && sent == RATE_DISLIKE ? Str(L"Dislike ...") :
+                               g_dislikeCount < 0 || count < 0 ? Str(L"Dislike") : L"Dislike " + Short(count)).c_str());
+    SendMessageW(g_like, BM_SETCHECK, g_rated == RATE_LIKE ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g_dislike, BM_SETCHECK, g_rated == RATE_DISLIKE ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 
 static void FillSide();
@@ -176,6 +184,8 @@ static void ResetSide() {
     g_watch = WatchInfo();
     g_likeCount = -1;
     g_rated = g_rateWanted = RATE_NONE;
+    g_likeState = LikeState();
+    g_rateCheckAt = 0;
     g_sideError.clear();
     g_replyTo.clear();
     g_replyName.clear();
@@ -219,13 +229,24 @@ static void FillSide() {
 
 // Called every second. What the like buttons show is only asked for once the video runs, because
 // before that an old processor has enough to do. After an error it is up to the user to try again.
+static void CheckRating();
+
 static void SideTick() {
+    if (g_rateCheckAt && (int)(GetTickCount() - g_rateCheckAt) >= 0) CheckRating();
     if (!g_started || !g_playerView) return;
     if (g_sideError.empty()) AskWatch();
     ChatTick();
 }
 
 // ---------------------------------------------------------------- like and dislike
+
+// For the log: whether YouTube took the answer to be for a signed-in user. Says nothing about who.
+static Str SignedInText(const std::string& json) {
+    const char* p = strstr(json.c_str(), "\"logged_in\"");
+    p = p ? strstr(p, "\"value\"") : NULL;
+    p = p ? strpbrk(p + 7, "01") : NULL;
+    return p ? Str(*p == '1' ? L", signed in" : L", NOT signed in") : Str();
+}
 
 static bool NeedSignIn(const wchar_t* what) {
     if (AccountSignedIn()) return false;
@@ -234,37 +255,73 @@ static bool NeedSignIn(const wchar_t* what) {
     return true;
 }
 
+// A rating takes two steps, because YouTube also answers "OK" to some that it then does not keep: it is sent, and then
+// YouTube is asked what it has. If it has something else after a few seconds, the rating goes to the other server once.
 static void SendRating() {
-    if (g_rateBusy || g_rateWanted == g_rated) return;
-    g_rateBusy = true;
-    SideAsk* a = NewSide(FETCH_RATE, RateAsk(ToUtf8(g_sideVideo), g_rateWanted));
+    g_rateChecks = 0;
+    g_rateCheckAt = 0;
+    SideAsk* a = NewSide(FETCH_RATE, RateAsk(ToUtf8(g_sideVideo), g_rateWanted, g_likeState));
+    a->rating = g_rateWanted;
+    a->second = g_rateSecond;
+    QueueSide(a);
+}
+
+static void CheckRating() {
+    g_rateCheckAt = 0;
+    if (!g_rateBusy) return;
+    g_rateChecks++;
+    SideAsk* a = NewSide(FETCH_RATED, LikeStateAsk(ToUtf8(g_sideVideo)));
     a->rating = g_rateWanted;
     QueueSide(a);
 }
 
 static void PressRating(Rating r) {
     if (NeedSignIn(L"like or dislike videos") || g_sideVideo.empty()) { ShowRating(); return; }
-    g_rateTouched = true;
-    g_rateWanted = g_rateWanted == r ? RATE_NONE : r;
+    if (g_rateBusy) { ShowRating(); Status(L"Your last rating is still on its way to YouTube..."); return; }
+    g_rateBusy = g_rateTouched = true;
+    g_rateSecond = false;
+    g_rateWanted = g_rated == r ? RATE_NONE : r;
     ShowRating();
-    // One at a time: two on their way at once could arrive in the wrong order.
+    Status(L"Sending your rating to YouTube...");
     SendRating();
 }
 
-static void OnRated(SideAsk* a, bool ok, const Str& why) {
-    Log(L"Rating: " + (ok ? Str(L"accepted") : why));
-    if (a->serial != g_sideSerial) return;
+static void EndRating(const Str& news) {
     g_rateBusy = false;
-    if (ok) {
-        g_rated = a->rating;
-        if (g_rateWanted != g_rated) { SendRating(); return; }
-        Status(g_rated == RATE_LIKE ? L"You like this video." : g_rated == RATE_DISLIKE ? L"You dislike this video." :
-               L"Your rating was removed.");
-        return;
-    }
+    g_rateCheckAt = 0;
     g_rateWanted = g_rated;
     ShowRating();
-    Status(L"YouTube did not take the rating: " + why);
+    Status(news);
+}
+
+// The answer to a rating.
+static void OnRated(SideAsk* a, bool ok, const Str& why) {
+    if (!ok) Log(L"Rating: " + why);
+    if (a->serial != g_sideSerial || !g_rateBusy) return;
+    if (ok) CheckRating(); else EndRating(L"YouTube did not take the rating: " + why);
+}
+
+// The answer to what YouTube has now. ok: there was one.
+static void OnRatingChecked(SideAsk* a, bool ok, const std::string& json) {
+    if (a->serial != g_sideSerial || !g_rateBusy) return;
+    LikeState now;
+    if (ok) now = ReadLikeState(json);
+    Log(L"Rating, check " + Num(g_rateChecks) + L": " + (ok ? FromUtf8(now.said) + SignedInText(json) : Str(L"no answer")));
+    if (now.known) { g_likeState = now; g_rated = now.rating; }
+    if (now.known && now.rating == a->rating) {
+        Str name = Plain(FromUtf8(AccountChannel().name)), who = name.empty() ? Str() : L", as " + name;
+        EndRating(g_rated == RATE_LIKE ? L"You like this video" + who + L"." :
+                  g_rated == RATE_DISLIKE ? L"You dislike this video" + who + L"." : Str(L"Your rating was removed."));
+        return;
+    }
+    if (g_rateChecks < 3) { g_rateCheckAt = (GetTickCount() + (g_rateChecks == 1 ? 1500 : 4000)) | 1; return; }
+    if (!g_rateSecond) {
+        Log(L"Rating: not kept, sending it to the other server");
+        g_rateSecond = true;
+        SendRating();
+        return;
+    }
+    EndRating(now.known ? L"YouTube answered, but did not keep your rating." : L"YouTube did not confirm your rating.");
 }
 
 // ---------------------------------------------------------------- writing
@@ -603,6 +660,7 @@ static void CloseReplies(size_t i) {
 static void SideFailed(SideAsk* a, const Str& why) {
     if (a->kind == FETCH_CHAT_SEND || a->kind == FETCH_CHAT_PASS) { ChatNotSent(a, L"Not sent: " + why); return; }
     if (a->kind == FETCH_RATE) { OnRated(a, false, why); return; }
+    if (a->kind == FETCH_RATED) { OnRatingChecked(a, false, ""); return; }
     if (a->kind == FETCH_LIKE_KEY || a->kind == FETCH_COMMENT_LIKE) { OnCommentLiked(a, false, why); return; }
     if (a->kind == FETCH_WRITE) { Log(L"The comment was not sent: " + why); OnWritten(a, WRITE_REFUSED, "", why); return; }
     if (a->serial != g_sideSerial) return;
@@ -648,7 +706,13 @@ static void OnSideAnswer(Fetch* f) {
         OnWritten(a, w, id, FromUtf8(reason));
         return;
     }
-    if (a->kind == FETCH_RATE) { OnRated(a, f->ok, FromUtf8(f->error)); return; }
+    if (a->kind == FETCH_RATE) {
+        if (f->ok) Log(L"Rating: answered (" + Num(f->status) + (a->ask.what.find("Params\"") != std::string::npos ? L", with params): " : L", without params): ") +
+                       FromUtf8(AnswerParts(f->body)) + SignedInText(f->body));
+        OnRated(a, f->ok, FromUtf8(f->error));
+        return;
+    }
+    if (a->kind == FETCH_RATED) { OnRatingChecked(a, f->ok, f->body); return; }
     if (a->kind == FETCH_LIKE_KEY) {
         std::string key = f->ok ? ReadLikeKey(f->body, a->like) : "";
         if (key.empty()) {
@@ -680,12 +744,15 @@ static void OnSideAnswer(Fetch* f) {
             g_watchHere = true;
             FillInfo();
             g_similarMore = g_watch.more;
-            g_rated = g_watch.rating;
-            if (!g_rateTouched) g_rateWanted = g_rated;
+            if (!g_rateTouched) {      // else what was asked for after the click is newer
+                g_likeState = g_watch.like;
+                g_rated = g_rateWanted = g_likeState.rating;
+            }
             FillGaps();
             ShowRating();
             Log(Num((int)g_similar.size()) + L" similar videos" + (g_watch.top.empty() ? L", no comments" : L", has comments") +
                 (g_watch.title.empty() ? L", no description" : L"") + size);
+            if (AccountSignedIn()) Log(L"Your rating: " + FromUtf8(g_watch.like.said) + SignedInText(f->body));
         }
     } else if (good && a->kind == FETCH_SIMILAR) {
         size_t before = g_similar.size();

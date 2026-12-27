@@ -9,6 +9,8 @@ Subtitles, playback speed, a queue, chapters on the seek bar, and search filters
 - The seek bar shows in red what you have watched and in grey what is loaded, and has gaps where chapters begin. Hold the mouse over it for the time and the chapter's name.
 - Search has filters for upload date, length, live videos and popularity, and suggests searches while you type. For that, what you type is sent to YouTube; Options can turn it off.
 - The full screen controls and the panel next to the video slide in and out. Options can turn that off. The codec, resolution and bit rates are now at the right end of the status bar.
+- Like and Dislike now only look pressed once YouTube has confirmed the rating, and the status bar names the channel that it belongs to.
+- The secure connections use a newer library, mbed TLS 4.1.2, with TLS 1.3.
 - Videos that are less than two days old start sooner on slow PCs, and very long lists need less memory and are quicker to draw.
 
 **To install:** download and run `TubeXPerience-0.20-setup.exe`. It needs no administrator. If you prefer no installer, extract `TubeXPerience-0.20.zip` to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or the player is missing, TubeXPerience offers to download them, 35 to 55 MB together with the helpers. TubeXPerience 0.14 and newer offer this update themselves.

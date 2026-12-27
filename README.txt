@@ -322,6 +322,7 @@ Likes and writing comments
   These need you to be signed in, and use the channel that you picked at the top right.
   Everybody can see your comments, so read them once more before you press the button.
   Press Like or Dislike again to take it back. The number on Like is the video's likes.
+  The button only changes once YouTube has confirmed it. Until then it shows dots.
   To like a comment, press Like below it. Press Liked to take it back.
   To answer someone, press Reply below the comment. You write in the box at the bottom.
   If YouTube refuses a comment, the reason is shown above the text and your text is kept.

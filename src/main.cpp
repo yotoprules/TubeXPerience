@@ -1212,7 +1212,8 @@ enum FetchKind { FETCH_NONE, FETCH_HOME, FETCH_SEARCH, FETCH_THUMB, FETCH_AVATAR
                  // These belong to the account and not to a list.
                  FETCH_CODE, FETCH_POLL, FETCH_TOKEN, FETCH_CHANNELS, FETCH_PHOTO, FETCH_WEBSITE,
                  // These belong to the video that is playing, see side.h.
-                 FETCH_WATCH, FETCH_SIMILAR, FETCH_DESCRIPTION, FETCH_COMMENTS, FETCH_REPLIES, FETCH_SIDE_PICTURE, FETCH_RATE, FETCH_WRITE,
+                 FETCH_WATCH, FETCH_SIMILAR, FETCH_DESCRIPTION, FETCH_COMMENTS, FETCH_REPLIES, FETCH_SIDE_PICTURE,
+                 FETCH_RATED, FETCH_RATE, FETCH_WRITE,
                  FETCH_LIKE_KEY, FETCH_COMMENT_LIKE,
                  FETCH_CHAT_MARK, FETCH_CHAT, FETCH_CHAT_PASS, FETCH_CHAT_SEND };       // the live chat, see chat.h
 

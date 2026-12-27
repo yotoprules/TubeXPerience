@@ -26,7 +26,16 @@ VideoAsk EndAsk(const std::string& video);
 VideoAsk DescriptionAsk(const std::string& video);
 std::string ReadDescriptionText(const std::string& json);
 VideoAsk CommentsAsk(const std::string& mark);         // also for replies and for the next part of either
-VideoAsk RateAsk(const std::string& video, Rating rating);
+// What the account thinks of a video, as YouTube has it, and what to send with a change of it.
+struct LikeState {
+    bool known = false;            // false: the answer does not say
+    Rating rating = RATE_NONE;
+    std::string like, dislike, remove;     // YouTube's params for each change. Empty if it gave none
+    std::string said;              // for the log
+};
+VideoAsk LikeStateAsk(const std::string& video);       // only that, to see whether a rating has arrived
+LikeState ReadLikeState(const std::string& json);
+VideoAsk RateAsk(const std::string& video, Rating rating, const LikeState& state);
 // parent: the comment that is replied to, or empty. text: with \n between lines.
 VideoAsk WriteAsk(const std::string& video, const std::string& parent, const std::string& text);
 
@@ -50,7 +59,7 @@ struct Owner {
 };
 
 struct WatchInfo {
-    Rating rating;
+    LikeState like;
     std::string more;              // YouTube's mark for further similar videos
     std::string top, newest;       // its marks for the comments. Empty if there are none
     std::string count;             // how many comments, as "2.4M"

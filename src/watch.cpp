@@ -4,6 +4,11 @@
 
 #define REPLIES "detailViewEndpoint.showEngagementPanelEndpoint.engagementPanel.engagementPanelSectionListRenderer." \
     "content.sectionListRenderer.contents.itemSectionRenderer.continuations.reloadContinuationData.continuation"
+// YouTube says twice whether the account likes the video: at the button, and apart from it. The second one counts,
+// see SUBSCRIBED for the same with subscriptions.
+#define LIKE_STATE "transportControls.transportControlsRenderer.buttons.button.likeButtonRenderer(likeStatus,likeStatusEntityKey," \
+    "likeCommand,dislikeNavigationEndpoint),frameworkUpdates.entityBatchUpdate.mutations.payload.likeStatusEntity," \
+    "responseContext.serviceTrackingParams"
 #define COMMENT "commentRenderer(commentId,authorText,authorThumbnail.thumbnails.url,contentText(simpleText,runs.text)," \
     "publishedTimeText,voteCount.simpleText,isLiked,replyCount,pinnedCommentBadge.pinnedCommentBadgeRenderer.label," REPLIES ")"
 
@@ -23,7 +28,7 @@ VideoAsk WatchAsk(const std::string& video) {
     a.path = "next";
     a.what = "\"videoId\":" + Quoted(video);
     a.mask = "contents.singleColumnWatchNextResults.pivot.sectionListRenderer" SHELVES ","
-        "transportControls.transportControlsRenderer.buttons.button.likeButtonRenderer.likeStatus,"
+        LIKE_STATE ","
         "engagementPanels.engagementPanelSectionListRenderer(panelIdentifier,identifier.tag,"
         "header(engagementPanelTitleHeaderRenderer(contextualInfo,menu.sortFilterSubMenuRenderer.subMenuItems."
         "continuation.reloadContinuationData.continuation),"
@@ -81,11 +86,63 @@ VideoAsk CommentsAsk(const std::string& mark) {
     return a;
 }
 
-VideoAsk RateAsk(const std::string& video, Rating rating) {
+VideoAsk LikeStateAsk(const std::string& video) {
+    VideoAsk a;
+    a.path = "next";
+    a.what = "\"videoId\":" + Quoted(video);
+    a.mask = LIKE_STATE;
+    return a;
+}
+
+VideoAsk RateAsk(const std::string& video, Rating rating, const LikeState& state) {
     VideoAsk a;
     a.path = rating == RATE_LIKE ? "like/like" : rating == RATE_DISLIKE ? "like/dislike" : "like/removelike";
     a.what = "\"target\":{\"videoId\":" + Quoted(video) + "}";
+    const std::string& params = rating == RATE_LIKE ? state.like : rating == RATE_DISLIKE ? state.dislike : state.remove;
+    if (!params.empty())
+        a.what += std::string(rating == RATE_LIKE ? ",\"likeParams\":" : rating == RATE_DISLIKE ? ",\"dislikeParams\":" :
+                              ",\"removeLikeParams\":") + Quoted(params);
     return a;
+}
+
+// The first text of this name in the part of the answer that starts at p, however deep.
+static std::string Within(const char* p, const char* name) {
+    if (!p) return std::string();
+    std::string mark = std::string("\"") + name + "\":";
+    const char *end = JsonSkip(p), *at = strstr(p, mark.c_str());
+    return at && at < end ? JsonString(JsonBlank(at + mark.size())) : std::string();
+}
+
+static bool ReadStatus(const std::string& s, Rating* rating) {
+    if (s != "LIKE" && s != "DISLIKE" && s != "INDIFFERENT") return false;
+    *rating = s == "LIKE" ? RATE_LIKE : s == "DISLIKE" ? RATE_DISLIKE : RATE_NONE;
+    return true;
+}
+
+LikeState ReadLikeState(const std::string& json) {
+    LikeState l;
+    const char* p = json.c_str();
+    std::string button, apart, key;
+    const char* b = JsonFirst(JsonGet(JsonGet(JsonGet(p, "transportControls"), "transportControlsRenderer"), "buttons"));
+    for (; b; b = JsonNext(b)) {
+        const char* r = JsonGet(JsonGet(b, "button"), "likeButtonRenderer");
+        if (!r) continue;
+        button = JsonString(JsonGet(r, "likeStatus"));
+        key = JsonString(JsonGet(r, "likeStatusEntityKey"));
+        l.like = Within(r, "likeParams");
+        l.dislike = Within(r, "dislikeParams");
+        l.remove = Within(r, "removeLikeParams");
+        break;
+    }
+    const char* m = JsonFirst(JsonGet(JsonGet(JsonGet(p, "frameworkUpdates"), "entityBatchUpdate"), "mutations"));
+    for (; m; m = JsonNext(m)) {
+        const char* e = JsonGet(JsonGet(m, "payload"), "likeStatusEntity");
+        if (e && (key.empty() || JsonString(JsonGet(e, "key")) == key)) apart = JsonString(JsonGet(e, "likeStatus"));
+    }
+    l.known = ReadStatus(button, &l.rating);
+    if (ReadStatus(apart, &l.rating)) l.known = true;
+    l.said = "button " + (button.empty() ? "nothing" : button) + ", apart " + (apart.empty() ? "nothing" : apart);
+    return l;
 }
 
 // YouTube wants to know what is commented on in the form of a small protobuf message, in Base64.
@@ -210,13 +267,7 @@ static void ReadOwners(const char* p, WatchInfo* w) {
 WatchInfo ReadWatch(const std::string& json) {
     WatchInfo w;
     const char* p = json.c_str();
-    w.rating = RATE_NONE;
-    const char* b = JsonFirst(JsonGet(JsonGet(JsonGet(p, "transportControls"), "transportControlsRenderer"), "buttons"));
-    for (; b; b = JsonNext(b)) {
-        std::string s = JsonString(JsonGet(JsonGet(JsonGet(b, "button"), "likeButtonRenderer"), "likeStatus"));
-        if (s == "LIKE") w.rating = RATE_LIKE;
-        if (s == "DISLIKE") w.rating = RATE_DISLIKE;
-    }
+    w.like = ReadLikeState(json);
     ReadOwner(p, &w);
     ReadOwners(p, &w);
     for (size_t i = 0; i < w.owners.size(); i++) {
