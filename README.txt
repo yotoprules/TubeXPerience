@@ -42,7 +42,7 @@ The list of videos
   Lists and pictures come straight from YouTube. If a search fails that way,
   yt-dlp does it instead, which is slower and has no channel pictures.
   The right mouse button on a video, here, in a channel or in Similar videos, opens a
-  menu: Play, Go to channel, Download, Copy video link, Copy title, Open in web browser. For a video
+  menu: Play, Go to channel, Download, Play next, Add to queue, Copy video link, Copy title, Open in web browser. For a video
   of several channels, "Go to channel" opens the first one.
 
 Subscriptions, Watch later, Playlists and History
@@ -57,6 +57,18 @@ Subscriptions, Watch later, Playlists and History
   at once. "Add to playlist..." shows your playlists, to tick the ones it should be in. Unticking
   takes it out. In Watch later and in your own playlists there is also "Remove from ...".
   These changes are made in your YouTube account. New playlists can't be made here.
+
+What plays next
+  Click a video in Watch later or in any other playlist, and the ones below it follow by themselves,
+  to the end of the list. Options has a switch for this. Videos that are private or deleted are
+  passed over. After three in a row that can't be played, it stops.
+  You can also make a queue. Click videos with the right mouse button, in a list or in Similar
+  videos, and pick "Add to queue", or "Play next" to put one at the front. The queue starts when the
+  video that is playing is over. If none is playing, pick "Start the queue" in the same menu. After
+  the queue, the playlist goes on where it was. The queue is gone when you close TubeXPerience.
+  Up next, below the video, shows what follows. Click one to play it now, or Remove to take it out of
+  the queue. Next video and the N key go on at once. If you are writing a comment or a chat message
+  when a video ends, the next one waits until you press N.
 
 Downloading videos
   Press Download below a video that is playing, or click a video in a list with the right mouse
@@ -198,6 +210,7 @@ Keys while playing
   Up, Down     volume
   Home         back to the beginning
   F            full screen (or double-click the video)
+  N            next video, from the queue or the playlist
   Live videos play what is happening now and have no seek bar. With MPlayer, one that was paused for
   long goes on with what is happening then.
   While a video is loading or has to wait for more data, a ring of dots turns in the middle of it.
@@ -216,7 +229,7 @@ Keys while playing
   Esc          leave full screen, then close the panel, then back to the results
 
 Next to the video
-  Info, Similar videos and Comments open a panel on the right, also in full screen. Press
+  Info, Similar videos, Comments and Up next open a panel on the right, also in full screen. Press
   the button again, X or Esc to close it. The mouse wheel or Page Up and Page Down scroll it.
   Info shows the title, views, date, likes, channel (or channels) and full description. Click a time in
   the description to go there, the channel to open its page, or a link to open it.

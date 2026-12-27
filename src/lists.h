@@ -21,6 +21,12 @@ static Str ShownList() {
     return g_page == PAGE_LATER ? Str(L"" WATCH_LATER) : Str();
 }
 
+// The name of the playlist in the grid, whoever it belongs to. Its videos play one after the other.
+static Str ShownPlaylist() {
+    if (g_channelOpen) return g_ch.playlistId.empty() ? Str() : g_ch.playlist.empty() ? Str(L"Playlist") : g_ch.playlist;
+    return !g_searched && g_page == PAGE_LATER ? L"Watch later" : Str();
+}
+
 // Lists that YouTube makes up go on without end. A playlist and the history are shown to the last video.
 static int MostVideos() { return OwnPage() || (!g_channelOpen && (g_page == PAGE_LATER || g_page == PAGE_HISTORY)) ? MOST_IN_LIST : MOST_VIDEOS; }
 

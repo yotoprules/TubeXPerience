@@ -49,7 +49,7 @@ enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_SIDECLOSE, IDC_SORT, IDC_WRITE, IDC_SEND, IDC_NOREPLY,
        IDC_CHAT_WRITE, IDC_CHAT_SEND, IDC_CHAT_ALL, IDC_CHAT_NEW,
        IDC_INFO_SUBSCRIBE, IDC_INFO_COPY, IDC_INFO_SAVE,
-       IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS, IDC_DOWNLOAD };
+       IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS, IDC_DOWNLOAD, IDC_NEXT, IDC_PLAY_NEXT };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
        WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED,
        WM_SAVING_LINE, WM_SAVING_EXIT };
@@ -105,8 +105,8 @@ static const Px BAR_HEIGHT = { 66 }, SIDE_WIDTH = { 360 }, PHOTO = { 28 };      
 static HWND g_main, g_home, g_query, g_search, g_list, g_video, g_status, g_info;
 static HWND g_account, g_signButton, g_codeView;
 static HWND g_quality, g_bar, g_back, g_pause, g_seek, g_time, g_volume, g_full;
-static HWND g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton;      // see side.h for all of these
-static HWND g_side, g_sideTitle, g_sideClose, g_sort, g_writeText, g_write, g_send, g_noReply, g_sideList;
+static HWND g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton, g_nextButton;      // see side.h for all of these
+static HWND g_side, g_sideTitle, g_sideClose, g_sort, g_writeText, g_write, g_send, g_noReply, g_sideList, g_playNext;
 static HWND g_chatText, g_chatWrite, g_chatSend, g_chatNew, g_chatAllButton;        // see chat.h
 static bool g_sideStale;           // the account has changed since
 static int g_sideMode;             // what is next to the video, 0 for nothing
@@ -159,6 +159,7 @@ static bool g_playerView, g_fullscreen, g_started, g_paused, g_live, g_dragging;
 static HANDLE g_playerProc, g_playerJob, g_playerIn;
 static int g_playerSerial, g_length, g_pos;
 static Str g_playTitle;
+static bool g_goingOn;                 // the next video starts from queue.h, not from a click
 static bool g_noTitle;                 // yt-dlp does not know it, see FillTitle
 static bool g_ended;               // the video is over but stays open, because the panel next to it is in use
 static bool g_noPicture;           // MPlayer could not set up the graphics card for this video
@@ -700,6 +701,11 @@ static bool BufferAnswered(const std::string& line);       // see seekbar.h for 
 static void ReadChapters(const std::string& json);
 static void SeekBarNewPlayer();
 static void SeekBarNewVideo();
+static void QueuePlays(const Str& id);       // see queue.h for these
+static void LeaveList();
+static bool GoOnByItself();
+static bool HasNext();
+static void GiveUp(const Str& why);
 
 static void MpvGaveUp(bool broken);
 static void PlayerCmd(const Str& s) {
@@ -789,6 +795,7 @@ static void BackToResults(const Str& status) {
     CloseSound();
     StopPlayer();
     if (!g_relay.empty()) RelayStopVideo();
+    LeaveList();
     if (g_sideMode) OpenSide(g_sideMode);         // closes it
     ShowPlayerView(false);
     Status(status);
@@ -964,7 +971,7 @@ static void UseH264(const wchar_t* why) {
     Log(L"Using H.264");
     int from = g_pos ? g_pos : g_resume;
     ChooseStreams();
-    if (g_streams.empty()) { BackToResults(why); return; }
+    if (g_streams.empty()) { GiveUp(why); return; }
     ListQualities();
     EnablePlayerControls(false);
     SetWindowTextW(g_pause, L"Pause");
@@ -1050,6 +1057,7 @@ static void OnPlayerExit() {
     }
     if (!played && g_mpv && g_attempts > 1) { MpvGaveUp(g_mpvSerial != g_playerSerial); return; }
     if (!played && LookUpAgain(3)) return;
+    if (played && GoOnByItself()) return;
     if (played && g_sideMode && !g_live) {     // someone may still be reading or writing comments
         Str title = g_playTitle;
         HistoryEnd();
@@ -1057,11 +1065,11 @@ static void OnPlayerExit() {
         g_ended = true;
         EnableWindow(g_seek, FALSE);
         SetWindowTextW(g_pause, L"Replay");
-        Status(L"Finished: " + title);
+        Status(L"Finished: " + title + (HasNext() ? L". Press N for the next video." : L""));
         return;
     }
-    BackToResults(played ? L"Finished: " + g_playTitle
-                         : L"MPlayer could not play this video. Details are in the logs folder.");
+    if (played) BackToResults(L"Finished: " + g_playTitle);
+    else GiveUp(L"MPlayer could not play this video. Details are in the logs folder.");
 }
 
 // ---------------------------------------------------------------- search and links
@@ -1100,9 +1108,10 @@ static bool LookUpAgain(int most) {
 }
 
 static void Play(const Str& id, const Str& title) {
-    NavSound();
+    if (!g_goingOn) NavSound();
     HistoryEnd();                      // of the video that was playing until now
     g_playId = id;
+    QueuePlays(id);
     g_picked.clear();
     ResetSide();
     ExtrasNewVideo();
@@ -2339,7 +2348,7 @@ static void UseAac() {
         int format = g_sounds[i].format;
         if (format != 251 && (opus || format == 234 || format == 233)) rest.push_back(g_sounds[i]);
     }
-    if (rest.empty()) { BackToResults(L"YouTube refuses the sound of this video. Please try again."); return; }
+    if (rest.empty()) { GiveUp(L"YouTube refuses the sound of this video. Please try again."); return; }
     if (g_relayed) {                     // it was refused in the middle: go on from here
         g_resume = g_pos;
         StopPlayer();
@@ -2396,7 +2405,7 @@ static void OnFilmRefused(int status) {
         return;
     }
     if (++g_filmRefusals == 1) { Log(L"Asking for new links"); LookUp(); return; }
-    if (last) BackToResults(why); else UseH264(why);
+    if (last) GiveUp(why); else UseH264(why);
 }
 
 static void OnSoundReady(int status) {
@@ -2439,7 +2448,7 @@ static void FinishYtDlp() {
     ChooseStreams();
     if (g_streams.empty()) {
         if (AskOtherwise()) return;
-        BackToResults(g_ytError.empty() ? L"This video has no stream that can be played." : g_ytError);
+        GiveUp(g_ytError.empty() ? L"This video has no stream that can be played." : g_ytError);
         return;
     }
     // No new copy is started here: loading it could make the video stutter.
@@ -2496,9 +2505,9 @@ static void OnYtDlpExit() {
 // MPlayer paints over anything that shares a window with it.
 static void HoldControls(HWND parent) {
     HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full, g_info,
-                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton };
+                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton, g_nextButton };
     if (GetParent(c[0]) == parent) return;
-    for (int i = 0; i < 14; i++) SetParent(c[i], parent);
+    for (int i = 0; i < 15; i++) SetParent(c[i], parent);
 }
 
 static void Layout() {
@@ -2567,11 +2576,12 @@ static void Layout() {
     MoveWindow(g_similarButton, T(174) + more, y + S(31), T(108), S(24), TRUE);
     MoveWindow(g_commentsButton, T(284) + more, y + S(31), T(92), S(24), TRUE);
     MoveWindow(g_downloadButton, T(378) + more, y + S(31), T(92), S(24), TRUE);
-    MoveWindow(g_info, T(480) + more, y + S(36) - (High(16) - S(16)) / 2, w - T(488) - more, High(16), TRUE);
+    MoveWindow(g_nextButton, T(472) + more, y + S(31), T(94), S(24), TRUE);
+    MoveWindow(g_info, T(576) + more, y + S(36) - (High(16) - S(16)) / 2, w - T(584) - more, High(16), TRUE);
     ShowWindow(g_video, play);
     HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full, g_info,
-                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton };
-    for (int i = 0; i < 14; i++) ShowWindow(c[i], play);
+                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton, g_nextButton };
+    for (int i = 0; i < 15; i++) ShowWindow(c[i], play);
     ShowWindow(g_side, side ? SW_SHOW : SW_HIDE);
     ShowWindow(g_bar, !bars && (g_barShown || g_barSlide.on) ? SW_SHOWNA : SW_HIDE);
     if (!bars && g_barShown) RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
@@ -2688,6 +2698,7 @@ static void FitPictures() {
         if (!g_videos[i].face) FitPicture(&g_videos[i].avatar, AVATAR); else FreePicture(&g_videos[i].avatar);
     }
     for (size_t i = 0; i < g_similar.size(); i++) FitPicture(&g_similar[i].thumb, THUMB_W);
+    for (size_t i = 0; i < g_next.size(); i++) FitPicture(&g_next[i].thumb, THUMB_W);
     for (size_t i = 0; i < g_comments.size(); i++) FitPicture(&g_comments[i].photo, AVATAR);
     for (size_t i = 0; i < g_chat.size(); i++) FitPicture(&g_chat[i].photo, SMALL_AVATAR);
     for (size_t i = 0; i < g_infoOwners.size(); i++) FitPicture(&g_infoOwners[i].photo, INFO_PHOTO);
@@ -2759,6 +2770,7 @@ static void ApplyTheme() {
     // The round corners of the pictures have the color of what is behind them.
     FreePictures();
     for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
+    for (size_t i = 0; i < g_next.size(); i++) FreePicture(&g_next[i].thumb);
     for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
     for (size_t i = 0; i < g_chat.size(); i++) FreePicture(&g_chat[i].photo);
     FreeOwnerPhotos();
@@ -2884,6 +2896,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (wp == TIMER_MOUSE) { CheckMouse(); AskTime(); RingTick(); return 0; }
         if (g_signing) TickCode();
         SideTick();
+        QueueTick();
         ExtrasTick();
         HistoryTick();
         UpdateTick();
@@ -2991,6 +3004,7 @@ static bool HandleKey(const MSG& msg) {
     case VK_PRIOR: if (g_sideMode) SendMessageW(g_sideList, WM_VSCROLL, SB_PAGEUP, 0); return true;
     case VK_NEXT:  if (g_sideMode) SendMessageW(g_sideList, WM_VSCROLL, SB_PAGEDOWN, 0); return true;
     case 'F':      SetFullscreen(!g_fullscreen); return true;
+    case 'N':      PressNext(); return true;
     }
     return false;
 }
