@@ -65,13 +65,13 @@ VideoAsk RateAsk(const std::string& video, Rating rating) {
 }
 
 // YouTube wants to know what is commented on in the form of a small protobuf message, in Base64.
-static void Field(std::string* m, int number, const std::string& s) {
+void Field(std::string* m, int number, const std::string& s) {
     *m += (char)(number << 3 | 2);
     *m += (char)s.size();              // always below 128 here
     *m += s;
 }
 
-static std::string Base64(const std::string& s) {
+std::string Base64(const std::string& s) {
     static const char set[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string r;
     for (size_t i = 0; i < s.size(); i += 3) {

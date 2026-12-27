@@ -10,7 +10,7 @@ FLAGS="-march=pentium4 -mtune=pentium4 -ffunction-sections -fdata-sections
   -DUNICODE -D_UNICODE -DWINVER=0x0501 -D_WIN32_WINNT=0x0501 -D_WIN32_IE=0x0600
   -Imbedtls/include -DMBEDTLS_CONFIG_FILE=<mbedtls-config.h> -I."
 $T-windres app.rc "$OBJ/res.o"
-for f in main net relay account watch channel download unpack playlist; do
+for f in main net relay account watch livechat channel download unpack playlist; do
   $T-g++ -std=c++17 -Os $FLAGS -Wall -Wextra -fno-rtti -fno-exceptions -fno-threadsafe-statics -c $f.cpp -o "$OBJ/$f.o" &
 done
 # mbed TLS 2.28.10, only the files that a TLS 1.2 client needs. Its code is unchanged.

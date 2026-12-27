@@ -196,6 +196,18 @@ Next to the video
   returns to the video, at the same place in it.
   When a video ends while the panel is open, it stays open. Replay starts the video again.
 
+Live chat
+  While a video is live, the Comments button is called Live chat and shows the chat as it goes on.
+  Names are green for members of the channel, blue for moderators and on yellow for the owner.
+  Paid messages have the color that YouTube gives them. A channel's own emoji are shown as their
+  names, such as :wave:.
+  Scroll up to read older messages. The list then stays where it is until you press Newest messages.
+  YouTube leaves some messages out, as on its website. All messages shows those too.
+  To write, sign in, type at the bottom and press Enter or Send. Everybody can see it. If YouTube
+  does not take a message, the reason is shown above your text. Some chats are only for subscribers
+  or members, or let you write only now and then.
+  The chat only uses the internet while it is open. Replays of old chats are not shown.
+
 Likes and writing comments
   These need you to be signed in, and use the channel that you picked at the top right.
   Everybody can see your comments, so read them once more before you press the button.
