@@ -922,14 +922,18 @@ static void TogglePause() {
 // MPlayer hangs when it has to start in the last piece of a video, so long ones stop before that.
 static int LastSeek() { return g_length - (g_length > 30 ? 10 : 2); }
 
-static void SeekPlayer(double to) {
+// While MPlayer waits for data it throws away what it is told, also this. So the first answer after it has to be near.
+static double g_target = -1;           // below 0 if there is nothing to check
+static void SeekPlayer(double to, bool again = false) {
+    g_target = g_mpv || again ? -1 : to;
     int tenths = (int)(to * 10);
     g_pos = tenths / 10;
-    NotStuck();
+    MayWait(true);
     SponsorSought();
     PlayerCmd(L"pausing_keep seek " + Num(g_pos) + L"." + Num(tenths % 10) + L" 2");
     SendMessageW(g_seek, TBM_SETPOS, TRUE, g_pos);
     ShowTime();
+    RingTick();
 }
 
 static void SeekTo(int s) {
@@ -972,12 +976,18 @@ static void MpvGaveUp(bool broken) {
 
 static void OnPlayerLine(const std::string& raw) {
     Str s = FromUtf8(raw);
+    if (SeekAnswered(raw)) return;
     if (raw.compare(0, 4, "ANS_") == 0) g_asked = false;
     if (raw.compare(0, 13, "ANS_time_pos=") == 0) {
-        static double last;
         double now = strtod(raw.c_str() + 13, NULL);
-        if (!g_mpv && now != last) NotStuck();
-        last = now;
+        if (!TimeAnswered(now)) return;
+        double to = g_target;
+        g_target = -1;
+        if (to >= 0 && (now < to - 15 || now > to + 15)) {
+            Log(L"MPlayer did not go to " + Clock((int)to) + L", telling it again");
+            SeekPlayer(to, true);
+            return;
+        }
         g_pos = (int)now;
         if (!g_dragging) SendMessageW(g_seek, TBM_SETPOS, TRUE, g_pos);
         ShowTime();
@@ -994,7 +1004,7 @@ static void OnPlayerLine(const std::string& raw) {
     if (raw.compare(0, 4, "ANS_") == 0 || raw.compare(0, 11, "Cache fill:") == 0) return;
     // Of the sound of live videos it says this for every block, about 40 times a second. The sound is right.
     if (raw.compare(0, 5, "[aac ") == 0) return;
-    if (raw == "MPV_IDLE" || raw == "MPV_RUNS") { g_idle = raw == "MPV_IDLE"; NotStuck(); return; }
+    if (raw == "MPV_IDLE" || raw == "MPV_RUNS") { g_idle = raw == "MPV_IDLE"; g_idleAt = GetTickCount(); if (!g_idle) g_moving = true; return; }
     if (raw == "MPV_SILENT") { Log(L"mpv does not answer"); MpvGaveUp(true); return; }
     if (g_mpv && !MpvNews(s)) return;
     Log((g_mpv ? L"mpv: " : L"mplayer: ") + s);
@@ -1009,7 +1019,9 @@ static void OnPlayerLine(const std::string& raw) {
     }
     if (raw.find("Starting playback") != std::string::npos) {
         g_started = true;
-        NotStuck();
+        MayWait(false);
+        g_target = -1;
+        if (g_mpv) NotStuck();         // it says this when it moves
         g_attempts = 1;
         g_busyText.clear();
         EnablePlayerControls(true);
@@ -2877,7 +2889,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         if (wp == TIMER_POLL) { Poll(); return 0; }
         if (wp == TIMER_SKIP) { SkipTimer(); return 0; }
-        if (wp == TIMER_MOUSE) { CheckMouse(); RingTick(); return 0; }
+        if (wp == TIMER_MOUSE) { CheckMouse(); AskTime(); RingTick(); return 0; }
         if (g_signing) TickCode();
         SideTick();
         ExtrasTick();
@@ -2888,12 +2900,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (g_themeDue && IsWindowEnabled(h)) ApplyTheme();
         if (!g_busyText.empty())
             Status(g_busyText + L"... " + Num((GetTickCount() - g_busySince) / 1000) + L" s");
-        // An answer can get lost while MPlayer goes to another place.
-        if (g_started && !g_paused && (!g_asked || GetTickCount() - g_askedAt > 5000)) {
-            g_asked = true;
-            g_askedAt = GetTickCount();
-            PlayerCmd(L"pausing_keep_force get_property time_pos");
-        }
+        AskTime();
         return 0;
     case WM_FETCHED:
         OnFetched((Fetch*)lp);

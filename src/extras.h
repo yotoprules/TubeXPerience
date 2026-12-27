@@ -165,7 +165,7 @@ static void SkipSponsor(int i, double now) {
 // Called with every seek. MPlayer may still answer a question from before it, with the old time.
 static void SponsorSought() {
     g_soughtAt = GetTickCount();
-    g_staleSerial = g_asked ? g_playerSerial : 0;
+    g_staleSerial = g_asked && g_mpv ? g_playerSerial : 0;      // for MPlayer see AskTime
     g_skipNext = -1;
 }
 

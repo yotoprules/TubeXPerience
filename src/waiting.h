@@ -3,22 +3,82 @@
 // It is a window of its own above the video, because MPlayer paints over everything inside g_video. Its dots
 // have their own opacity, and the mouse goes through it. Nothing is drawn while a video plays.
 
+static void PlayerCmd(const Str& s);
+
 static HWND g_ring;
 static bool g_ringShown;
 static bool g_idle;                    // mpv says that it stands still
-static DWORD g_idleAt;                 // since when, or when MPlayer last moved on
+static DWORD g_idleAt;                 // since when
+static bool g_moving;                  // the time in the video goes on
+static bool g_fresh;                   // MPlayer's answers are from after the last seek
+static int g_mark;                     // which of these it is asked to find that out. Each seek takes the other one,
+static const char* const MARKS[] = { "speed", "osdlevel" };    // so that an answer from the seek before does not count
+static double g_lastTime;              // the last answer, below 0 if there is none to compare with
+static DWORD g_changedAt, g_answerAt;  // when the time was last a new one, and when there was an answer at all
 
-enum { RING_AFTER_MS = 400, MPLAYER_STUCK_MS = 2500, RING_DOTS = 12, RING_TURN_MS = 1200 };
+enum { RING_AFTER_MS = 150, SAME_TIME_MS = 1200, NO_ANSWER_MS = 2500, RING_DOTS = 12, RING_TURN_MS = 1200 };
 
-// To be called when the video starts, goes on or is sent to another place.
-static void NotStuck() { g_idleAt = GetTickCount(); }
+// To be called when the player goes on, and does so at once.
+static void NotStuck() {
+    if (g_fresh) g_moving = true;
+    g_lastTime = -1;
+    g_changedAt = g_answerAt = g_idleAt = GetTickCount();
+}
+
+// The same when it may have to wait for data first: at the start, and when it is sent to another place (sought).
+static void MayWait(bool sought) {
+    g_moving = false;
+    g_fresh = !sought || g_mpv;
+    if (sought) g_mark = !g_mark;
+    g_lastTime = -1;
+    g_changedAt = g_answerAt = GetTickCount();
+}
+
+// Asks for the time in the video: once a second while it goes on, else more often.
+// While MPlayer waits for data it throws away what it is told, so a question can stay without an answer. That does
+// not mean that the video stands still: the question is just asked again.
+static void AskTime() {
+    if (!g_started || g_paused) return;
+    DWORD since = GetTickCount() - g_askedAt;
+    if (since < (g_asked ? 600u : g_moving && GetTickCount() - g_changedAt < 1100 ? 950u : 200u)) return;
+    g_asked = true;
+    g_askedAt = GetTickCount();
+    // It answers in turn. When it gets to the first question here, the seek is over.
+    if (!g_fresh) PlayerCmd(L"pausing_keep_force get_property " + FromUtf8(MARKS[g_mark]));
+    PlayerCmd(L"pausing_keep_force get_property time_pos");
+}
+
+// Whether this is an answer to that first question.
+static bool SeekAnswered(const std::string& line) {
+    for (int i = 0; i < 2; i++) {
+        std::string start = std::string("ANS_") + MARKS[i] + "=";
+        if (line.compare(0, start.size(), start)) continue;
+        if (i == g_mark) g_fresh = true;
+        return true;
+    }
+    return false;
+}
+
+// The answer. False if it is from before the last seek.
+static bool TimeAnswered(double now) {
+    if (!g_fresh) return false;
+    DWORD tick = GetTickCount();
+    if (now != g_lastTime) {
+        if (g_lastTime >= 0) g_moving = true;
+        g_changedAt = tick;
+    } else if (!g_mpv && tick - g_changedAt > SAME_TIME_MS) g_moving = false;
+    g_lastTime = now;
+    g_answerAt = tick;
+    return true;
+}
 
 static bool Waiting() {
     if (!g_playerView || g_ended || IsIconic(g_main)) return false;
-    if (!g_started) return !g_busyText.empty() && GetTickCount() - g_busySince > RING_AFTER_MS;
+    if (!g_started) return !g_busyText.empty();
     if (g_paused) return false;
-    // mpv tells. MPlayer is asked for its place once a second, and does not answer or stays there.
-    return g_mpv ? g_idle && GetTickCount() - g_idleAt > RING_AFTER_MS : GetTickCount() - g_idleAt > MPLAYER_STUCK_MS;
+    if (g_mpv) return !g_moving || (g_idle && GetTickCount() - g_idleAt > RING_AFTER_MS);
+    if (!g_live && g_length > 0 && g_pos >= g_length - 2) return false;      // it stops there before it ends
+    return !g_moving || GetTickCount() - g_answerAt > NO_ANSWER_MS;
 }
 
 static int Cover(double inside) { return inside <= 0 ? 0 : inside >= 1 ? 255 : (int)(inside * 255); }
