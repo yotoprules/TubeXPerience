@@ -1,4 +1,4 @@
-TubeXPerience 0.19
+TubeXPerience 0.20
 ==================
 
 Setup
@@ -39,10 +39,16 @@ The list of videos
   At the start, and with the Home button, you get what YouTube recommends to you,
   or to anyone if you are not signed in. Click a video once to play it. The arrow keys,
   Page Up, Page Down and Enter work too.
+  While you type into the search box, YouTube suggests searches. Click one, or go to it with the
+  Down and Up keys and press Enter. Esc closes the list. What you type is sent to YouTube for that,
+  without your account. Options has a switch for it.
+  Above the results of a search are three lists to narrow them down: when a video was uploaded, how
+  long it is or whether it is live now, and whether the most relevant or the most popular come first.
+  They stay as they are for the next search, until you go to Home or another page.
   Lists and pictures come straight from YouTube. If a search fails that way,
   yt-dlp does it instead, which is slower and has no channel pictures.
-  The right mouse button on a video, here, in a channel or in Similar videos, opens a
-  menu: Play, Go to channel, Download, Copy video link, Copy title, Open in web browser. For a video
+  The right mouse button on a video, here, in a channel or in Up next, opens a
+  menu: Play, Go to channel, Download, Play next, Add to queue, Copy video link, Copy title, Open in web browser. For a video
   of several channels, "Go to channel" opens the first one.
 
 Subscriptions, Watch later, Playlists and History
@@ -57,6 +63,25 @@ Subscriptions, Watch later, Playlists and History
   at once. "Add to playlist..." shows your playlists, to tick the ones it should be in. Unticking
   takes it out. In Watch later and in your own playlists there is also "Remove from ...".
   These changes are made in your YouTube account. New playlists can't be made here.
+
+What plays next
+  When a video is over, the next one starts by itself. Up next, below the video, shows what follows:
+  - In Watch later or any other playlist, the videos below the one you clicked, to the end of the list.
+  - Everywhere else, similar videos. More of them load as you scroll down. The first one plays next.
+    Live streams are passed over, and so are videos that you have already played, unless there is
+    nothing else.
+  Take the check mark off "Play the next video automatically" at the top of the panel, or in Options,
+  if you don't want that. The video then stays open at its end until you press Back. Replay starts it
+  again, and Next video or the N key goes on.
+  Click a video in the panel to play it now. Videos that are private or deleted are passed over. After
+  three in a row that can't be played, it stops.
+  You can also make a queue. It plays before everything else. Click videos with the right mouse
+  button, in a list or in Up next, and pick "Add to queue", or "Play next" to put one at the front.
+  If no video is playing, pick "Start the queue" in the same menu. After the queue, a playlist goes on
+  where it was. Remove, in the panel, takes a video out of the queue. The queue is gone when you
+  close TubeXPerience.
+  If you are writing a comment or a chat message when a video ends, the next one waits until you
+  press N.
 
 Downloading videos
   Press Download below a video that is playing, or click a video in a list with the right mouse
@@ -77,6 +102,15 @@ Downloading videos
   Live videos can be downloaded once they are over.
   The program that makes the files is join.exe, one of the helpers. TubeXPerience offers to
   download them if they are not there.
+
+Subtitles
+  Press Subtitles below a video that is playing, and pick a language. "(automatic)" is what YouTube
+  has made from the speech by itself, so it has mistakes, and not every video has it. The button is
+  grey if there is nothing. The key C switches subtitles on and off.
+  The choice is kept for the next videos. If one does not have your language, you get the one that is
+  spoken. Options has the language too, and the size of the text. Live videos have no subtitles here.
+  Some letters, such as Japanese or Hindi, need the fonts for them, which XP has in Control Panel,
+  Regional and Language Options, Languages.
 
 Going on where you stopped
   Videos of 3 minutes and more continue where you stopped. The red line in a picture shows how
@@ -126,15 +160,17 @@ Options
   - Continue long videos where you stopped, and add videos to your YouTube history, both on
     at first.
   - The folder for downloads.
+  - Subtitles: whether to show them, in which language and how large. They are off at first.
   - Colors: light, dark, or as in Windows. Windows 10 and 11 have a setting for light or dark
     apps, and "As in Windows" follows it, also while TubeXPerience is open. On older versions of
     Windows it means light, but you can pick dark there too. The title bar, menus and message
     boxes then keep the colors of Windows.
   - Smooth scrolling, off at first. It follows the refresh rate of the monitor. While MPlayer plays a
     video it takes longer steps, to leave the processor to MPlayer.
-  - Slide the full screen controls and the side panel in and out, off at first.
+  - Slide the full screen controls and the side panel in and out, on at first.
   - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
     It is the one set for Windows Explorer in Sounds and Audio Devices.
+  - Suggest searches while you type, on at first.
   - Skip sponsors automatically, off at first: the paid parts of a video are skipped, as
     reported by the users of SponsorBlock (https://sponsor.ajay.app). MPlayer, unlike mpv, can only
     start at certain points about 5 seconds apart, so the last seconds of a sponsor can
@@ -197,23 +233,33 @@ Keys while playing
   Left, Right  10 seconds back / forward
   Up, Down     volume
   Home         back to the beginning
+  +, -         faster / slower
   F            full screen (or double-click the video)
+  N            next video, from the queue or the playlist
+  C            subtitles on / off
   Live videos play what is happening now and have no seek bar. With MPlayer, one that was paused for
   long goes on with what is happening then.
   While a video is loading or has to wait for more data, a ring of dots turns in the middle of it.
+  On the seek bar, red is what you have watched and grey is what has been loaded already. A gap
+  marks the beginning of a chapter, if the video has them. On a short bar, gaps too close to the
+  one before are left out. Hold the mouse over the bar to see the time and the name of the chapter.
   Move the mouse near the bottom in full screen to show the controls.
   The list next to the volume sets the resolution, and is remembered (see Options). Only
   those that the video really has are listed.
+  The list below the Info button sets the speed, from 0.25x to 2x. The sound keeps its pitch. It
+  stays for the next videos until you close TubeXPerience. Live videos always play at 1x. Faster
+  means more work: if a slow PC leaves out pictures, pick a lower resolution.
+  In the narrowest windows there is no room for the list, but the keys work.
   Videos made at 60 fps have no 30 fps version above 480p. They play at 480p unless
   you pick 720p60 or 1080p60 yourself, which is remembered too. With Avoid60fps=0
   in TubeXPerience.ini, 60 fps is used whenever it is the best fit.
-  The line under the controls shows the codec, size and bit rate of the video and
-  sound, and the views. The bit rates are what YouTube states for the
+  The right end of the status bar shows the codec, size and bit rate of the video
+  and sound, and the views. The bit rates are what YouTube states for the
   whole stream, not a live measurement.
   Esc          leave full screen, then close the panel, then back to the results
 
 Next to the video
-  Info, Similar videos and Comments open a panel on the right, also in full screen. Press
+  Info, Up next and Comments open a panel on the right, also in full screen. Press
   the button again, X or Esc to close it. The mouse wheel or Page Up and Page Down scroll it.
   Info shows the title, views, date, likes, channel (or channels) and full description. Click a time in
   the description to go there, the channel to open its page, or a link to open it.
@@ -221,14 +267,13 @@ Next to the video
   The buttons above it subscribe to the channel, copy the video's link, and add the video to
   Watch later or your playlists. If several channels made the video, Subscribe... shows them all.
   Those with a check mark are the ones you are subscribed to, and a click on one ends that.
-  Click a similar video to play it. More of them load as you scroll down.
+  Up next shows similar videos, or the rest of the playlist. See "What plays next" above.
   Comments start with the top ones, or press Newest first. Click "12 replies" to read
   the replies. A reply to another reply is shown below that one, if it starts with the name of
   the person it answers. YouTube does not say it for the others, so they stand below the comment.
   Emoji are shown in titles and comments. Ones newer than Unicode 16 are left out, and so are emoji in Arabic and Hebrew texts.
   Click the name or picture of someone who wrote a comment to open their channel. Back
   returns to the video, at the same place in it.
-  When a video ends while the panel is open, it stays open. Replay starts the video again.
 
 Live chat
   While a video is live, the Comments button is called Live chat and shows the chat as it goes on.
@@ -277,6 +322,7 @@ Likes and writing comments
   These need you to be signed in, and use the channel that you picked at the top right.
   Everybody can see your comments, so read them once more before you press the button.
   Press Like or Dislike again to take it back. The number on Like is the video's likes.
+  The button only changes once YouTube has confirmed it. Until then it shows dots.
   To like a comment, press Like below it. Press Liked to take it back.
   To answer someone, press Reply below the comment. You write in the box at the bottom.
   If YouTube refuses a comment, the reason is shown above the text and your text is kept.
@@ -301,7 +347,7 @@ If something goes wrong
 
 Building
   src/build.sh cross-compiles on Linux with MinGW-w64 GCC (Ubuntu package
-  g++-mingw-w64-i686). src/mbedtls holds the parts of mbed TLS 2.28.10 that are
+  g++-mingw-w64-i686). src/mbedtls holds the parts of mbed TLS 4.1.2 that are
   needed for secure connections, because Windows XP's own are too old for YouTube.
   Its license is in src/mbedtls/LICENSE.
   The emoji pictures are Google's Noto Emoji (Apache License 2.0,

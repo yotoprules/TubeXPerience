@@ -36,7 +36,9 @@ static void AskSponsors() {
     static const char hex[] = "0123456789abcdef";
     std::string id = ToUtf8(g_playId), prefix;
     unsigned char sum[32];
-    if (mbedtls_sha256_ret((const unsigned char*)id.data(), id.size(), sum, 0)) return;
+    Sha256* s = Sha256Start();
+    Sha256Add(s, id.data(), id.size());
+    if (!Sha256End(s, sum)) return;
     for (int i = 0; i < 2; i++) { prefix += hex[sum[i] >> 4]; prefix += hex[sum[i] & 15]; }
     g_sponsorTries++;
     g_sponsorsMissing = false;
@@ -188,10 +190,10 @@ static void SponsorAt(double now) {
         const Sponsor& s = g_sponsors[i];
         if (s.done || now >= s.to) continue;
         if (now >= s.from) { SkipSponsor((int)i, now); return; }
-        if (s.from - now > 1.3) return;
+        if (s.from - now > 1.3 * (g_speed > 1 ? g_speed : 1)) return;
         g_skipNext = (int)i;           // before the next answer, so a timer takes over
         g_skipSerial = g_playerSerial;
-        SetTimer(g_main, TIMER_SKIP, (UINT)((s.from - now) * 1000) + 1, NULL);
+        SetTimer(g_main, TIMER_SKIP, (UINT)((s.from - now) * 1000 / g_speed) + 1, NULL);
         return;
     }
 }

@@ -4,8 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "mbedtls/ssl.h"
-#include "mbedtls/entropy.h"
-#include "mbedtls/ctr_drbg.h"
+#include "crypto.h"
 #include "net.h"
 #include "roots.h"
 #include "roots-extras.h"
@@ -20,8 +19,6 @@ struct Connection {
 };
 
 struct Net {
-    mbedtls_entropy_context entropy;
-    mbedtls_ctr_drbg_context random;
     mbedtls_ssl_config config;
     mbedtls_x509_crt roots;
     mbedtls_x509_crt others;           // for EXTRA_HOSTS, read when the first of them is asked
@@ -42,25 +39,22 @@ static int Receive(void* p, unsigned char* b, size_t n) {
 Net* NetOpen() {
     // Google's servers take either cipher. ChaCha20 is the quicker one without AES hardware.
     static const int ciphers[] = {
+        MBEDTLS_TLS1_3_CHACHA20_POLY1305_SHA256, MBEDTLS_TLS1_3_AES_128_GCM_SHA256,
         MBEDTLS_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, MBEDTLS_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
         MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, 0 };
     WSADATA wd;
-    if (WSAStartup(MAKEWORD(2, 2), &wd)) return NULL;
+    if (WSAStartup(MAKEWORD(2, 2), &wd) || !CryptoStart()) return NULL;
     Net* n = new Net;
     for (int i = 0; i < CONNECTIONS; i++) n->c[i].sock = INVALID_SOCKET, n->c[i].used = 0;
-    mbedtls_entropy_init(&n->entropy);
-    mbedtls_ctr_drbg_init(&n->random);
     mbedtls_ssl_config_init(&n->config);
     mbedtls_x509_crt_init(&n->roots);
     mbedtls_x509_crt_init(&n->others);
     n->othersRead = false;
-    if (mbedtls_ctr_drbg_seed(&n->random, mbedtls_entropy_func, &n->entropy, NULL, 0) ||
-        mbedtls_x509_crt_parse(&n->roots, (const unsigned char*)ROOTS, sizeof ROOTS) ||
+    if (mbedtls_x509_crt_parse(&n->roots, (const unsigned char*)ROOTS, sizeof ROOTS) ||
         mbedtls_ssl_config_defaults(&n->config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
                                     MBEDTLS_SSL_PRESET_DEFAULT)) return NULL;
     mbedtls_ssl_conf_authmode(&n->config, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&n->config, &n->roots, NULL);
-    mbedtls_ssl_conf_rng(&n->config, mbedtls_ctr_drbg_random, &n->random);
     mbedtls_ssl_conf_ciphersuites(&n->config, ciphers);
     return n;
 }
@@ -77,8 +71,6 @@ void NetClose(Net* n) {
     mbedtls_ssl_config_free(&n->config);
     mbedtls_x509_crt_free(&n->roots);
     mbedtls_x509_crt_free(&n->others);
-    mbedtls_ctr_drbg_free(&n->random);
-    mbedtls_entropy_free(&n->entropy);
     delete n;
 }
 

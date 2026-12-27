@@ -9,17 +9,17 @@ enum Icon { ICON_HOME, ICON_SEARCH, ICON_SIGN_IN, ICON_SIGN_OUT, ICON_CANCEL, IC
             ICON_REPLAY, ICON_FULL, ICON_EXIT_FULL, ICON_LIKE, ICON_DISLIKE, ICON_SIMILAR, ICON_COMMENTS,
             ICON_NEWEST, ICON_SEND, ICON_ANSWER, ICON_SUBSCRIBE, ICON_SUBSCRIBED, ICON_CHANNEL, ICON_VIDEOS,
             ICON_OPTIONS, ICON_INFO, ICON_OK, ICON_SKIP, ICON_SHORTS, ICON_PLAYLISTS, ICON_LINK,
-            ICON_LIVE, ICON_PODCASTS, ICON_DOWNLOAD, ICON_HISTORY,
+            ICON_LIVE, ICON_PODCASTS, ICON_DOWNLOAD, ICON_HISTORY, ICON_SUBTITLES,
             ICON_COUNT };
 static const Px ICON_SIZE = { 16 };
 
 // The picture follows from what the button says, so it changes together with the text.
-// A number can follow, as in "Like 45K".
+// A number can follow, as in "Like 45K", or dots, as in "Like ...".
 static const struct { const wchar_t* text; Icon icon; } BUTTON_ICONS[] = {
     { L"Home", ICON_HOME }, { L"Search", ICON_SEARCH }, { L"Sign in", ICON_SIGN_IN }, { L"Sign out", ICON_SIGN_OUT },
     { L"Cancel", ICON_CANCEL }, { L"X", ICON_CANCEL }, { L"Back", ICON_BACK }, { L"Pause", ICON_PAUSE }, { L"Play", ICON_PLAY },
     { L"Replay", ICON_REPLAY }, { L"Full screen", ICON_FULL }, { L"Exit", ICON_EXIT_FULL }, { L"Like", ICON_LIKE },
-    { L"Dislike", ICON_DISLIKE }, { L"Similar videos", ICON_SIMILAR }, { L"Comments", ICON_COMMENTS },
+    { L"Dislike", ICON_DISLIKE }, { L"Comments", ICON_COMMENTS },
     { L"Live chat", ICON_COMMENTS }, { L"Send", ICON_SEND }, { L"Set up...", ICON_SIGN_IN }, { L"Open file...", ICON_LINK }, { L"Remove", ICON_CANCEL }, { L"Chat in browser", ICON_COMMENTS }, { L"All messages", ICON_SIMILAR },
     { L"Newest messages", ICON_NEWEST }, { L"Newest first", ICON_NEWEST }, { L"Comment", ICON_SEND }, { L"Sending...", ICON_SEND }, { L"Reply", ICON_ANSWER },
     { L"Subscribe", ICON_SUBSCRIBE }, { L"Subscribed", ICON_SUBSCRIBED }, { L"Unsubscribe", ICON_CANCEL },
@@ -30,7 +30,8 @@ static const struct { const wchar_t* text; Icon icon; } BUTTON_ICONS[] = {
     { L"Apply", ICON_OK }, { L"Close", ICON_CANCEL }, { L"Skip", ICON_SKIP }, { L"Shorts", ICON_SHORTS },
     { L"Playlists", ICON_PLAYLISTS }, { L"Links", ICON_LINK }, { L"Copy link", ICON_LINK }, { L"Copied", ICON_OK },
     { L"Subscribe...", ICON_SUBSCRIBE }, { L"Add to playlist", ICON_PLAYLISTS },
-    { L"Download", ICON_DOWNLOAD }, { L"Try again", ICON_REPLAY }, { L"Open folder", ICON_VIDEOS },
+    { L"Up next", ICON_SIMILAR }, { L"Next video", ICON_SKIP },
+    { L"Download", ICON_DOWNLOAD }, { L"Subtitles", ICON_SUBTITLES }, { L"Try again", ICON_REPLAY }, { L"Open folder", ICON_VIDEOS },
     { L"Live", ICON_LIVE }, { L"Podcasts", ICON_PODCASTS }, { L"Courses", ICON_PLAYLISTS }, { L"Releases", ICON_PLAYLISTS },
 };
 
@@ -49,7 +50,7 @@ static int IconOf(const Str& s) {
     for (size_t i = 0; i < sizeof BUTTON_ICONS / sizeof BUTTON_ICONS[0]; i++) {
         size_t n = lstrlenW(BUTTON_ICONS[i].text);
         if (s.compare(0, n, BUTTON_ICONS[i].text) != 0) continue;
-        if (s.size() == n || (s.size() > n + 1 && s[n] == L' ' && s[n + 1] >= L'0' && s[n + 1] <= L'9')) return BUTTON_ICONS[i].icon;
+        if (s.size() == n || (s.size() > n + 1 && s[n] == L' ' && ((s[n + 1] >= L'0' && s[n + 1] <= L'9') || s[n + 1] == L'.'))) return BUTTON_ICONS[i].icon;
     }
     return -1;
 }
@@ -100,7 +101,7 @@ static void DrawIconAt(HDC dc, int icon, int x, int y, bool grey) {
 static void DrawBox(HDC dc, const Dressed& b, RECT rc, bool off, bool focus) {
     int side = S(13), y = (rc.bottom - side) / 2;
     RECT box = { 0, y, side, y + side };
-    FillRect(dc, &rc, BrushOf(SHADE_FACE));
+    FillRect(dc, &rc, BrushOf(GetParent(b.window) == g_side ? SHADE_PAGE : SHADE_FACE));
     FillRect(dc, &box, BrushOf(off ? SHADE_FACE : b.checked ? SHADE_DOWN : b.hot ? SHADE_HOT : SHADE_FIELD));
     FrameRect(dc, &box, BrushOf(off ? SHADE_LINE : b.checked || b.hot ? SHADE_MARK : SHADE_THUMB));
     if (b.checked) {
