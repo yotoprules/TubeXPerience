@@ -986,6 +986,8 @@ static void OnPlayerLine(const std::string& raw) {
         return;
     }
     if (raw.compare(0, 4, "ANS_") == 0 || raw.compare(0, 11, "Cache fill:") == 0) return;
+    // Of the sound of live videos it says this for every block, about 40 times a second. The sound is right.
+    if (raw.compare(0, 5, "[aac ") == 0) return;
     if (raw == "MPV_IDLE" || raw == "MPV_RUNS") { g_idle = raw == "MPV_IDLE"; NotStuck(); return; }
     if (raw == "MPV_SILENT") { Log(L"mpv does not answer"); MpvGaveUp(true); return; }
     if (g_mpv && !MpvNews(s)) return;
