@@ -178,6 +178,7 @@ static Result Exchange(Connection* c, const std::string& request, std::string* b
     std::string length = Header(head, "content-length"), range = Header(head, "content-range");
     answer->status = status;
     answer->total = range.find('/') == std::string::npos ? 0 : _atoi64(range.c_str() + range.find('/') + 1);
+    answer->newest = atoi(Header(head, "x-head-seqnum").c_str());
     size_t to = head.find("\r\nlocation:");
     if (status >= 301 && status <= 308 && to != std::string::npos) {
         to = plain.find_first_not_of(' ', to + 11);

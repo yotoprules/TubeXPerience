@@ -67,7 +67,7 @@ static bool Current(int turn) {
 
 // Asks for url, also at another place if the server says so. *status is 0 when all went well.
 static bool Get(Net* n, std::string url, const std::string& headers, bool (*sink)(void*, int, size_t, const char*, size_t),
-                void* context, int* status, long long* total = NULL) {
+                void* context, int* status, long long* total = NULL, int* newest = NULL) {
     for (int hops = 0; hops < 4; hops++) {
         size_t slash = url.find('/', 8);
         if (url.compare(0, 8, "https://") != 0 || slash == std::string::npos) { *status = -1; return false; }
@@ -77,6 +77,7 @@ static bool Get(Net* n, std::string url, const std::string& headers, bool (*sink
         a.context = context;
         bool ok = NetGet(n, url.substr(8, slash - 8), url.substr(slash), headers, "", &body, &error, &a);
         *status = ok ? 0 : a.status ? a.status : -1;
+        if (newest) *newest = a.newest;
         if (ok) { if (total) *total = a.total; return true; }
         if (a.location.empty()) return false;
         url = a.location;
@@ -163,7 +164,7 @@ static void Refuse(SOCKET s) {
 
 // ---------------------------------------------------------------- video
 
-enum { AHEAD = 2, FETCHERS = 2, FILM_PART = 10 << 20 };
+enum { AHEAD = 2, FETCHERS = 2, FILM_PART = 10 << 20, LIVE_BEHIND = 3, LIVE_PATIENCE_MS = 20000 };
 
 struct Part { int index; size_t length /* 0: unknown */; std::string data; bool busy, done, failed; };   // about 5 seconds of video
 static int g_videoTurn;                        // grows with every new video
@@ -177,6 +178,8 @@ static bool g_mended;                          // this video's pieces need MendP
 static bool g_described;                       // the log has a line about them
 static std::string g_filmUrl;                  // the video if it is one file
 static long long g_filmTotal;                  // its length, 0 if not known yet
+static std::string g_liveSoundUrl;             // of a live video in pieces, whose picture is g_filmUrl
+static int g_liveFirst;                        // the piece that both begin with, 0 if not known yet
 static HWND g_filmWindow;
 static UINT g_filmMsg;                         // 0 after it was posted
 static int g_filmSerial;
@@ -340,6 +343,7 @@ void RelayStopVideo() {
     g_videoTurn++;
     g_listState = -1;
     g_filmUrl.clear();
+    g_liveSoundUrl.clear();
     g_list.clear();
     g_pieces.clear();
     DropPieces(true);
@@ -375,6 +379,22 @@ std::string RelayFilm(const std::string& url, HWND window, UINT msg, int serial)
     int turn = g_videoTurn;
     LeaveCriticalSection(&g_lock);
     return g_base + "film/" + Number(turn) + (url.find("webm") != std::string::npos ? ".webm" : ".mp4");
+}
+
+std::string RelayLive(const std::string& video, const std::string& audio, std::string* sound, HWND window, UINT msg, int serial) {
+    RelayStopVideo();
+    if (g_base.empty()) return "";
+    EnterCriticalSection(&g_lock);
+    g_filmUrl = video;
+    g_liveSoundUrl = audio;
+    g_liveFirst = 0;
+    g_filmWindow = window;
+    g_filmMsg = msg;
+    g_filmSerial = serial;
+    int turn = g_videoTurn;
+    LeaveCriticalSection(&g_lock);
+    *sound = g_base + "livesound/" + Number(turn);
+    return g_base + "live/" + Number(turn);
 }
 
 bool RelayPieceAt(double at, double* from, double* to) {
@@ -730,6 +750,81 @@ static bool ServeFilm(SOCKET s, int turn, bool ranged, long long at) {
     return true;
 }
 
+// The number of the piece that a live video begins with. Picture and sound must begin with the same one, so
+// whichever comes first finds it for both.
+static int FirstLivePiece(Net* n, int turn, const std::string& audio, int* status) {
+    static volatile LONG asking;
+    while (InterlockedExchange(&asking, 1)) Sleep(20);
+    EnterCriticalSection(&g_lock);
+    int first = turn == g_videoTurn ? g_liveFirst : -1;
+    LeaveCriticalSection(&g_lock);
+    for (int i = 0; !first && i < 4 && CurrentVideo(turn); i++) {
+        std::string some;
+        int newest = 0;
+        if (i) Sleep(500);
+        Get(n, audio, "", Keep, &some, status, NULL, &newest);
+        if (newest <= LIVE_BEHIND) continue;
+        first = newest - LIVE_BEHIND;
+        EnterCriticalSection(&g_lock);
+        if (turn == g_videoTurn) g_liveFirst = first;
+        LeaveCriticalSection(&g_lock);
+        Note("Live video from piece " + Number(first) + " on");
+    }
+    InterlockedExchange(&asking, 0);
+    return first;
+}
+
+// Hands on the pieces of a live video as one endless file. Each is a complete file of its own, about five
+// seconds long. YouTube answers a request for the next one when that is there.
+static void ServeLive(SOCKET s, int turn, bool sound) {
+    EnterCriticalSection(&g_lock);
+    std::string url = turn != g_videoTurn ? std::string() : sound ? g_liveSoundUrl : g_filmUrl, audio = g_liveSoundUrl;
+    LeaveCriticalSection(&g_lock);
+    Net* n = url.empty() || audio.empty() ? NULL : TakeNet();
+    if (!n) { Refuse(s); return; }
+    int status = 0, at = FirstLivePiece(n, turn, audio, &status), tries = 0;
+    bool webm = url.find("webm") != std::string::npos, over = false, begun = false;
+    DWORD since = GetTickCount();
+    std::string head = std::string("HTTP/1.1 200 OK\r\nContent-Type: ") + (sound ? "audio/" : "video/") + (webm ? "webm" : "mp4") +
+        "\r\nConnection: close\r\n\r\n";
+    while (at > 0 && !over && CurrentVideo(turn) && !HungUp(s)) {
+        std::string piece;
+        int newest = 0;
+        bool ok = Get(n, url + "&sq=" + Number(at), "", Keep, &piece, &status, NULL, &newest);
+        if (ok && !piece.empty()) {
+            if (tries) Note("Piece " + Number(at) + (sound ? " of the sound" : " of the picture") + " came after " + Number(tries) + " tries");
+            // After the first one, only the pictures themselves, or mpv takes the rest for damage.
+            size_t from = webm && begun ? piece.find("\x1F\x43\xB6\x75") : 0;
+            if (from == std::string::npos) from = 0;
+            if (!begun && !SendAll(s, head.data(), head.size())) break;
+            if (!SendAll(s, piece.data() + from, piece.size() - from)) break;
+            begun = true;
+            at++;
+            tries = 0;
+            since = GetTickCount();
+            continue;
+        }
+        if (!tries++) Note("Piece " + Number(at) + (sound ? " of the sound" : " of the picture") + " did not come (" + Number(status) + "), trying again");
+        if (status == 403 && tries >= 3) break;                        // the link has expired
+        if (GetTickCount() - since > LIVE_PATIENCE_MS) {
+            if (newest <= at) { over = begun; break; }                 // nothing new is made
+            at++;                                                      // this one is lost
+            tries = 0;
+            since = GetTickCount();
+        }
+        Sleep(500);
+    }
+    ReturnNet(n);
+    if (!over && CurrentVideo(turn) && !HungUp(s)) {
+        EnterCriticalSection(&g_lock);
+        if (turn == g_videoTurn && g_filmMsg) { PostMessageW(g_filmWindow, g_filmMsg, g_filmSerial, status ? status : -1); g_filmMsg = 0; }
+        LeaveCriticalSection(&g_lock);
+        while (begun && CurrentVideo(turn) && !HungUp(s)) Sleep(200);  // so that mpv does not think that it is over
+    }
+    if (!begun) Refuse(s);
+    if (over) Note("The live video is over");
+}
+
 static DWORD WINAPI ServeThread(void* p) {
     SOCKET s = (SOCKET)(UINT_PTR)p;
     std::string in;
@@ -749,6 +844,13 @@ static DWORD WINAPI ServeThread(void* p) {
             return 0;
         }
         ServeList(s, turn);
+        shutdown(s, SD_SEND);
+        closesocket(s);
+        return 0;
+    }
+    if (in.find("get /live/") == 0 || in.find("get /livesound/") == 0) {
+        bool sound = in.find("get /livesound/") == 0;
+        ServeLive(s, atoi(in.c_str() + (sound ? 15 : 10)), sound);
         shutdown(s, SD_SEND);
         closesocket(s);
         return 0;

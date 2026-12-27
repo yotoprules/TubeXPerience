@@ -15,6 +15,8 @@ std::string RelayVideo(const std::string& url);
 // The same for a video that is one large file. If YouTube keeps refusing it, msg is posted to window once, with
 // serial as wParam and the error number as lParam (-1 if there was no answer).
 std::string RelayFilm(const std::string& url, HWND window, UINT msg, int serial);
+// The same for a live video whose picture and sound come as numbered pieces. The address of the sound goes to *sound.
+std::string RelayLive(const std::string& video, const std::string& audio, std::string* sound, HWND window, UINT msg, int serial);
 void RelayStopVideo();
 // The piece of the video that has the second at in it: from when until when. False if that is not known.
 bool RelayPieceAt(double at, double* from, double* to);

@@ -110,6 +110,7 @@ static Str g_picked;                    // the resolution picked for this video 
 static int g_stream;                    // the one that is playing
 static std::vector<Sound> g_sounds;     // what it offers for sound
 static int g_sound;                     // the one that is playing, -1 for none
+static Str g_liveSound;                 // the link to it, if the picture can come in pieces
 static Str g_relay;                     // the address where MPlayer gets sound through us
 static int g_soundSerial;
 static bool g_relayed;                  // the current sound goes through there
@@ -570,17 +571,17 @@ static bool WarmYtDlp(bool ask) {
     int n = _wtoi(Ini(L"Search", L"Results", L"20").c_str());
     if (n < 1 || n > 100) n = 20;
     Str f;
-    for (int i = 0; i < FORMAT_COUNT; i++) f += Str(L"bv[format_id^=") + FORMATS[i].id + L"],";
-    f += AudioFormats() + L",b[height<=480]";
+    for (int i = 0; i < FORMAT_COUNT; i++) f += Str(L"bv[format_id^=") + FORMATS[i].id + (FORMATS[i].codec == L'h' ? L"]," : L"][protocol=https],");
+    f += AudioFormats() + L",ba[format_id=140][protocol=https],b[height<=480]";
     // Every format of a video is printed on a line of its own, then DONE. A search prints
     // its results the same way, then LIST.
     // Without --simulate, yt-dlp would download it all after answering.
     Str cmd = Quote(exe) + L" --ignore-config --no-warnings --encoding utf-8 "
-        L"--extractor-args \"youtube:player_client=visionos\" --flat-playlist --no-playlist --simulate -I 1:" + Num(n) +
+        L"--extractor-args \"youtube:player_client=visionos;formats=incomplete\" --flat-playlist --no-playlist --simulate -I 1:" + Num(n) +
         L" -f " + Quote(f) +
         L" --print \"@@%(id)s\t%(duration|0)d\t%(live_status|)s\t%(channel,uploader|)s\t%(title)s\t%(format_id|)s\t%(url|)s\t"
         L"%(vcodec|)s\t%(acodec|)s\t%(width|0)s\t%(height|0)s\t%(fps|0)s\t%(tbr,abr|0)s\t%(asr|0)s\t%(audio_channels|0)s\t"
-        L"%(view_count|)s\t%(like_count|)s\""
+        L"%(view_count|)s\t%(like_count|)s\t%(protocol|)s\""
         L" --print \"after_video:@@DONE\" --print \"playlist:@@LIST\" -a -";
     HANDLE out;
     DWORD err;
@@ -755,6 +756,7 @@ static void ShowInfo() {
 }
 
 static void StartPlayer(int from) {
+    if (g_live) from = 0;              // it begins where it is now
     // mpv where it can run. MPlayer stands in for it if that is all there is.
     Str exe = MpvToUse();
     bool mpv = !exe.empty() || (MpvPossible() && !g_mpvFailed && ToolHere(L"MPlayer", MPlayerGuesses()).empty());
@@ -798,7 +800,11 @@ static void StartPlayer(int from) {
     Str sound = g_relayed ? g_relay : g_sound >= 0 ? g_sounds[g_sound].url : Str();
     // Of a live video only the next seconds exist, so MPlayer follows that by itself.
     Str video = st.url;
-    if (st.codec != L'h') video = FromUtf8(RelayFilm(ToUtf8(st.url), g_main, WM_FILM_REFUSED, ++g_filmSerial));
+    if (st.codec != L'h' && g_live) {
+        std::string pieces;
+        video = FromUtf8(RelayLive(ToUtf8(st.url), ToUtf8(g_liveSound), &pieces, g_main, WM_FILM_REFUSED, ++g_filmSerial));
+        sound = FromUtf8(pieces);
+    } else if (st.codec != L'h') video = FromUtf8(RelayFilm(ToUtf8(st.url), g_main, WM_FILM_REFUSED, ++g_filmSerial));
     else if (st.height && !g_live && !g_relay.empty()) video = FromUtf8(RelayVideo(ToUtf8(st.url)));
     if (g_mpv) {
         cmd = Quote(exe) + L" " + MpvOptions() + L" --wid=" + Num((int)(INT_PTR)g_video) +
@@ -835,7 +841,7 @@ static void ChangeQuality() {
         WritePrivateProfileStringW(L"Playback", L"Resolution", g_picked.c_str(), g_ini.c_str());
     EnablePlayerControls(false);
     SetWindowTextW(g_pause, L"Pause");
-    StartPlayer(g_live ? 0 : g_pos);
+    StartPlayer(g_pos);
 }
 
 static void TogglePause() {
@@ -937,7 +943,7 @@ static void OnPlayerLine(const std::string& raw) {
         if (!g_shrink && g_streams[g_stream].width > 1280) {
             g_shrink = true;
             Log(L"The graphics card refused this size, trying again with a smaller picture");
-            StartPlayer(g_live ? 0 : g_pos);
+            StartPlayer(g_pos);
             return;
         }
     }
@@ -1032,6 +1038,7 @@ static void Play(const Str& id, const Str& title) {
     g_playTitle = NoEmoji(title);
     g_length = 0;
     g_live = false;
+    g_liveSound.clear();
     if (!LookUp()) return;
     ShowInfo();
     SetWindowTextW(g_pause, L"Pause");
@@ -2017,6 +2024,11 @@ static void AddStream(const std::vector<Str>& r) {
     Str audio = r[8].empty() || r[8] == L"none" ? Str(n == L"251" ? L"Opus" : L"AAC") : AudioCodec(r[8]);
     if (hz) audio += L", " + Num(hz / 1000) + (hz % 1000 ? L"." + Num(hz % 1000 / 100) : Str()) + L" kHz";
     if (channels) audio += channels == 1 ? L" mono" : channels == 2 ? L" stereo" : L", " + Num(channels) + L" channels";
+    bool https = r.size() > 17 && r[17] == L"https";
+    if (n == L"140") {            // goes with VP9 and AV1 of a live video, see RelayLive
+        if (g_live && https) g_liveSound = r[6];
+        return;
+    }
     if (n == L"251" || n == L"234" || n == L"233") {
         Sound s = { _wtoi(n.c_str()), r[6], audio + rate };
         g_sounds.push_back(s);
@@ -2035,6 +2047,8 @@ static void AddStream(const std::vector<Str>& r) {
         st.name = Num(st.height) + (st.fps > 30 ? L"p60" : L"p");
     }
     if (st.height == 0 && !g_offered.empty()) return;
+    // yt-dlp lists what a live video that is over was made of, but that can no longer be played this way.
+    if (st.codec != L'h' && r[2] == L"post_live") return;
     st.info = VideoCodec(r[7]);
     if (st.width) st.info += L", " + r[9] + L"x" + r[10];
     if (_wtoi(r[11].c_str())) st.info += L", " + Num((int)(wcstod(r[11].c_str(), NULL) + 0.5)) + L" fps";
@@ -2059,7 +2073,7 @@ static void ChooseStreams() {
     for (int pass = 0; pass < 2 && g_streams.empty(); pass++) for (size_t i = 0; i < g_offered.size(); i++) {
         const Stream& s = g_offered[i];
         int rank = CodecRank(s.codec);
-        if (s.codec != L'h' && (!films || (!rank && !pass))) continue;
+        if (s.codec != L'h' && (!films || (g_live && g_liveSound.empty()) || (!rank && !pass))) continue;
         size_t at = 0;
         while (at < g_streams.size() && (g_streams[at].height < s.height || (g_streams[at].height == s.height && g_streams[at].fps < s.fps))) at++;
         if (at < g_streams.size() && g_streams[at].name == s.name) { if (rank > CodecRank(g_streams[at].codec)) g_streams[at] = s; }
@@ -2107,7 +2121,7 @@ static void PickSound() {
     if (g_sound == none && !g_sounds.empty()) g_sound = 0;
     ShowInfo();
     // Opus is one large file, AAC comes in pieces already.
-    if (g_sound == none || g_sounds[g_sound].format != 251 || g_relay.empty()) { StartPlayer(g_live ? 0 : g_resume); return; }
+    if (g_sound == none || g_sounds[g_sound].format != 251 || g_relay.empty()) { StartPlayer(g_resume); return; }
     g_soundSerial++;
     g_busySince = GetTickCount();
     g_busyText = L"Waiting for YouTube to release the sound";
@@ -2171,7 +2185,7 @@ static void OnSoundReady(int status) {
     if (!status) {
         Log(L"The sound was ready after " + Since(g_busySince));
         g_relayed = true;
-        StartPlayer(g_live ? 0 : g_resume);
+        StartPlayer(g_resume);
         return;
     }
     Log(L"YouTube did not give the sound: " + Num(status));
