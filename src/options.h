@@ -61,7 +61,7 @@ static const Option OPTIONS[] = {
     { NULL, NULL, NULL, L"Window", NULL },
     { L"Window", L"Theme", L"auto", L"Colors:", THEMES },
     { L"Window", L"SmoothScrolling", L"0", L"Smooth scrolling", NULL },
-    { L"Window", L"Animations", L"0", L"Slide the full screen controls and the side panel in and out", NULL },
+    { L"Window", L"Slide", L"1", L"Slide the full screen controls and the side panel in and out", NULL },
     { L"Window", L"NavigationSound", L"1", L"Play the Windows \"Start Navigation\" sound", NULL },
     { L"Window", L"SearchSuggestions", L"1", L"Suggest searches while I type", NULL },
     { NULL, NULL, NULL, L"Subtitles", NULL },
@@ -182,7 +182,7 @@ static void ReadOptions() {
     g_resumeOn = OptionOn(L"Resume");
     g_historyOn = OptionOn(L"YouTubeHistory");
     g_smooth = OptionOn(L"SmoothScrolling");
-    g_animate = OptionOn(L"Animations");
+    g_animate = OptionOn(L"Slide");
     g_navSound = OptionOn(L"NavigationSound");
     g_suggest = OptionOn(L"SearchSuggestions");
 }

@@ -352,12 +352,20 @@ static void PaintStatus(HWND h, HDC dc, RECT rc) {
     FillRect(dc, &rc, BrushOf(SHADE_FACE));
     RECT line = { 0, 0, rc.right, 1 };
     FillRect(dc, &line, BrushOf(SHADE_BUTTON));
-    std::vector<wchar_t> s(LOWORD(SendMessageW(h, SB_GETTEXTLENGTHW, 0, 0)) + 1);
-    SendMessageW(h, SB_GETTEXTW, 0, (LPARAM)&s[0]);
     bool grip = (GetWindowLongW(h, GWL_STYLE) & SBARS_SIZEGRIP) && !IsZoomed(GetParent(h));
-    RECT r = { S(4), 1, rc.right - (grip ? S(18) : S(4)), rc.bottom };
     SetTextColor(dc, ColorOf(SHADE_TEXT));
-    DrawTextW(dc, &s[0], -1, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+    int parts = (int)SendMessageW(h, SB_GETPARTS, 0, 0);
+    for (int i = 0; i < parts; i++) {
+        std::vector<wchar_t> s(LOWORD(SendMessageW(h, SB_GETTEXTLENGTHW, i, 0)) + 1);
+        SendMessageW(h, SB_GETTEXTW, i, (LPARAM)&s[0]);
+        RECT r;
+        SendMessageW(h, SB_GETRECT, i, (LPARAM)&r);
+        r.left += S(4);
+        r.right -= i == parts - 1 && grip ? S(18) : S(4);
+        const wchar_t* text = &s[0];
+        while (*text == L'\t') text++;           // at the right, see SplitStatus
+        DrawTextW(dc, text, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS | (text > &s[0] ? DT_RIGHT : DT_LEFT));
+    }
     for (int i = 0; grip && i < 3; i++) for (int k = 0; k <= i; k++) {
         int x = rc.right - S(4) * (k + 1), y = rc.bottom - S(4) * (3 - i);
         RECT dot = { x, y, x + S(2), y + S(2) };

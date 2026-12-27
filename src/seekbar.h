@@ -170,6 +170,29 @@ static void SeekBarNewVideo() {
 
 // ---------------------------------------------------------------- the mouse
 
+// A small window of our own. A tooltip of Windows is suspected of crashing the first test build of 0.20 on XP.
+static LRESULT CALLBACK SeekTipProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_NCHITTEST) return HTTRANSPARENT;
+    if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (m == WM_ERASEBKGND) return 1;
+    if (m == WM_SETTEXT) InvalidateRect(h, NULL, FALSE);
+    if (m != WM_PAINT) return DefWindowProcW(h, m, wp, lp);
+    PAINTSTRUCT ps;
+    RECT rc;
+    HDC dc = BeginPaint(h, &ps);
+    GetClientRect(h, &rc);
+    FillRect(dc, &rc, g_dark ? BrushOf(SHADE_FIELD) : GetSysColorBrush(COLOR_INFOBK));
+    FrameRect(dc, &rc, BrushOf(SHADE_LINE));
+    HGDIOBJ old = SelectObject(dc, g_font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, g_dark ? ColorOf(SHADE_TEXT) : GetSysColor(COLOR_INFOTEXT));
+    Str s = WindowText(h);
+    DrawTextW(dc, s.c_str(), (int)s.size(), &rc, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+    SelectObject(dc, old);
+    EndPaint(h, &ps);
+    return 0;
+}
+
 // Shows what is under the mouse, above the line. While the thumb is being dragged, where that is.
 static void ShowSeekTip(HWND h, int x) {
     SeekPlace p = FindSeek(h);
@@ -178,40 +201,24 @@ static void ShowSeekTip(HWND h, int x) {
     Str name = ChapterAt(at), text = Clock(at);
     if (name.size() > 80) name = name.substr(0, 78) + L"...";
     if (!name.empty()) text += L"  " + name;
-    TOOLINFOW ti;
-    ZeroMemory(&ti, sizeof ti);
-    ti.cbSize = TTTOOLINFOW_V2_SIZE;
-    ti.uFlags = TTF_TRACK | TTF_ABSOLUTE | TTF_TRANSPARENT;
-    ti.hwnd = g_main;
-    ti.uId = 1;
-    ti.lpszText = &text[0];
-    bool fresh = !g_seekTip;
-    if (fresh) {
-        g_seekTip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, L"", WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, 0, 0, 0, 0, g_main, NULL, g_inst, NULL);
-        if (!g_seekTip) return;
-        SendMessageW(g_seekTip, WM_SETFONT, (WPARAM)g_font, FALSE);
-        if (g_dark) {                  // only without Windows' own look does it take colors
-            SetWindowTheme(g_seekTip, L"", L"");
-            SendMessageW(g_seekTip, TTM_SETTIPBKCOLOR, ColorOf(SHADE_FIELD), 0);
-            SendMessageW(g_seekTip, TTM_SETTIPTEXTCOLOR, ColorOf(SHADE_TEXT), 0);
-        }
-        SendMessageW(g_seekTip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
-    } else SendMessageW(g_seekTip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&ti);
-    DWORD size = (DWORD)SendMessageW(g_seekTip, TTM_GETBUBBLESIZE, 0, (LPARAM)&ti);
+    if (!g_seekTip) g_seekTip = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"TxpSeekTip", L"", WS_POPUP, 0, 0, 1, 1, g_main, NULL, g_inst, NULL);
+    if (!g_seekTip) return;
+    if (WindowText(g_seekTip) != text) SetWindowTextW(g_seekTip, text.c_str());
+    HDC dc = GetDC(g_seekTip);
+    HGDIOBJ old = SelectObject(dc, g_font);
+    SIZE size;
+    GetTextExtentPoint32W(dc, text.c_str(), (int)text.size(), &size);
+    SelectObject(dc, old);
+    ReleaseDC(g_seekTip, dc);
     RECT w;
     GetWindowRect(h, &w);
     MONITORINFO mi;
     mi.cbSize = sizeof mi;
     GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
-    int wide = LOWORD(size), left = w.left + (g_dragging ? (p.thumb.left + p.thumb.right) / 2 : x) - wide / 2;
+    int wide = size.cx + S(10), high = size.cy + S(6), left = w.left + (g_dragging ? (p.thumb.left + p.thumb.right) / 2 : x) - wide / 2;
     if (left > mi.rcMonitor.right - wide) left = mi.rcMonitor.right - wide;
     if (left < mi.rcMonitor.left) left = mi.rcMonitor.left;
-    int top = w.top - HIWORD(size) - S(4);
-    SendMessageW(g_seekTip, TTM_TRACKPOSITION, 0, MAKELPARAM(left, top));
-    if (fresh) SendMessageW(g_seekTip, TTM_TRACKACTIVATE, TRUE, (LPARAM)&ti);
-    RECT is;                           // it may be a little higher than it said
-    GetWindowRect(g_seekTip, &is);
-    if (is.bottom > w.top) SendMessageW(g_seekTip, TTM_TRACKPOSITION, 0, MAKELPARAM(left, top - (is.bottom - w.top) - S(2)));
+    SetWindowPos(g_seekTip, HWND_TOPMOST, left, w.top - high - S(4), wide, high, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
 }
 
 static void SeekHot(HWND h, bool on) {

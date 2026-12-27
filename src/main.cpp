@@ -44,7 +44,7 @@ template class basic_string<wchar_t>;
 }
 
 enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
-       IDC_SEEK, IDC_TIME, IDC_VOLUME, IDC_FULL, IDC_QUALITY, IDC_HOME, IDC_INFO,
+       IDC_SEEK, IDC_TIME, IDC_VOLUME, IDC_FULL, IDC_QUALITY, IDC_HOME,
        IDC_ACCOUNT, IDC_SIGNIN, IDC_CODE, IDC_LIKE, IDC_DISLIKE, IDC_SIMILAR, IDC_COMMENTS,
        IDC_SIDECLOSE, IDC_SORT, IDC_WRITE, IDC_SEND, IDC_NOREPLY,
        IDC_CHAT_WRITE, IDC_CHAT_SEND, IDC_CHAT_ALL, IDC_CHAT_NEW,
@@ -103,7 +103,7 @@ static HINSTANCE g_inst;
 // With more than that, a larger one is fetched, see SizedUrl.
 static const Px THUMB_W = { 320 }, THUMB_H = { 180 }, AVATAR = { 36 }, GAP = { 8 };
 static const Px BAR_HEIGHT = { 66 }, SIDE_WIDTH = { 360 }, PHOTO = { 28 };       // PHOTO: of the account
-static HWND g_main, g_home, g_query, g_search, g_list, g_video, g_status, g_info;
+static HWND g_main, g_home, g_query, g_search, g_list, g_video, g_status;
 static HWND g_account, g_signButton, g_codeView;
 static HWND g_quality, g_bar, g_back, g_pause, g_seek, g_time, g_volume, g_full;
 static HWND g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton, g_nextButton;      // see side.h for all of these
@@ -269,6 +269,8 @@ static void Log(Str s) {
     WriteFile(f, line.data(), (DWORD)line.size(), &n, NULL);
     CloseHandle(f);
 }
+
+#include "crash.h"
 
 static Str Since(DWORD start) {
     DWORD t = (GetTickCount() - start) / 100;
@@ -819,12 +821,41 @@ static void BackToResults(const Str& status) {
     WarmYtDlp(false);
 }
 
+// The right end of the status bar says what is playing. What is said at the left keeps at least a third of the bar.
+static Str g_playingInfo;
+static void SplitStatus() {
+    static Str shown;
+    static int leftWas = -1;
+    Str s = g_playerView ? g_playingInfo : Str();
+    RECT rc;
+    GetClientRect(g_status, &rc);
+    HDC dc = GetDC(g_status);
+    HGDIOBJ old = SelectObject(dc, (HFONT)SendMessageW(g_status, WM_GETFONT, 0, 0));
+    SIZE size;
+    GetTextExtentPoint32W(dc, s.c_str(), (int)s.size(), &size);
+    SelectObject(dc, old);
+    ReleaseDC(g_status, dc);
+    int left = rc.right - size.cx - S(32);         // with room for the corner that changes the size of the window
+    if (left < rc.right / 3) left = rc.right / 3;
+    if (s.empty()) left = -1;
+    if (left != leftWas) {
+        int ends[2] = { left, -1 };
+        SendMessageW(g_status, SB_SETPARTS, s.empty() ? 1 : 2, (LPARAM)ends);
+    }
+    // Two tabs in front move a text to the right.
+    if (!s.empty() && (s != shown || leftWas < 0)) SendMessageW(g_status, SB_SETTEXTW, 1, (LPARAM)(L"\t\t" + s).c_str());
+    shown = s;
+    leftWas = left;
+}
+
 static void ShowInfo() {
     Str s = g_streams.empty() ? Str() : g_streams[g_stream].info;
     if (!g_hardware.empty() && !s.empty()) s += L", decoded by the graphics card";
     if (g_sound >= 0 && !g_streams.empty() && g_streams[g_stream].height && g_streams[g_stream].sound.empty()) s += L"   |   " + g_sounds[g_sound].info;
     if (!g_views.empty()) s += L"   |   " + g_views;
-    SetWindowTextW(g_info, s.c_str());
+    if (s == g_playingInfo) return;
+    g_playingInfo = s;
+    SplitStatus();
 }
 
 static void StartPlayer(int from) {
@@ -2600,7 +2631,7 @@ static void OnYtDlpExit() {
 // In full screen the controls sit in g_bar, a window of its own above the video, because
 // MPlayer paints over anything that shares a window with it.
 static void HoldControls(HWND parent) {
-    HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full, g_info,
+    HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full,
                  g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
     if (GetParent(c[0]) == parent) return;
     for (size_t i = 0; i < sizeof c / sizeof *c; i++) SetParent(c[i], parent);
@@ -2618,6 +2649,7 @@ static void Layout() {
     int sh = rs.bottom - rs.top;
     if (bars) h -= sh;
     ShowWindow(g_status, bars ? SW_SHOW : SW_HIDE);
+    SplitStatus();
 
     int search = g_playerView ? SW_HIDE : SW_SHOW, play = g_playerView ? SW_SHOW : SW_HIDE;
     MoveWindow(g_home, T(8), S(8), T(70), S(24), TRUE);
@@ -2676,10 +2708,9 @@ static void Layout() {
     MoveWindow(g_downloadButton, T(378) + more, y + S(31), T(92), S(24), TRUE);
     MoveWindow(g_subButton, T(472) + more, y + S(31), T(88), S(24), TRUE);
     MoveWindow(g_nextButton, T(562) + more, y + S(31), T(94), S(24), TRUE);
-    int end = LayoutSpeed(T(660) + more, w, y + S(31));
-    MoveWindow(g_info, T(666) + more, y + S(36) - (High(16) - S(16)) / 2, end - T(666) - more, High(16), TRUE);
+    LayoutSpeed(T(660) + more, w, y + S(31));
     ShowWindow(g_video, play);
-    HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full, g_info,
+    HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full,
                  g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
     for (size_t i = 0; i < sizeof c / sizeof *c; i++) ShowWindow(c[i], play);
     ShowWindow(g_side, side ? SW_SHOW : SW_HIDE);
@@ -2911,7 +2942,6 @@ static void CreateControls() {
     SendMessageW(g_volume, TBM_SETPOS, TRUE, _wtoi(Ini(L"Playback", L"Volume", L"80").c_str()));
     g_full = Child(L"BUTTON", L"Full screen", WS_TABSTOP, IDC_FULL);
     CreateSpeed();
-    g_info = Child(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS | SS_NOPREFIX, IDC_INFO);
     CreateSide();
     g_subButton = Child(L"BUTTON", L"Subtitles", WS_TABSTOP | WS_DISABLED, IDC_SUBTITLES);
     DressButtons(g_main);
@@ -3197,6 +3227,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     g_dir.erase(g_dir.find_last_of(L'\\') + 1);
     g_ini = g_dir + L"TubeXPerience.ini";
     StartLog();
+    WatchForCrashes();
 
     INITCOMMONCONTROLSEX ic = { sizeof ic, ICC_BAR_CLASSES | ICC_PROGRESS_CLASS | ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&ic);
@@ -3211,6 +3242,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     RegisterClassW(&wc);
     wc.lpfnWndProc = SubsProc;
     wc.lpszClassName = L"TxpSubs";
+    RegisterClassW(&wc);
+    wc.lpfnWndProc = SeekTipProc;
+    wc.lpszClassName = L"TxpSeekTip";
     RegisterClassW(&wc);
     wc.lpfnWndProc = GridProc;
     wc.lpszClassName = L"TxpGrid";

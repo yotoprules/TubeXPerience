@@ -160,7 +160,7 @@ Options
     boxes then keep the colors of Windows.
   - Smooth scrolling, off at first. It follows the refresh rate of the monitor. While MPlayer plays a
     video it takes longer steps, to leave the processor to MPlayer.
-  - Slide the full screen controls and the side panel in and out, off at first.
+  - Slide the full screen controls and the side panel in and out, on at first.
   - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
     It is the one set for Windows Explorer in Sounds and Audio Devices.
   - Suggest searches while you type, on at first.
@@ -246,8 +246,8 @@ Keys while playing
   Videos made at 60 fps have no 30 fps version above 480p. They play at 480p unless
   you pick 720p60 or 1080p60 yourself, which is remembered too. With Avoid60fps=0
   in TubeXPerience.ini, 60 fps is used whenever it is the best fit.
-  The line under the controls shows the codec, size and bit rate of the video and
-  sound, and the views. The bit rates are what YouTube states for the
+  The right end of the status bar shows the codec, size and bit rate of the video
+  and sound, and the views. The bit rates are what YouTube states for the
   whole stream, not a live measurement.
   Esc          leave full screen, then close the panel, then back to the results
 
