@@ -16,6 +16,7 @@ Videos can be downloaded, live videos get their chat and better picture codecs, 
 - The options window fits on screens of 800x600.
 - Fixed: with MPlayer, live videos stopped after a few seconds, and sound and picture were not together.
 - Fixed: short videos with hardly any sound took 10 seconds longer to start.
+- Fixed: on slow PCs, videos with 30 pictures a second could stutter every 5 seconds and fall behind the sound.
 
 **To install:** download and run `TubeXPerience-0.18-setup.exe`. It needs no administrator. If you prefer no installer, extract `TubeXPerience-0.18.zip` to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or the player is missing, TubeXPerience offers to download them, 33 to 53 MB together. TubeXPerience 0.14 and newer offer this update themselves.
 
