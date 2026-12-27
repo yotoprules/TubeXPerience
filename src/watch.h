@@ -70,7 +70,7 @@ bool ReadCommentLiked(const std::string& json);
 // next: the mark for what comes after these, or empty. False if the answer has no comments part.
 bool ReadComments(const std::string& json, std::vector<CommentText>* all, std::string* next);
 
-enum Written { WRITTEN, WRITE_REFUSED, WRITE_UNSURE };
+enum Written { WRITTEN, WRITE_REFUSED, WRITE_UNSURE, WRITE_ELSEWHERE };   // the last: only the website may write there
 // id: the new comment, if YouTube names it. reason: for the user only, not for the log.
 Written ReadWritten(const std::string& json, int status, std::string* id, std::string* reason);
 // The names of the parts of an answer, for the log. No contents.

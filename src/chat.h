@@ -28,6 +28,7 @@ static int g_chatFails;
 static DWORD g_chatDue;                // when to ask again
 static bool g_chatFollow = true;       // the newest message is in view, and stays so
 static bool g_chatSending;
+static bool g_chatWeb;                 // YouTube takes no messages from the app here, only from its website
 static Str g_chatNote;                 // about what the user wrote
 
 static int SideWidth();
@@ -36,6 +37,8 @@ static void SideBy(int d);
 static void WantSide();
 static Str CommentRich(const Str& s);
 static void SetSideMode(int mode);
+static void CopyText(const Str& s);
+static void OpenWeb(const Str& address);
 
 // ---------------------------------------------------------------- the messages
 
@@ -330,7 +333,7 @@ static void ShowChatWriting() {
     Str s = !g_chatNote.empty() ? g_chatNote : !AccountSignedIn() ? Str(L"To chat, press Back and sign in.") :
             name.empty() ? Str(L"Write in the chat") : L"Write as " + name;
     SetWindowTextW(g_chatText, s.c_str());
-    SetWindowTextW(g_chatSend, g_chatSending ? L"Sending..." : L"Send");
+    SetWindowTextW(g_chatSend, g_chatSending ? L"Sending..." : g_chatWeb ? L"Browser" : L"Send");
     bool can = AccountSignedIn() && g_chatHere && !g_chatOver;
     EnableWindow(g_chatSend, can && !g_chatSending);
     EnableWindow(g_chatWrite, can);
@@ -350,6 +353,12 @@ static void SendChat() {
     if (g_chatSending || !AccountSignedIn() || !g_chatHere || g_chatOver) return;
     Str text = WindowText(g_chatWrite);
     size_t a = text.find_first_not_of(L" \t"), b = text.find_last_not_of(L" \t");
+    if (g_chatWeb) {
+        // The website's own page for only the chat. The text goes along on the clipboard.
+        if (a != Str::npos) CopyText(text.substr(a, b - a + 1));
+        OpenWeb(L"https://www.youtube.com/live_chat?is_popout=1&v=" + g_sideVideo);
+        return;
+    }
     SetFocus(g_chatWrite);
     if (a == Str::npos) return;
     text = text.substr(a, b - a + 1);
@@ -385,8 +394,14 @@ static void OnChatSent(Fetch* f) {
     e.kind = CHAT_ADD;
     std::string reason;
     Written w = ReadChatSent(f->body, f->status, &e.text, &reason);
-    Log(Str(w == WRITTEN ? L"Chat message sent" : w == WRITE_REFUSED ? L"Chat message not sent" : L"No confirmation that the chat message was sent") +
+    Log(Str(w == WRITTEN ? L"Chat message sent" : w == WRITE_REFUSED || w == WRITE_ELSEWHERE ? L"Chat message not sent" : L"No confirmation that the chat message was sent") +
         L" (" + Num(f->status) + L"): " + FromUtf8(AnswerParts(f->body)));
+    if (w == WRITE_ELSEWHERE) {
+        if (a->serial == g_sideSerial) g_chatWeb = true;
+        ChatNotSent(a, L"Not sent: YouTube wants its website for this.");
+        Status(L"Not sent. YouTube refuses chat messages from this kind of sign-in. Press Browser to copy your text and open the chat on its website.");
+        return;
+    }
     if (w == WRITE_REFUSED) { ChatNotSent(a, L"Not sent: " + (reason.empty() ? Str(L"YouTube refused it") : FromUtf8(reason))); return; }
     if (w == WRITE_UNSURE) { ChatNotSent(a, L"Not confirmed. See if it shows up before you resend."); return; }
     if (a->serial != g_sideSerial) return;
@@ -404,7 +419,7 @@ static void OnChatSent(Fetch* f) {
 // For another video, or the same one with another account.
 static void ResetChat() {
     StopChat();
-    g_chatAsked = g_chatSending = false;
+    g_chatAsked = g_chatSending = g_chatWeb = false;
     g_chatMark.clear();
     g_chatWhy.clear();
     g_chatNote.clear();
