@@ -672,8 +672,8 @@ static volatile LONG g_soundEnds;               // see RelaySoundEnds
 // It knows the length of a piece of video. For a video that is one file, the same goes as for the sound.
 enum Kind { PIECE, SOUND, FILM };
 // little: MPlayer has read all of it at once and waits for the end. It gives up after 10 seconds, which made short
-// videos with hardly any sound start late. Its cache is far larger than this.
-enum { LITTLE = 512 << 10 };
+// videos with hardly any sound start late. This much never lasts the two minutes from above.
+enum { LITTLE = 64 << 10 };
 static void Finish(SOCKET s, int turn, Kind kind, bool little) {
     bool sound = kind == SOUND;
     while ((sound ? Current(turn) : CurrentVideo(turn)) && !little && (kind == PIECE || !g_soundEnds) && !HungUp(s)) Sleep(200);
@@ -751,7 +751,7 @@ static bool ServeFilm(SOCKET s, int turn, bool ranged, long long at) {
         Sleep(400);
     }
     ReturnNet(n);
-    if (to.lost || (total && to.at >= total) || HungUp(s)) return total - at < 64 << 10;
+    if (to.lost || (total && to.at >= total) || HungUp(s)) return total - at < LITTLE;
     EnterCriticalSection(&g_lock);
     if (turn == g_videoTurn && g_filmMsg) { PostMessageW(g_filmWindow, g_filmMsg, g_filmSerial, status ? status : -1); g_filmMsg = 0; }
     LeaveCriticalSection(&g_lock);
