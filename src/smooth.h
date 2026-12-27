@@ -3,7 +3,8 @@
 // Whatever moves gets one step for each picture that the monitor shows. A small thread waits for the monitor,
 // or for the clock where Windows cannot tell (XP), and posts WM_FRAME. How far a step goes follows from the time
 // that has passed, so an old PC takes fewer steps and is not later at the end. After a step the window rests for
-// half the time that the step took, and for three times that time while MPlayer needs the processor for a video.
+// half the time that the step took, and for as long as it took while MPlayer needs the processor for a video.
+// What comes into view is drawn once for the whole way and then copied, so most steps only move pixels.
 // When nothing moves, there are no steps and the thread sleeps.
 
 enum { TIMER_AHEAD = 51 };
@@ -83,6 +84,10 @@ struct Glide {
     double x = 0, speed = 0;           // the exact place, and pixels for each second
     LONGLONG when = 0;                 // of the last step
     int bar = 0;                       // the place that the scroll bar shows
+    int pull = 0;                      // see GlideTo
+    HBITMAP strip = NULL;              // the part of the list that is about to come into view
+    int stripW = 0, stripH = 0;        // size of that picture
+    int left = 0, top = 0, bottom = 0; // what is in it: from which column on, and which rows of the list
 };
 
 // Where the list is, or will be in a moment.
@@ -102,7 +107,77 @@ static void SetBar(Glide* g, HWND h, const SCROLLINFO& si) {
     g->bar = si.nPos;
 }
 
-enum { PULL = 26 };                    // how hard the target pulls: a larger number is quicker
+static void DropStrip(Glide* g) {
+    if (g->strip) DeleteObject(g->strip);
+    g->strip = NULL;
+}
+
+// Instead of InvalidateRect: something in the list looks different now, maybe also below what is visible.
+static void DrawAgain(Glide* g, HWND h, const RECT* r) {
+    DropStrip(g);
+    InvalidateRect(h, r, FALSE);
+}
+
+// A picture in our own memory. The one that the graphics driver would make can be in the memory of the
+// graphics card, where drawing smooth letters is slow, because what is behind them has to be read back.
+static HBITMAP MemoryPicture(HDC dc, int w, int h) {
+    if (GetDeviceCaps(dc, BITSPIXEL) != 32) return CreateCompatibleBitmap(dc, w, h);
+    BITMAPINFO bi;
+    ZeroMemory(&bi, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void* bits;
+    return CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+}
+
+// WM_PAINT of a list. draw gets a rectangle of the window, which can go on above or below what is visible.
+static void PaintList(HWND h, Glide* g, HBRUSH page, void (*draw)(HDC, HDC, const RECT&)) {
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(h, &ps);
+    RECT c = ps.rcPaint, rc;
+    GetClientRect(h, &rc);
+    int w = c.right - c.left, pos = *g->pos, top = c.top + pos, bottom = c.bottom + pos;
+    if (w > 0 && bottom > top) {
+        HDC back = CreateCompatibleDC(dc);
+        int state = SaveDC(back);
+        if (!g->strip || g->left != c.left || g->stripW != w || top < g->top || bottom > g->bottom) {
+            int from = top, to = bottom, more = g->on ? g->to - pos : 0, most = rc.bottom / 2;
+            if (more > 0 && c.bottom == rc.bottom) to += more < most ? more : most;
+            if (more < 0 && !c.top) from -= -more < most ? -more : most;
+            if (g->strip && (g->stripW != w || g->stripH < to - from)) DropStrip(g);
+            if (!g->strip) {
+                g->strip = MemoryPicture(dc, w, to - from);
+                g->stripW = w;
+                g->stripH = to - from;
+            }
+            g->left = c.left;
+            g->top = from;
+            g->bottom = to;
+            HDC mem = CreateCompatibleDC(dc);
+            SelectObject(back, g->strip);
+            RECT all = { 0, 0, w, to - from }, part = { c.left, from - pos, c.right, to - pos };
+            FillRect(back, &all, page);
+            SetWindowOrgEx(back, part.left, part.top, NULL);
+            SetBkMode(back, TRANSPARENT);
+            draw(back, mem, part);
+            DeleteDC(mem);
+            SetWindowOrgEx(back, 0, 0, NULL);
+        } else SelectObject(back, g->strip);
+        BitBlt(dc, c.left, c.top, w, bottom - top, back, 0, top - g->top, SRCCOPY);
+        RestoreDC(back, state);
+        DeleteDC(back);
+    }
+    if (!g->on) DropStrip(g);
+    EndPaint(h, &ps);
+}
+
+// How hard the target pulls: a larger number is quicker. A PC that only manages a few steps cannot show the
+// soft start and end anyway, and there they would just feel slow.
+enum { PULL = 26, PULL_SLOW = 40, SLOW_STEP = 25000 };
+static int g_stepGap;                  // time between two steps, on average, in microseconds
 
 // Speeds up softly and slows down softly, as if a spring without any swing pulled the list to its target.
 // Turning the wheel again only moves the target, so the list never jerks.
@@ -113,9 +188,10 @@ static void GlideStep(Glide* g) {
     double t = (double)(now - g->when) / 1000000, away = g->x - g->to;
     g->when = now;
     if (t < 0) t = 0;
-    double left = exp(-PULL * t), turn = (g->speed + PULL * away) * t;
+    if (t < 0.2) g_stepGap += ((int)(t * 1000000) - g_stepGap) / 8;
+    double left = exp(-g->pull * t), turn = (g->speed + g->pull * away) * t;
     g->x = g->to + (away + turn) * left;
-    g->speed = (g->speed - PULL * turn) * left;
+    g->speed = (g->speed - g->pull * turn) * left;
     double rest = g->x > g->to ? g->x - g->to : g->to - g->x;
     int y = rest < 0.6 ? g->to : (int)(g->x + 0.5);
     if (rest < 0.6) g->on = false;     // before the last step, so that the list knows it is the last
@@ -133,11 +209,12 @@ static void GlideTo(Glide* g, int to, int last) {
         g->x = g->at = *g->pos;
         g->speed = 0;
         g->when = Micros();
+        g->pull = g_stepGap > SLOW_STEP ? PULL_SLOW : PULL;
         g->on = true;
     }
     g->to = to;
     // Never so fast that it would go past the target.
-    double most = PULL * (to > g->x ? to - g->x : g->x - to);
+    double most = g->pull * (to > g->x ? to - g->x : g->x - to);
     if (g->speed > most) g->speed = most;
     if (g->speed < -most) g->speed = -most;
     StartFrames();

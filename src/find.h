@@ -186,7 +186,7 @@ static void PutList(Listing* l) {
     ShowList();
     g_selected = selected < (int)g_videos.size() ? selected : 0;
     ScrollTo(scroll);
-    InvalidateRect(g_list, NULL, FALSE);
+    DrawAgain(&g_glide, g_list, NULL);
 }
 
 // Like BeginList, for something that belongs to the channel that is open.

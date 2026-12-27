@@ -165,7 +165,7 @@ static void DrawChatLine(HDC dc, HDC mem, ChatLine& l, int y, int w) {
 
 static void InvalidateChat(int top, int bottom) {
     RECT r = { 0, top - g_sideScroll, SideWidth(), bottom - g_sideScroll };
-    InvalidateRect(g_sideList, &r, FALSE);
+    DrawAgain(&g_sideGlide, g_sideList, &r);
 }
 
 // Takes the first messages off the list. What is in view stays where it is.
@@ -179,7 +179,7 @@ static void TrimChat() {
     bool gliding = g_sideGlide.on && g_sideGlide.at == g_sideScroll;
     g_sideScroll -= off;
     if (gliding) { g_sideGlide.at -= off; g_sideGlide.to -= off; g_sideGlide.x -= off; }
-    if (g_sideScroll < 0) { g_sideScroll = 0; g_sideGlide.on = false; InvalidateRect(g_sideList, NULL, FALSE); }
+    if (g_sideScroll < 0) { g_sideScroll = 0; g_sideGlide.on = false; DrawAgain(&g_sideGlide, g_sideList, NULL); }
     g_sideAll = MeasureChat(SideWidth());
 }
 
@@ -206,7 +206,7 @@ static void ShowChat(size_t n) {
     }
     g_chatWaiting.erase(g_chatWaiting.begin(), g_chatWaiting.begin() + n);
     g_sideAll = MeasureChat(SideWidth());
-    if (old) InvalidateRect(g_sideList, NULL, FALSE); else InvalidateChat(was, g_sideAll + S(100));
+    if (old) DrawAgain(&g_sideGlide, g_sideList, NULL); else InvalidateChat(was, g_sideAll + S(100));
     TrimChat();
     if (follow) ToNewestChat(); else ScrollSide(g_sideScroll);
     WantSide();

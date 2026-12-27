@@ -40,10 +40,28 @@ static bool ErasePanelGap(HDC dc) {
 
 static void StopSlides() { g_barSlide.on = g_panelSlide.on = g_sideLeaving = false; }
 
+// Says in the log how well scrolling goes on this PC, now and then.
+static void LogSteps(LONGLONG took) {
+    static int steps, all, longest;
+    static DWORD said;
+    steps++;
+    all += (int)took;
+    if (took > longest) longest = (int)took;
+    if (g_glide.on || g_sideGlide.on || steps < 20 || (said && GetTickCount() - said < 60000)) return;
+    wchar_t s[160];
+    wsprintfW(s, L"Smooth scrolling: %d steps, %d.%d ms for one, at most %d ms, %d ms apart", steps,
+              all / steps / 1000, all / steps / 100 % 10, longest / 1000, g_stepGap / 1000);
+    Log(s);
+    said = GetTickCount();
+    steps = all = longest = 0;
+}
+
 static void OnFrame() {
     LONGLONG start = Micros();
+    bool scrolls = g_glide.on || g_sideGlide.on;
     GlideStep(&g_glide);
     GlideStep(&g_sideGlide);
+    if (scrolls) LogSteps(Micros() - start);
     if (g_barSlide.on) {
         SlideStep(&g_barSlide);
         if (!g_barSlide.on && !g_barShown) ShowWindow(g_bar, SW_HIDE);
@@ -68,6 +86,6 @@ static void OnFrame() {
     if (!g_glide.on && !g_sideGlide.on && !g_barSlide.on && !g_panelSlide.on) ResetEvent(g_frames);
     LONGLONG end = Micros();
     bool busy = g_started && !g_paused && !g_mpv;
-    InterlockedExchange(&g_frameAfter, (LONG)(end + (busy ? (end - start) * 3 : (end - start) / 2)));
+    InterlockedExchange(&g_frameAfter, (LONG)(end + (busy ? end - start : (end - start) / 2)));
     InterlockedExchange(&g_frameAsked, 0);
 }

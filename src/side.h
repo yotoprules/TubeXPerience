@@ -414,7 +414,7 @@ static void ShowCommentLike(Comment* c, bool like) {
         int n = _wtoi(c->likes.c_str()) + (like ? 1 : -1);
         c->likes = n > 0 && n < 1000 ? Num(n) : n > 0 ? c->likes : Str();
     }
-    InvalidateRect(g_sideList, NULL, FALSE);
+    DrawAgain(&g_sideGlide, g_sideList, NULL);
 }
 
 static void PressCommentLike(size_t i) {
@@ -460,7 +460,7 @@ static void OnSidePicture(Fetch* f) {
         else all[i]->state = ++all[i]->tries < 2 ? PIC_NONE : PIC_FAILED;
     }
     if (again) WantSide();
-    if (g_sideMode != SIDE_CHAT) InvalidateRect(g_sideList, NULL, FALSE);
+    if (g_sideMode != SIDE_CHAT) DrawAgain(&g_sideGlide, g_sideList, NULL);
 }
 
 static void AddSimilar(const std::string& json) {
@@ -852,26 +852,39 @@ static void WantSide() {
     if (bottom + S(200) > g_sideAll && !g_commentsMore.empty() && g_comments.size() < MOST_COMMENTS) AskComments(g_commentsMore);
 }
 
-// Unpacks the next picture that is about to come into view, see UnpackAhead.
+// Unpacks the pictures that are about to come into view, see UnpackAhead.
 static void SideAhead() {
+    KillTimer(g_sideList, TIMER_AHEAD);
+    if (!g_smooth || !g_sideList || (g_sideMode != SIDE_SIMILAR && g_sideMode != SIDE_COMMENTS)) return;
     RECT rc;
     GetClientRect(g_sideList, &rc);
     int top = g_sideScroll - S(300), bottom = g_sideScroll + rc.bottom + S(400);
-    if (g_smooth && g_sideMode == SIDE_SIMILAR) for (size_t i = 0; i < g_similar.size(); i++) {
-        Picture* p = &g_similar[i].thumb;
-        int y = S(8) + (int)i * SimilarRow();
-        if (y + SIDE_THUMB_H < top || y > bottom || p->state != PIC_HERE || p->bitmap) continue;
-        UnpackPicture(p, SIDE_THUMB_W, SIDE_THUMB_H, S(6), ColorOf(SHADE_PAGE));
-        return;
+    bool similar = g_sideMode == SIDE_SIMILAR;
+    for (size_t i = 0; i < (similar ? g_similar.size() : g_comments.size()); i++) {
+        int y = similar ? S(8) + (int)i * SimilarRow() : g_comments[i].y, h = similar ? (int)SIDE_THUMB_H : g_comments[i].h;
+        Picture* p = similar ? &g_similar[i].thumb : &g_comments[i].photo;
+        if (y + h < top || y > bottom || p->state != PIC_HERE || p->bitmap) continue;
+        int a = !similar && g_comments[i].depth ? (int)SMALL_AVATAR : (int)AVATAR;
+        bool here = similar ? Unpacked(p, SIDE_THUMB_W, SIDE_THUMB_H, S(6), ColorOf(SHADE_PAGE))
+                            : Unpacked(p, a, a, a / 2, ColorOf(SHADE_PAGE));
+        if (!here && !g_unpacked) return;
+        if (!here || !p->grey) continue;
+        p->grey = false;
+        RECT r = { 0, y - g_sideScroll, rc.right, y + h - g_sideScroll };
+        DrawAgain(&g_sideGlide, g_sideList, &r);
     }
-    if (g_smooth && g_sideMode == SIDE_COMMENTS) for (size_t i = 0; i < g_comments.size(); i++) {
-        Comment& c = g_comments[i];
-        if (c.y + c.h < top || c.y > bottom || c.photo.state != PIC_HERE || c.photo.bitmap) continue;
-        int a = c.depth ? (int)SMALL_AVATAR : (int)AVATAR;
-        UnpackPicture(&c.photo, a, a, a / 2, ColorOf(SHADE_PAGE));
-        return;
+}
+
+static void OnUnpacked(Unpacking* u) {
+    g_unpacking = false;
+    g_unpacked = u;
+    for (int i = 0; i < 2 && !g_unpacking; i++) {      // the second time for those before the one that was ready
+        if (!g_playerView) UnpackAhead(); else SideAhead();
+        if (!g_unpacked) continue;
+        DeleteObject(g_unpacked->bitmap);      // its picture has gone in the meantime
+        delete g_unpacked;
+        g_unpacked = NULL;
     }
-    KillTimer(g_sideList, TIMER_AHEAD);
 }
 
 // Room below the last entry for the line that says what is going on. The chat only has one now and then.
@@ -921,7 +934,7 @@ static void SideChanged() {
     ShowInfoButtons();
     MeasureSide();
     ScrollSide(g_sideMode == SIDE_CHAT && g_chatFollow ? g_sideAll : g_sideScroll);
-    InvalidateRect(g_sideList, NULL, FALSE);
+    DrawAgain(&g_sideGlide, g_sideList, NULL);
 }
 
 // Puts what is needed for writing at the bottom of the panel. Returns how much room it takes.
@@ -1024,7 +1037,7 @@ static Str SideNote() {
 
 static void DrawSimilar(HDC dc, HDC mem, int i, int y, int w) {
     Video& v = g_similar[i];
-    DrawPicture(dc, mem, &v.thumb, S(8), y, SIDE_THUMB_W, SIDE_THUMB_H, S(6));
+    DrawPicture(dc, mem, &v.thumb, S(8), y, SIDE_THUMB_W, SIDE_THUMB_H, S(6), ColorOf(SHADE_PAGE), g_sideGlide.on);
     DrawLength(dc, v.duration, S(8) + SIDE_THUMB_W, y + SIDE_THUMB_H - (WatchedPercent(v) ? S(4) : 0));
     DrawWatched(dc, v, S(8), y + SIDE_THUMB_H, SIDE_THUMB_W);
     int x = S(8) + SIDE_THUMB_W + S(8), room = w - x - S(6);
@@ -1054,7 +1067,7 @@ static void DrawComment(HDC dc, HDC mem, Comment& c, int y, int w) {
     COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY), link = ColorOf(SHADE_LINK);
     if (!c.id.empty()) {
         int a = p.photo.right - p.photo.left;
-        DrawPicture(dc, mem, &c.photo, p.photo.left, p.photo.top, a, a, a / 2);
+        DrawPicture(dc, mem, &c.photo, p.photo.left, p.photo.top, a, a, a / 2, ColorOf(SHADE_PAGE), g_sideGlide.on);
         if (!c.badge.empty()) {
             RECT b = p.name;
             OffsetRect(&b, 0, -g_lineH);
@@ -1089,47 +1102,31 @@ static void DrawComment(HDC dc, HDC mem, Comment& c, int y, int w) {
     if (p.replies.right) DrawPart(dc, RepliesText(c), p.replies, g_bold, link);
 }
 
-static void PaintSide() {
-    PAINTSTRUCT ps;
-    HDC dc = BeginPaint(g_sideList, &ps);
-    RECT& c = ps.rcPaint;
-    int w = c.right - c.left, h = c.bottom - c.top, width = SideWidth();
-    if (g_sideMode == SIDE_NONE) w = 0;            // it is sliding out, with what was in it
-    if (w > 0 && h > 0) {
-        HDC back = CreateCompatibleDC(dc), mem = CreateCompatibleDC(dc);
-        HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
-        int state = SaveDC(back);
-        SelectObject(back, bmp);
-        RECT all = { 0, 0, w, h };
-        FillRect(back, &all, BrushOf(SHADE_PAGE));
-        SetWindowOrgEx(back, c.left, c.top, NULL);
-        SetBkMode(back, TRANSPARENT);
-        if (g_sideMode == SIDE_SIMILAR) {
-            for (int i = 0; i < (int)g_similar.size(); i++) {
-                int y = S(8) + i * SimilarRow() - g_sideScroll;
-                if (y < c.bottom && y + SimilarRow() > c.top) DrawSimilar(back, mem, i, y, width);
-            }
-        } else if (g_sideMode == SIDE_INFO) DrawInfo(back, mem, width, c);
-        else if (g_sideMode == SIDE_CHAT) for (size_t i = 0; i < g_chat.size(); i++) {
-            int y = g_chat[i].y - g_sideScroll;
-            if (y < c.bottom && y + g_chat[i].h > c.top) DrawChatLine(back, mem, g_chat[i], y, width);
+static void DrawSide(HDC dc, HDC mem, const RECT& c) {
+    int width = SideWidth();
+    if (g_sideMode == SIDE_SIMILAR) {
+        for (int i = 0; i < (int)g_similar.size(); i++) {
+            int y = S(8) + i * SimilarRow() - g_sideScroll;
+            if (y < c.bottom && y + SimilarRow() > c.top) DrawSimilar(dc, mem, i, y, width);
         }
-        else for (size_t i = 0; i < g_comments.size(); i++) {
-            Comment& k = g_comments[i];
-            int y = k.y - g_sideScroll;
-            if (y < c.bottom && y + k.h > c.top) DrawComment(back, mem, k, y, width);
-        }
-        Str note = SideNote();
-        SelectObject(back, g_font);
-        SetTextColor(back, ColorOf(SHADE_GREY));
-        Text(back, note, S(10), g_sideAll - g_sideScroll + S(6), width - S(20), S(60), DT_WORDBREAK);
-        BitBlt(dc, c.left, c.top, w, h, back, c.left, c.top, SRCCOPY);
-        RestoreDC(back, state);
-        DeleteObject(bmp);
-        DeleteDC(mem);
-        DeleteDC(back);
+    } else if (g_sideMode == SIDE_INFO) DrawInfo(dc, mem, width, c);
+    else if (g_sideMode == SIDE_CHAT) for (size_t i = 0; i < g_chat.size(); i++) {
+        int y = g_chat[i].y - g_sideScroll;
+        if (y < c.bottom && y + g_chat[i].h > c.top) DrawChatLine(dc, mem, g_chat[i], y, width);
     }
-    EndPaint(g_sideList, &ps);
+    else for (size_t i = 0; i < g_comments.size(); i++) {
+        Comment& k = g_comments[i];
+        int y = k.y - g_sideScroll;
+        if (y < c.bottom && y + k.h > c.top) DrawComment(dc, mem, k, y, width);
+    }
+    SelectObject(dc, g_font);
+    SetTextColor(dc, ColorOf(SHADE_GREY));
+    Text(dc, SideNote(), S(10), g_sideAll - g_sideScroll + S(6), width - S(20), S(60), DT_WORDBREAK);
+}
+
+static void PaintSide() {
+    if (g_sideMode == SIDE_NONE) ValidateRect(g_sideList, NULL);      // it is sliding out, with what was in it
+    else PaintList(g_sideList, &g_sideGlide, BrushOf(SHADE_PAGE), DrawSide);
 }
 
 // Finds what is at a point, and does what a click there does if press is set. False if nothing is there.
@@ -1187,7 +1184,7 @@ static bool SideAt(int x, int y, bool press) {
         if (PtInRect(&p.reply, at)) { if (press) ReplyTo(i); return true; }
         if (PtInRect(&p.replies, at)) {
             if (press && c.open) CloseReplies(i);
-            else if (press) { if (c.waiting) WantReplies(i); else AskReplies(i); InvalidateRect(g_sideList, NULL, FALSE); }
+            else if (press) { if (c.waiting) WantReplies(i); else AskReplies(i); DrawAgain(&g_sideGlide, g_sideList, NULL); }
             return true;
         }
         return false;

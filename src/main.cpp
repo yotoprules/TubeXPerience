@@ -50,13 +50,14 @@ enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_INFO_SUBSCRIBE, IDC_INFO_COPY, IDC_INFO_SAVE,
        IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
-       WM_UPDATE, WM_FILM_REFUSED, WM_FRAME };
+       WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED };
 enum { TIMER_TICK = 1, TIMER_MOUSE, TIMER_REDRAW, TIMER_POLL, TIMER_SKIP, TIMER_COPIED };
 enum Job { JOB_NONE, JOB_SEARCH, JOB_LINKS, JOB_RENEW };   // the last gets a new link for the sound
 
 enum PictureState { PIC_NONE, PIC_ASKED, PIC_HERE, PIC_FAILED };
 // A picture is kept the way it came, as a small JPEG. It is only unpacked while it is on screen.
-struct Picture { std::string url, data; PictureState state; int tries; HBITMAP bitmap; };
+struct Picture { std::string url, data; PictureState state; int tries; HBITMAP bitmap;
+                 bool grey = false; };     // drawn without the picture, because it was not unpacked yet
 // In a list of channels, title and channel are the name and the line below it, and thumb is its picture.
 struct Video { Str id, duration, channel, title, views, age; Picture thumb, avatar; bool isChannel = false;
     std::string channelId;     // empty if the list did not say
@@ -1490,10 +1491,13 @@ static RECT ItemRect(int i) {
     return r;
 }
 
+static void ScrollTo(int y);
+static Glide g_glide = { ScrollTo, &g_scroll };
+
 static void RedrawItem(int i) {
     RECT r = ItemRect(i);
     InflateRect(&r, S(4), S(4));
-    InvalidateRect(g_list, &r, FALSE);
+    DrawAgain(&g_glide, g_list, &r);
 }
 
 // Whether the top and the bottom eighth of a picture are black.
@@ -1597,13 +1601,50 @@ static void FreePictures() {
     for (size_t i = 0; i < g_videos.size(); i++) { FreePicture(&g_videos[i].thumb); FreePicture(&g_videos[i].avatar); }
 }
 
-static void ScrollTo(int y);
-static Glide g_glide = { ScrollTo, &g_scroll };
+// Unpacking a picture takes long enough on an old PC to be seen as a stop in the middle of smooth scrolling.
+// So a thread does it in advance, one picture at a time, for the rows around those that are visible. A picture
+// that is needed on the way before it is ready is grey at first.
+struct Unpacking { std::string data; int w, h, round; COLORREF back; HBITMAP bitmap; };
+static Unpacking* g_unpacked;          // ready, but it does not know which picture it belongs to
+static bool g_unpacking;               // the thread is at work, or its answer is on the way
 
-// Unpacking a row of pictures takes long enough on an old PC to be seen as a stop in the middle of smooth
-// scrolling. So the rows above and below are unpacked in advance, one picture at a time, when it is quiet.
+static DWORD WINAPI UnpackThread(void* p) {
+    Unpacking* u = (Unpacking*)p;
+    u->bitmap = Unpack(u->data, u->w, u->h, u->round, u->back);
+    if (!PostMessageW(g_main, WM_UNPACKED, 0, (LPARAM)u)) { DeleteObject(u->bitmap); delete u; }
+    return 0;
+}
+
+// True if the picture is the one that is ready, and has it now. Otherwise the thread starts on it, if it is free.
+static bool Unpacked(Picture* p, int w, int h, int round, COLORREF back) {
+    if (g_unpacked) {
+        Unpacking* u = g_unpacked;
+        if (u->w != w || u->h != h || u->round != round || u->back != back || u->data != p->data) return false;
+        p->bitmap = u->bitmap;
+        if (!p->bitmap) p->state = PIC_FAILED;
+        g_unpacked = NULL;
+        delete u;
+        return true;
+    }
+    if (g_unpacking) return false;
+    Unpacking* u = new Unpacking;
+    u->data = p->data;
+    u->w = w;
+    u->h = h;
+    u->round = round;
+    u->back = back;
+    HANDLE th = CreateThread(NULL, 0, UnpackThread, u, CREATE_SUSPENDED, NULL);
+    if (!th) { delete u; return false; }
+    g_unpacking = true;
+    SetThreadPriority(th, THREAD_PRIORITY_BELOW_NORMAL);
+    ResumeThread(th);
+    CloseHandle(th);
+    return false;
+}
+
 static void UnpackAhead() {
-    if (g_playerView || !g_smooth || !g_itemH) { KillTimer(g_list, TIMER_AHEAD); return; }
+    KillTimer(g_list, TIMER_AHEAD);
+    if (g_playerView || !g_smooth || !g_itemH) return;
     RECT rc;
     GetClientRect(g_list, &rc);
     int first = ((g_scroll - g_headH - GAP) / g_itemH - 1) * g_columns, last = ((g_scroll - g_headH + rc.bottom) / g_itemH + 2) * g_columns;
@@ -1612,11 +1653,13 @@ static void UnpackAhead() {
         if (v.isChannel) continue;
         bool thumb = v.thumb.state == PIC_HERE && !v.thumb.bitmap;
         if (!thumb && (v.avatar.state != PIC_HERE || v.avatar.bitmap)) continue;
-        if (thumb) UnpackPicture(&v.thumb, THUMB_W, THUMB_H, S(8), ColorOf(SHADE_PAGE));
-        else UnpackPicture(&v.avatar, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE));
-        return;
+        Picture* p = thumb ? &v.thumb : &v.avatar;
+        bool here = thumb ? Unpacked(p, THUMB_W, THUMB_H, S(8), ColorOf(SHADE_PAGE))
+                          : Unpacked(p, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE));
+        if (here && p->grey) { p->grey = false; RedrawItem(i); }
+        if (here) i--;                 // its other picture
+        else if (!g_unpacked) return;  // the thread has something to do, and says when it is done
     }
-    KillTimer(g_list, TIMER_AHEAD);
 }
 
 // Fetches the pictures that are on screen and those just below, in reading order, and lets go of
@@ -1704,6 +1747,7 @@ static void ScrollTo(int y) {
     SetBar(&g_glide, g_list, si);
     if (y == g_scroll) return;
     int d = g_scroll - y;
+    if (g_glide.on) UpdateWindow(g_list);      // what is still to be drawn would not move along
     g_scroll = y;
     ScrollWindowEx(g_list, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
     // On the way it is enough to ask for pictures when another row comes into view.
@@ -1737,7 +1781,7 @@ static void LayoutGrid() {
     if (row >= 0) g_scroll = other ? g_headH + row / columns * g_itemH : g_scroll + g_headH - head;
     ScrollTo(g_scroll);
     WantPictures();
-    InvalidateRect(g_list, NULL, FALSE);
+    DrawAgain(&g_glide, g_list, NULL);
 }
 
 // Shows g_videos from the top.
@@ -1778,8 +1822,9 @@ static void PlaySelected() {
 }
 
 static void DrawPicture(HDC dc, HDC mem, Picture* p, int x, int y, int w, int h, int round,
-                        COLORREF back = ColorOf(SHADE_PAGE)) {
-    UnpackPicture(p, w, h, round, back);
+                        COLORREF back = ColorOf(SHADE_PAGE), bool later = false) {
+    if (!later) UnpackPicture(p, w, h, round, back);
+    p->grey = p->state == PIC_HERE && !p->bitmap;
     if (p->bitmap) {
         HGDIOBJ old = SelectObject(mem, p->bitmap);
         BitBlt(dc, x, y, w, h, mem, 0, 0, SRCCOPY);
@@ -1836,7 +1881,7 @@ static void DrawWatched(HDC dc, const Video& v, int x, int bottom, int w) {
 
 static void DrawVideo(HDC dc, HDC mem, Video& v, const RECT& r) {
     int x = r.left, y = r.top;
-    DrawPicture(dc, mem, &v.thumb, x, y, THUMB_W, THUMB_H, S(8));
+    DrawPicture(dc, mem, &v.thumb, x, y, THUMB_W, THUMB_H, S(8), ColorOf(SHADE_PAGE), g_glide.on);
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, g_bold);
 
@@ -1845,7 +1890,7 @@ static void DrawVideo(HDC dc, HDC mem, Video& v, const RECT& r) {
 
     y += THUMB_H + S(8);
     int left = S(2);
-    if (v.face || !v.avatar.url.empty()) { DrawPicture(dc, mem, &v.avatar, x, y, AVATAR, AVATAR, AVATAR / 2); left = AVATAR + S(10); }
+    if (v.face || !v.avatar.url.empty()) { DrawPicture(dc, mem, &v.avatar, x, y, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE), g_glide.on); left = AVATAR + S(10); }
     SetTextColor(dc, ColorOf(SHADE_TEXT));
     SelectObject(dc, g_bold);
     int lines = WrappedHeight(dc, v.title, THUMB_W - left) > g_lineH + 2 ? 2 : 1;
@@ -1873,32 +1918,13 @@ static void DrawItem(HDC dc, HDC mem, int i) {
     }
 }
 
-static void PaintGrid() {
-    PAINTSTRUCT ps;
-    HDC dc = BeginPaint(g_list, &ps);
-    RECT& c = ps.rcPaint;
-    int w = c.right - c.left, h = c.bottom - c.top;
-    if (w > 0 && h > 0) {
-        HDC back = CreateCompatibleDC(dc), mem = CreateCompatibleDC(dc);
-        HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
-        int state = SaveDC(back);
-        SelectObject(back, bmp);
-        RECT all = { 0, 0, w, h };
-        FillRect(back, &all, BrushOf(SHADE_PAGE));
-        SetWindowOrgEx(back, c.left, c.top, NULL);
-        if (g_headH && c.top < g_headH - g_scroll) DrawHead(back, mem);
-        for (int i = 0; i < (int)g_videos.size(); i++) {
-            RECT r = ItemRect(i), x;
-            InflateRect(&r, S(4), S(4));
-            if (IntersectRect(&x, &r, &c)) DrawItem(back, mem, i);
-        }
-        BitBlt(dc, c.left, c.top, w, h, back, c.left, c.top, SRCCOPY);
-        RestoreDC(back, state);
-        DeleteObject(bmp);
-        DeleteDC(mem);
-        DeleteDC(back);
+static void DrawGrid(HDC dc, HDC mem, const RECT& c) {
+    if (g_headH && c.top < g_headH - g_scroll) DrawHead(dc, mem);
+    for (int i = 0; i < (int)g_videos.size(); i++) {
+        RECT r = ItemRect(i), x;
+        InflateRect(&r, S(4), S(4));
+        if (IntersectRect(&x, &r, &c)) DrawItem(dc, mem, i);
     }
-    EndPaint(g_list, &ps);
 }
 
 static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -1906,7 +1932,7 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     RECT rc;
     GetClientRect(h, &rc);
     switch (m) {
-    case WM_PAINT: PaintGrid(); return 0;
+    case WM_PAINT: PaintList(h, &g_glide, BrushOf(SHADE_PAGE), DrawGrid); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_SIZE: LayoutGrid(); return 0;
     case WM_TIMER:
@@ -2678,6 +2704,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DRAWITEM: return DrawButton((const DRAWITEMSTRUCT*)lp);
     case WM_FRAME: OnFrame(); return 0;
+    case WM_UNPACKED: OnUnpacked((Unpacking*)lp); return 0;
     case WM_ERASEBKGND:
         if (ErasePanelGap((HDC)wp)) return 1;
         break;
