@@ -1,4 +1,4 @@
-TubeXPerience 0.16
+TubeXPerience 0.18
 ==================
 
 Setup
@@ -102,7 +102,9 @@ Options
     apps, and "As in Windows" follows it, also while TubeXPerience is open. On older versions of
     Windows it means light, but you can pick dark there too. The title bar, menus and message
     boxes then keep the colors of Windows.
-  - Smooth scrolling, off at first.
+  - Smooth scrolling, off at first. It follows the refresh rate of the monitor. While MPlayer plays a
+    video it takes longer steps, to leave the processor to MPlayer.
+  - Slide the full screen controls and the side panel in and out, off at first.
   - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
     It is the one set for Windows Explorer in Sounds and Audio Devices.
   - Skip sponsors automatically, off at first: the paid parts of a video are skipped, as
@@ -130,6 +132,8 @@ VP9, AV1 and the graphics card
   processor. The line under the controls then says "decoded by the graphics card". AV1 needs
   a fairly new card, such as a GeForce RTX 30, a Radeon RX 6000 or newer. VP9 and H.264 work
   with many older ones.
+  Live videos have VP9 or AV1 only now and then. YouTube makes them for some, and many, such as those of
+  news channels, only have H.264, which is then used.
   If the picture is not right, switch off "Decode on the graphics card" in Options.
   If YouTube refuses the VP9 or AV1 video, H.264 is used. If mpv is not there or does not work,
   MPlayer plays the videos, if you have it.
@@ -162,6 +166,7 @@ Keys while playing
   Up, Down     volume
   Home         back to the beginning
   F            full screen (or double-click the video)
+  While a video is loading or has to wait for more data, a ring of dots turns in the middle of it.
   Move the mouse near the bottom in full screen to show the controls.
   The list next to the volume sets the resolution, and is remembered (see Options). Only
   those that the video really has are listed.
@@ -185,8 +190,8 @@ Next to the video
   Click a similar video to play it. More of them load as you scroll down.
   Comments start with the top ones, or press Newest first. Click "12 replies" to read
   the replies. A reply to another reply is shown below that one, if it starts with the name of
-  the person it answers. YouTube does not say it for the others, so they stand below the comment. Emoji are shown in titles and comments. Ones newer than Unicode 16 are
-  left out, and so are emoji in Arabic and Hebrew texts.
+  the person it answers. YouTube does not say it for the others, so they stand below the comment.
+  Emoji are shown in titles and comments. Ones newer than Unicode 16 are left out, and so are emoji in Arabic and Hebrew texts.
   Click the name or picture of someone who wrote a comment to open their channel. Back
   returns to the video, at the same place in it.
   When a video ends while the panel is open, it stays open. Replay starts the video again.
