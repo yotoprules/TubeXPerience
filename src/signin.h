@@ -137,6 +137,7 @@ static void SignOut() {
     DropEdits(L"you signed out");
     g_sideStale = true;
     AccountForget();
+    WebsiteForget();
     g_channels.clear();
     FreePicture(&g_photo);
     g_photo = NewPicture("");
@@ -274,6 +275,7 @@ static void OnAccountFetched(Fetch* f) {
     case FETCH_POLL: OnPoll(f); break;
     case FETCH_TOKEN: OnToken(f); break;
     case FETCH_CHANNELS: OnChannels(f); break;
+    case FETCH_WEBSITE: OnWebsiteChecked(f); break;
     default:
         if (f->ok) { g_photo.data.swap(f->body); g_photo.state = PIC_HERE; }
         else { g_photo.state = PIC_FAILED; Log(L"Profile picture: " + FromUtf8(f->error)); }
@@ -469,17 +471,21 @@ static void PaintAccount() {
 }
 
 static void PickChannel() {
-    if (!AccountSignedIn() || g_channels.size() < 2) return;
+    if (!AccountSignedIn()) return;
+    enum { WEBSITE = 9999 };
     HMENU menu = CreatePopupMenu();
-    for (size_t i = 0; i < g_channels.size(); i++) {
+    for (size_t i = 0; g_channels.size() > 1 && i < g_channels.size(); i++) {
         Str name = Plain(FromUtf8(g_channels[i].name)), safe;
         for (size_t k = 0; k < name.size(); k++) { if (name[k] == L'&') safe += L'&'; safe += name[k]; }
         AppendMenuW(menu, MF_STRING | (g_channels[i].page == AccountChannel().page ? MF_CHECKED : 0), i + 1, safe.c_str());
     }
+    if (g_channels.size() > 1) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING | (WebsiteSignedIn() ? MF_CHECKED : 0), WEBSITE, L"Website sign-in...");
     RECT rc;
     GetWindowRect(g_account, &rc);
     size_t i = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, rc.left, rc.bottom, 0, g_main, NULL);
     DestroyMenu(menu);
+    if (i == WEBSITE) { OpenCookies(); return; }
     // The list can have changed while the menu was open.
     if (!i || i > g_channels.size() || g_channels[i - 1].page == AccountChannel().page) return;
     Channel c = g_channels[i - 1];
@@ -497,7 +503,7 @@ static LRESULT CALLBACK AccountProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_PAINT && g_account) { PaintAccount(); return 0; }
     if (m == WM_ERASEBKGND) return 1;
     if (m == WM_LBUTTONUP) { PickChannel(); return 0; }
-    if (m == WM_SETCURSOR && g_channels.size() > 1) { SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_HAND)); return TRUE; }
+    if (m == WM_SETCURSOR && AccountSignedIn()) { SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_HAND)); return TRUE; }
     return DefWindowProcW(h, m, wp, lp);
 }
 

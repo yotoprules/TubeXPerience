@@ -60,7 +60,8 @@ static void SideFailed(SideAsk* a, const Str& why);
 #include "info.h"
 
 static void SendAsk(SideAsk* a) {
-    Request r = a->ask.web ? WebRequest(a->ask, Country(), a->second) :
+    Request r = a->ask.site ? WebsiteAsk(a->ask.path, Country(), a->ask.what) :
+                a->ask.web ? WebRequest(a->ask, Country(), a->second) :
                 VideoRequest(a->ask.path, Country(), a->ask.what, a->ask.mask, a->second);
     Fetch* f = new Fetch;
     f->kind = a->kind;
@@ -82,7 +83,7 @@ static void SendSide() {
 }
 
 static void QueueSide(SideAsk* a) {
-    if (a->ask.web) { SendAsk(a); return; }        // needs no key
+    if (a->ask.web || a->ask.site) { SendAsk(a); return; }        // needs no key
     g_sideQueue.push_back(a);
     if (AccountSignedIn()) WhenTokenReady(WAIT_SIDE); else SendSide();
 }
@@ -544,7 +545,7 @@ static void CloseReplies(size_t i) {
 }
 
 static void SideFailed(SideAsk* a, const Str& why) {
-    if (a->kind == FETCH_CHAT_SEND) { ChatNotSent(a, L"Not sent: " + why); return; }
+    if (a->kind == FETCH_CHAT_SEND || a->kind == FETCH_CHAT_PASS) { ChatNotSent(a, L"Not sent: " + why); return; }
     if (a->kind == FETCH_RATE) { OnRated(a, false, why); return; }
     if (a->kind == FETCH_LIKE_KEY || a->kind == FETCH_COMMENT_LIKE) { OnCommentLiked(a, false, why); return; }
     if (a->kind == FETCH_WRITE) { Log(L"The comment was not sent: " + why); OnWritten(a, WRITE_REFUSED, "", why); return; }
@@ -564,6 +565,7 @@ static void OnSideAnswer(Fetch* f) {
     SideAsk* a = f->side;
     if (a->kind == FETCH_SIDE_PICTURE) { OnSidePicture(f); return; }
     if (a->kind == FETCH_CHAT_SEND) { OnChatSent(f); return; }
+    if (a->kind == FETCH_CHAT_PASS) { OnChatPass(f); return; }
     if (a->kind == FETCH_CHAT || a->kind == FETCH_CHAT_MARK) {
         if (a->serial == g_sideSerial) { if (a->kind == FETCH_CHAT) OnChatPart(f); else OnChatMark(f); }
         return;

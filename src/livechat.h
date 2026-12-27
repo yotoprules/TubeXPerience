@@ -31,7 +31,12 @@ struct ChatPart {
 };
 bool ReadChat(const std::string& json, ChatPart* part);        // false if it is no answer about a chat
 
-// Writing needs the account. mark: the one of the chat. owner: the channel, in case the mark does not say.
-VideoAsk ChatSendAsk(const std::string& video, const std::string& mark, const std::string& owner, const std::string& text);
+// The website's sign-in gets a pass for writing with the chat itself, or YouTube's words for why not. Both can be empty.
+VideoAsk ChatPassAsk(const std::string& mark);
+std::string ReadChatPass(const std::string& json, std::string* why);
+// Writing needs an account. site: use the website's sign-in, which YouTube takes in every chat.
+// pass: from there, or empty. Then it is made from the mark of the chat, or the owner in case the mark does not say.
+VideoAsk ChatSendAsk(const std::string& video, const std::string& mark, const std::string& owner, const std::string& text,
+                     bool site, const std::string& pass);
 // text: the message as YouTube shows it, if it was written. reason: for the user only, not for the log.
 Written ReadChatSent(const std::string& json, int status, ChatText* text, std::string* reason);

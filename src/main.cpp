@@ -18,6 +18,7 @@
 #include "account.h"
 #include "watch.h"
 #include "livechat.h"
+#include "website.h"
 #include "playlist.h"
 #include "resource.h"
 #include "channel.h"
@@ -1080,11 +1081,11 @@ enum FetchKind { FETCH_NONE, FETCH_HOME, FETCH_SEARCH, FETCH_THUMB, FETCH_AVATAR
                  FETCH_TRACKING, FETCH_TELL, FETCH_STS,         // the watch history, see history.h
                  FETCH_SPONSORS, FETCH_DISLIKES,        // from outside YouTube, see extras.h
                  // These belong to the account and not to a list.
-                 FETCH_CODE, FETCH_POLL, FETCH_TOKEN, FETCH_CHANNELS, FETCH_PHOTO,
+                 FETCH_CODE, FETCH_POLL, FETCH_TOKEN, FETCH_CHANNELS, FETCH_PHOTO, FETCH_WEBSITE,
                  // These belong to the video that is playing, see side.h.
                  FETCH_WATCH, FETCH_SIMILAR, FETCH_COMMENTS, FETCH_REPLIES, FETCH_SIDE_PICTURE, FETCH_RATE, FETCH_WRITE,
                  FETCH_LIKE_KEY, FETCH_COMMENT_LIKE,
-                 FETCH_CHAT_MARK, FETCH_CHAT, FETCH_CHAT_SEND };       // the live chat, see chat.h
+                 FETCH_CHAT_MARK, FETCH_CHAT, FETCH_CHAT_PASS, FETCH_CHAT_SEND };       // the live chat, see chat.h
 
 // One request to YouTube. A few threads work through them and post them back when done.
 struct Fetch {
@@ -1157,6 +1158,11 @@ static void OnExtra(Fetch* f);
 static void DrawChannel(HDC dc, HDC mem, Video& v, const RECT& r);
 static bool g_channelOpen;             // the list is that of one channel
 static int g_homeTries;
+static void OpenCookies();               // see cookies.h for these
+static void OnWebsiteChecked(Fetch* f);
+static void WebsiteChanged();            // see chat.h for these
+static bool ChatHasPage();
+static void ChatInBrowser();
 static bool g_signing;                 // the code is on screen, or on its way
 
 enum { FETCH_THREADS = 3, MOST_VIDEOS = 400, MOST_IN_LIST = 5000 };       // a playlist is as long as YouTube lets it be
@@ -1988,6 +1994,7 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 #include "icons.h"
 #include "pages.h"
 #include "signin.h"
+#include "cookies.h"
 #include "subscriptions.h"
 #include "side.h"
 #include "extras.h"
@@ -2911,6 +2918,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     SetFocus(g_query);
     PrepareOpus();
     AccountLoad();
+    WebsiteLoad();
     LoadFaces();
     LoadPositions();
     Log(AccountSignedIn() ? L"Signed in" : L"Not signed in");

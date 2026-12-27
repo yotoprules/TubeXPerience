@@ -20,7 +20,7 @@ static const struct { const wchar_t* text; Icon icon; } BUTTON_ICONS[] = {
     { L"Cancel", ICON_CANCEL }, { L"X", ICON_CANCEL }, { L"Back", ICON_BACK }, { L"Pause", ICON_PAUSE }, { L"Play", ICON_PLAY },
     { L"Replay", ICON_REPLAY }, { L"Full screen", ICON_FULL }, { L"Exit", ICON_EXIT_FULL }, { L"Like", ICON_LIKE },
     { L"Dislike", ICON_DISLIKE }, { L"Similar videos", ICON_SIMILAR }, { L"Comments", ICON_COMMENTS },
-    { L"Live chat", ICON_COMMENTS }, { L"Send", ICON_SEND }, { L"Browser", ICON_SEND }, { L"All messages", ICON_SIMILAR },
+    { L"Live chat", ICON_COMMENTS }, { L"Send", ICON_SEND }, { L"Set up...", ICON_SIGN_IN }, { L"Open file...", ICON_LINK }, { L"Remove", ICON_CANCEL }, { L"Chat in browser", ICON_COMMENTS }, { L"All messages", ICON_SIMILAR },
     { L"Newest messages", ICON_NEWEST }, { L"Newest first", ICON_NEWEST }, { L"Comment", ICON_SEND }, { L"Sending...", ICON_SEND }, { L"Reply", ICON_ANSWER },
     { L"Subscribe", ICON_SUBSCRIBE }, { L"Subscribed", ICON_SUBSCRIBED }, { L"Unsubscribe", ICON_CANCEL },
     { L"Channel", ICON_CHANNEL }, { L"Channels", ICON_CHANNEL }, { L"Videos", ICON_VIDEOS }, { L"Recommended", ICON_VIDEOS },
