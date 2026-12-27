@@ -125,6 +125,7 @@ static DWORD g_ytLaunched, g_busySince;
 static bool g_ytReady;
 static std::vector<Stream> g_offered;   // what the current video offers
 static std::vector<Stream> g_streams;   // one of these for each resolution, lowest first
+static bool g_doubtful;                 // YouTube may refuse what it offers over HLS, because the video is new
 static Str g_picked;                    // the resolution picked for this video only
 static int g_stream;                    // the one that is playing
 static std::vector<Sound> g_sounds;     // what it offers for sound
@@ -594,6 +595,9 @@ static Str AudioFormats() {
 }
 
 // What yt-dlp is asked for in every case. The same options serve searches and videos.
+// Of a video that is less than two days old, yt-dlp would download a bit of every HLS format to see whether YouTube
+// refuses it. With all that we ask for, that took a Pentium 4 ten seconds. The last field tells us instead that it
+// would have, see DropDoubtful.
 static Str YtDlpOptions() {
     Str f;
     for (int i = 0; i < FORMAT_COUNT; i++) {
@@ -605,10 +609,10 @@ static Str YtDlpOptions() {
     // its results the same way, then LIST.
     // Without --simulate, yt-dlp would download it all after answering.
     // --write-subs only makes it pick one address for each language. For SUBS see subtitles.h.
-    return Str(L" --ignore-config --encoding utf-8 --flat-playlist --no-playlist --simulate --write-subs --sub-langs all,-live_chat --sub-format srv1 -f ") + Quote(f) +
+    return Str(L" --ignore-config --encoding utf-8 --flat-playlist --no-playlist --simulate --no-check-formats --write-subs --sub-langs all,-live_chat --sub-format srv1 -f ") + Quote(f) +
         L" --print \"@@%(id)s\t%(duration|0)d\t%(live_status|)s\t%(channel,uploader|)s\t%(title)s\t%(format_id|)s\t%(url|)s\t"
         L"%(vcodec|)s\t%(acodec|)s\t%(width|0)s\t%(height|0)s\t%(fps|0)s\t%(tbr,abr|0)s\t%(asr|0)s\t%(audio_channels|0)s\t"
-        L"%(view_count|)s\t%(like_count|)s\t%(protocol|)s\""
+        L"%(view_count|)s\t%(like_count|)s\t%(protocol|)s\t%(__needs_testing|)s\""
         L" --print \"pre_process:@@C%(chapters|)j\""         // before the others, and only once
         L" --print \"after_video:@@SUBS\t%(requested_subtitles|{})j\t%(automatic_captions|{}).2000j\""
         L" --print \"after_video:@@DONE\" --print \"playlist:@@LIST\"";
@@ -1114,6 +1118,7 @@ static bool LookUp() {
     g_streams.clear();
     g_sounds.clear();
     g_sound = -1;
+    g_doubtful = false;
     g_attempts++;
     return RunYtDlp(JOB_LINKS, L"https://www.youtube.com/watch?v=" + g_playId, L"Getting the video");
 }
@@ -1269,7 +1274,8 @@ static bool ChatHasPage();
 static void ChatInBrowser();
 static bool g_signing;                 // the code is on screen, or on its way
 
-enum { FETCH_THREADS = 3, MOST_VIDEOS = 400, MOST_IN_LIST = 5000 };       // a playlist is as long as YouTube lets it be
+enum { FETCH_THREADS = 3, MOST_VIDEOS = 400, MOST_IN_LIST = 5000,        // a playlist is as long as YouTube lets it be
+       KEEP_AROUND = MOST_VIDEOS };    // so many videos before and after those on screen keep their pictures
 static std::vector<Fetch*> g_fetches;  // waiting, the next one first
 static CRITICAL_SECTION g_fetchLock;
 static HANDLE g_fetchCount;            // semaphore: one for each that is waiting
@@ -1607,6 +1613,18 @@ static RECT ItemRect(int i) {
     return r;
 }
 
+// The videos from *first up to, but not including, *last are in the rows between top and bottom, as seen in the window.
+// A list can have thousands, so whatever happens often must not go over all of them.
+static void ItemsBetween(int top, int bottom, int* first, int* last) {
+    *first = *last = 0;
+    if (!g_itemH) return;
+    int start = g_headH + GAP - g_scroll, n = (int)g_videos.size();
+    if (bottom <= start) return;
+    *first = top <= start ? 0 : (top - start) / g_itemH * g_columns;
+    *last = ((bottom - 1 - start) / g_itemH + 1) * g_columns;
+    if (*last > n) *last = n;
+}
+
 static void ScrollTo(int y);
 static Glide g_glide = { ScrollTo, &g_scroll };
 
@@ -1747,6 +1765,13 @@ static void UnpackPicture(Picture* p, int w, int h, int round, COLORREF back) {
 
 static void FreePicture(Picture* p) { if (p->bitmap) { DeleteObject(p->bitmap); p->bitmap = NULL; } }
 
+// Lets go of the JPEG too. It is fetched again when it is needed.
+static void ForgetPicture(Picture* p) {
+    if (p->state != PIC_HERE) return;
+    std::string().swap(p->data);
+    p->state = PIC_NONE;
+}
+
 static void FreePictures() {
     for (size_t i = 0; i < g_videos.size(); i++) { FreePicture(&g_videos[i].thumb); FreePicture(&g_videos[i].avatar); }
 }
@@ -1825,7 +1850,7 @@ static void UnpackAhead() {
 }
 
 // Fetches the pictures that are on screen and those just below, in reading order, and lets go of
-// the ones that are far away. Whatever was still waiting for another part of the list is withdrawn.
+// the ones that are far away, unpacked ones first. Whatever was still waiting for another part of the list is withdrawn.
 static void WantPictures() {
     EnterCriticalSection(&g_fetchLock);
     for (size_t i = g_fetches.size(); i-- > 0; ) {
@@ -1849,6 +1874,7 @@ static void WantPictures() {
     for (int i = 0; i < (int)g_videos.size(); i++) {
         Video& v = g_videos[i];
         if (i < first - page || i >= last + page) { FreePicture(&v.thumb); FreePicture(&v.avatar); }
+        if (i < first - KEEP_AROUND - page || i >= last + KEEP_AROUND + page) { ForgetPicture(&v.thumb); ForgetPicture(&v.avatar); }
         if (i < first || i >= last) continue;
         for (int k = 0; k < 2; k++) {
             Picture& p = k ? v.avatar : v.thumb;
@@ -1974,7 +2000,9 @@ static void Select(int i) {
 
 static int ItemAt(LPARAM lp) {
     POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
-    for (int i = 0; i < (int)g_videos.size(); i++) {
+    int first, last;
+    ItemsBetween(p.y, p.y + 1, &first, &last);
+    for (int i = first; i < last; i++) {
         RECT r = ItemRect(i);
         r.bottom -= S(12);
         if (PtInRect(&r, p)) return i;
@@ -2092,7 +2120,9 @@ static void DrawItem(HDC dc, HDC mem, int i) {
 
 static void DrawGrid(HDC dc, HDC mem, const RECT& c) {
     if (g_headH && c.top < g_headH - g_scroll) DrawHead(dc, mem);
-    for (int i = 0; i < (int)g_videos.size(); i++) {
+    int first, last;
+    ItemsBetween(c.top - S(4), c.bottom + S(4), &first, &last);
+    for (int i = first; i < last; i++) {
         RECT r = ItemRect(i), x;
         InflateRect(&r, S(4), S(4));
         if (IntersectRect(&x, &r, &c)) DrawItem(dc, mem, i);
@@ -2248,11 +2278,12 @@ static void AddStream(const std::vector<Str>& r) {
     if (hz) audio += L", " + Num(hz / 1000) + (hz % 1000 ? L"." + Num(hz % 1000 / 100) : Str()) + L" kHz";
     if (channels) audio += channels == 1 ? L" mono" : channels == 2 ? L" stereo" : L", " + Num(channels) + L" channels";
     bool https = r.size() > 17 && r[17] == L"https";
+    if (r.size() > 18 && !r[18].empty()) g_doubtful = true;
     if (n == L"140" || n == L"139") {
         // Goes with VP9 and AV1 of a live video, see RelayLive.
         if (g_live && https && n == L"140") g_liveSound = r[6];
         // Without HLS it is the only AAC.
-        if (!g_live && https && (g_via || WholeSound())) { Sound s = { _wtoi(n.c_str()), r[6], audio + rate }; g_sounds.push_back(s); }
+        if (!g_live && https && (g_via || g_doubtful || WholeSound())) { Sound s = { _wtoi(n.c_str()), r[6], audio + rate }; g_sounds.push_back(s); }
         return;
     }
     if (n == L"251" || n == L"234" || n == L"233") {
@@ -2290,6 +2321,25 @@ static void AddStream(const std::vector<Str>& r) {
     st.info += rate;
     if (!st.height || !st.sound.empty()) st.info += L"   |   " + audio;
     g_offered.push_back(st);
+}
+
+// Of a new video, YouTube refuses most of what it offers over HLS. So that is left out if there is the same as one file.
+static void DropDoubtful() {
+    if (!g_doubtful) return;
+    std::vector<Stream> films;
+    std::vector<Sound> sounds;
+    bool file = false;
+    for (size_t i = 0; i < g_offered.size(); i++) {
+        const Stream& s = g_offered[i];
+        if (s.file) file = true;
+        if (s.file || s.codec != L'h' || !s.height) films.push_back(s);
+    }
+    for (size_t i = 0; i < g_sounds.size(); i++)
+        if (g_sounds[i].format != 234 && g_sounds[i].format != 233) sounds.push_back(g_sounds[i]);
+    Log(file ? L"A new video: HLS is left out" : L"A new video, but there is only HLS");
+    if (!file) return;
+    g_offered.swap(films);
+    if (!sounds.empty()) g_sounds.swap(sounds);
 }
 
 // How much the user wants a codec: 0 for not at all. H.264 always comes last, because every video has it.
@@ -2489,6 +2539,7 @@ static void FinishYtDlp() {
         ShowList();
         return;
     }
+    DropDoubtful();
     ChooseStreams();
     if (g_streams.empty()) {
         if (AskOtherwise()) return;
