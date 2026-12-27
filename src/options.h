@@ -45,8 +45,8 @@ static const Option OPTIONS[] = {
     { L"Extras", L"DislikeEstimate", L"0", L"Show estimated dislikes (Return YouTube Dislike)", NULL },
     { NULL, L"", NULL, L"These ask services outside YouTube about the videos you play.", NULL },
     { NULL, NULL, NULL, L"Updates", NULL },
-    { L"Updates", L"CheckYtDlp", L"1", L"Look for a new yt-dlp once a day, and ask before downloading it", NULL },
-    { L"Updates", L"CheckSelf", L"1", L"Look for a new TubeXPerience once a day, and ask before downloading it", NULL },
+    { L"Updates", L"CheckYtDlp", L"1", L"Look for a new yt-dlp once a day, and ask first", NULL },
+    { L"Updates", L"CheckSelf", L"1", L"Look for a new TubeXPerience once a day, and ask first", NULL },
 };
 enum { OPTION_COUNT = sizeof OPTIONS / sizeof *OPTIONS, IDC_OPTION = 1000, IDC_CHECKNOW = 990 };
 
@@ -127,15 +127,20 @@ static HWND OptionControl(HWND d, const wchar_t* cls, const wchar_t* text, DWORD
     return c;
 }
 
+// Of the monitor that the main window is on, without the taskbar.
+static RECT WorkArea() {
+    RECT wa;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    MONITORINFO mi = { sizeof mi, {0,0,0,0}, {0,0,0,0}, 0 };
+    return GetMonitorInfoW(MonitorFromWindow(g_main, MONITOR_DEFAULTTONEAREST), &mi) ? mi.rcWork : wa;
+}
+
 // Gives a small window room for its contents, in the middle of the main one.
 static void PlaceDialog(HWND d, int w, int h) {
-    RECT r = { 0, 0, w, h }, m, wa;
+    RECT r = { 0, 0, w, h }, m, wa = WorkArea();
     AddFrame(&r, GetWindowLongW(d, GWL_STYLE), GetWindowLongW(d, GWL_EXSTYLE));
     GetWindowRect(g_main, &m);
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     int dw = r.right - r.left, dh = r.bottom - r.top, px = (m.left + m.right - dw) / 2, py = (m.top + m.bottom - dh) / 2;
-    MONITORINFO mi = { sizeof mi, {0,0,0,0}, {0,0,0,0}, 0 };
-    if (GetMonitorInfoW(MonitorFromWindow(g_main, MONITOR_DEFAULTTONEAREST), &mi)) wa = mi.rcWork;
     if (px + dw > wa.right) px = wa.right - dw;
     if (py + dh > wa.bottom) py = wa.bottom - dh;
     if (px < wa.left) px = wa.left;
@@ -148,10 +153,17 @@ static void CreateOptionControls(HWND d) {
     HGDIOBJ old = SelectObject(dc, g_font);
     TEXTMETRICW tm;
     GetTextMetricsW(dc, &tm);
-    // As wide as the longest line needs, whatever font the user has.
-    int line = tm.tmHeight, row = line + S(9), w = 0, pick = 0;
+    // As wide as the longest line needs, whatever font the user has. The second column starts with the group
+    // "Window", and is only used on screens that are too low for one.
+    int line = tm.tmHeight, row = line + S(9), wide[2] = { 0, 0 }, pick = 0, high = S(43), second = 0;
+    for (int i = 0; i < OPTION_COUNT; i++) {
+        const Option& o = OPTIONS[i];
+        if (!o.key && !lstrcmpW(o.text, L"Window")) second = i;
+        high += !o.key ? line + S(20) : !o.section ? line + S(6) : o.choices ? row + S(6) : row;
+    }
     for (int pass = 0; pass < 2; pass++) for (int i = 0; i < OPTION_COUNT; i++) {
         const Option& o = OPTIONS[i];
+        int& w = wide[i >= second];
         SIZE s;
         GetTextExtentPoint32W(dc, o.text, lstrlenW(o.text), &s);
         if (o.choices && !pass) { if (s.cx + S(10) > pick) pick = s.cx + S(10); }
@@ -164,14 +176,20 @@ static void CreateOptionControls(HWND d) {
     SelectObject(dc, old);
     ReleaseDC(d, dc);
 
-    const int left = S(10), in = S(12);
-    int y = S(8), top = 0;
+    RECT wa = WorkArea(), frame = { 0, 0, 0, high };
+    AddFrame(&frame, GetWindowLongW(d, GWL_STYLE), GetWindowLongW(d, GWL_EXSTYLE));
+    bool two = frame.bottom - frame.top > wa.bottom - wa.top;
+    if (!two) wide[0] = wide[1] = wide[0] > wide[1] ? wide[0] : wide[1];
+    const int edge = S(10), in = S(12);
+    int left = edge, w = wide[0], y = S(8), top = 0, lowest = 0;
     HWND box = NULL;
     for (int i = 0; i <= OPTION_COUNT; i++) {
         bool title = i == OPTION_COUNT || !OPTIONS[i].key;
         if (title && box) { MoveWindow(box, left, top, w + 2 * in, y - top + S(6), FALSE); y += S(14); }
+        if (y > lowest) lowest = y;
         if (i == OPTION_COUNT) break;
         const Option& o = OPTIONS[i];
+        if (two && i == second) { left += w + 2 * in + S(8); w = wide[1]; y = S(8); }
         if (title) {
             top = y;
             box = OptionControl(d, L"BUTTON", o.text, BS_GROUPBOX, left, y, S(10), S(10), -1);
@@ -205,14 +223,15 @@ static void CreateOptionControls(HWND d) {
         y += row + S(6);
     }
     int right = left + w + 2 * in;
+    y = lowest;
     // Below the check box, because it belongs to it. A download that is running can be stopped here.
-    OptionControl(d, L"BUTTON", UpdateRunning() ? L"Stop download" : L"Check now", BS_PUSHBUTTON | WS_TABSTOP, left, y, T(104), S(25), IDC_CHECKNOW);
+    OptionControl(d, L"BUTTON", UpdateRunning() ? L"Stop download" : L"Check now", BS_PUSHBUTTON | WS_TABSTOP, edge, y, T(104), S(25), IDC_CHECKNOW);
     OptionControl(d, L"BUTTON", L"OK", BS_DEFPUSHBUTTON | WS_TABSTOP, right - T(176), y, T(84), S(25), IDOK);
     OptionControl(d, L"BUTTON", L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, right - T(84), y, T(84), S(25), IDCANCEL);
     DressButtons(d);
     y += S(25) + S(10);
 
-    PlaceDialog(d, right + left, y);
+    PlaceDialog(d, right + edge, y);
 }
 
 // Returns false if the file cannot be written.
