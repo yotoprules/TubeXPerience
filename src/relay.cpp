@@ -833,7 +833,7 @@ static void ServeLive(SOCKET s, int turn, bool sound) {
 }
 
 // A playlist of a live video as it is now.
-struct LiveList { int first; bool over; std::vector<std::string> pieces; };     // first: the number of the first piece
+struct LiveList { int first, seconds /* of a piece */; bool over; std::vector<std::string> pieces; };     // first: the number of the first piece
 
 static bool ReadLiveList(Net* n, const std::string& url, LiveList* list, int* status) {
     static const char mark[] = "#EXT-X-MEDIA-SEQUENCE:";
@@ -842,6 +842,8 @@ static bool ReadLiveList(Net* n, const std::string& url, LiveList* list, int* st
     if (!Get(n, url, "", Keep, &text, status)) return false;
     size_t at = text.find(mark);
     list->first = at == std::string::npos ? 0 : atoi(text.c_str() + at + sizeof mark - 1);
+    size_t length = text.find("#EXT-X-TARGETDURATION:");
+    list->seconds = length == std::string::npos ? 5 : atoi(text.c_str() + length + 22);
     list->over = text.find("#EXT-X-ENDLIST") != std::string::npos;
     for (at = text.find("\nhttps://"); at != std::string::npos; at = text.find("\nhttps://", at + 1))
         list->pieces.push_back(text.substr(at + 1, text.find_first_of("\r\n", at + 1) - at - 1));
@@ -861,7 +863,8 @@ static int FirstListPiece(Net* n, int turn, const std::string& video, const std:
         if (!ReadLiveList(n, video, &v, status)) continue;
         if (audio.empty()) a = v; else if (!ReadLiveList(n, audio, &a, status)) continue;
         int end = v.first + (int)v.pieces.size(), other = a.first + (int)a.pieces.size();
-        first = (other < end ? other : end) - LIVE_BEHIND;
+        // Some have pieces of 2 seconds, and three of those would not last if one comes late.
+        first = (other < end ? other : end) - (v.seconds > 0 && v.seconds < 4 ? 12 / v.seconds : (int)LIVE_BEHIND);
         if (first < v.first) first = v.first;
         if (first < a.first) first = a.first;
         EnterCriticalSection(&g_lock);

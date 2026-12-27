@@ -71,6 +71,9 @@ struct Format { const wchar_t* id; int height, fps /* 0: the video says */; wcha
 static const Format FORMATS[] = {
     { L"269", 144, 30, L'h' }, { L"229", 240, 30, L'h' }, { L"230", 360, 30, L'h' }, { L"231", 480, 30, L'h' },
     { L"232", 720, 30, L'h' }, { L"311", 720, 60, L'h' }, { L"270", 1080, 30, L'h' }, { L"312", 1080, 60, L'h' },
+    // The same with the sound in it, for live videos: there is nothing that could get out of step.
+    { L"91", 144, 30, L'b' }, { L"92", 240, 30, L'b' }, { L"93", 360, 30, L'b' }, { L"94", 480, 30, L'b' },
+    { L"95", 720, 30, L'b' }, { L"300", 720, 60, L'b' }, { L"96", 1080, 30, L'b' }, { L"301", 1080, 60, L'b' },
     { L"278", 144, 30, L'v' }, { L"242", 240, 30, L'v' }, { L"243", 360, 30, L'v' }, { L"244", 480, 30, L'v' },
     { L"247", 720, 30, L'v' }, { L"302", 720, 60, L'v' }, { L"248", 1080, 30, L'v' }, { L"303", 1080, 60, L'v' },
     { L"271", 1440, 30, L'v' }, { L"308", 1440, 60, L'v' }, { L"313", 2160, 30, L'v' }, { L"315", 2160, 60, L'v' },
@@ -79,7 +82,8 @@ static const Format FORMATS[] = {
 };
 enum { FORMAT_COUNT = sizeof FORMATS / sizeof FORMATS[0] };
 struct Sound { int format; Str url, info; };
-struct Stream { Str name, url, info; int width, height, fps; wchar_t codec; };       // codec: h, v or a as in FORMATS
+// codec: h, v or a as in FORMATS, and h for b too. sound: what the stream has as sound itself, if it is one of those.
+struct Stream { Str name, url, info, sound; int width, height, fps; wchar_t codec; };
 
 // Passes a program's output to the window line by line.
 struct Reader { HANDLE pipe; int serial; UINT lineMsg, exitMsg; };
@@ -579,7 +583,10 @@ static bool WarmYtDlp(bool ask) {
     int n = _wtoi(Ini(L"Search", L"Results", L"20").c_str());
     if (n < 1 || n > 100) n = 20;
     Str f;
-    for (int i = 0; i < FORMAT_COUNT; i++) f += Str(L"bv[format_id^=") + FORMATS[i].id + (FORMATS[i].codec == L'h' ? L"]," : L"][protocol=https],");
+    for (int i = 0; i < FORMAT_COUNT; i++) {
+        wchar_t c = FORMATS[i].codec;
+        f += Str(c == L'b' ? L"b[format_id^=" : L"bv[format_id^=") + FORMATS[i].id + (c == L'h' || c == L'b' ? L"]," : L"][protocol=https],");
+    }
     f += AudioFormats() + L",ba[format_id=140][protocol=https],b[height<=480]";
     // Every format of a video is printed on a line of its own, then DONE. A search prints
     // its results the same way, then LIST.
@@ -761,7 +768,7 @@ static void BackToResults(const Str& status) {
 static void ShowInfo() {
     Str s = g_streams.empty() ? Str() : g_streams[g_stream].info;
     if (!g_hardware.empty() && !s.empty()) s += L", decoded by the graphics card";
-    if (g_sound >= 0 && !g_streams.empty() && g_streams[g_stream].height) s += L"   |   " + g_sounds[g_sound].info;
+    if (g_sound >= 0 && !g_streams.empty() && g_streams[g_stream].height && g_streams[g_stream].sound.empty()) s += L"   |   " + g_sounds[g_sound].info;
     if (!g_views.empty()) s += L"   |   " + g_views;
     SetWindowTextW(g_info, s.c_str());
 }
@@ -807,7 +814,7 @@ static void StartPlayer(int from) {
     if (g_shrink && st.width > 1280) cmd += L" -vf scale=1280:-2";
     if (st.width > screen) cmd += L" -xy " + Num(screen);
     // No -audiofile-cache: with it, MPlayer can hang after the second seek.
-    Str sound = g_relayed ? g_relay : g_sound >= 0 ? g_sounds[g_sound].url : Str();
+    Str sound = !st.sound.empty() ? Str() : g_relayed ? g_relay : g_sound >= 0 ? g_sounds[g_sound].url : Str();
     Str video = st.url;
     if (st.codec != L'h' && g_live) {
         std::string pieces;
@@ -2052,19 +2059,25 @@ static void AddStream(const std::vector<Str>& r) {
     st.codec = L'h';
     st.width = _wtoi(r[9].c_str());
     for (int i = 0; i < FORMAT_COUNT; i++) if (n == FORMATS[i].id) {
+        if (FORMATS[i].codec == L'b') {
+            if (!g_live) break;        // only as "Auto"
+            st.sound = audio;
+        } else st.codec = FORMATS[i].codec;
         st.height = FORMATS[i].height;
-        st.codec = FORMATS[i].codec;
         st.fps = FORMATS[i].fps ? FORMATS[i].fps : wcstod(r[11].c_str(), NULL) > 31 ? 60 : 30;
         st.name = Num(st.height) + (st.fps > 30 ? L"p60" : L"p");
     }
-    if (st.height == 0 && !g_offered.empty()) return;
+    if (st.height == 0 && !g_offered.empty()) {
+        if (g_offered[0].height || st.width <= g_offered[0].width || _wtoi(r[10].c_str()) > 480) return;
+        g_offered.clear();             // there is only a smaller one so far
+    }
     // yt-dlp lists what a live video that is over was made of, but that can no longer be played this way.
     if (st.codec != L'h' && r[2] == L"post_live") return;
     st.info = VideoCodec(r[7]);
     if (st.width) st.info += L", " + r[9] + L"x" + r[10];
     if (_wtoi(r[11].c_str())) st.info += L", " + Num((int)(wcstod(r[11].c_str(), NULL) + 0.5)) + L" fps";
     st.info += rate;
-    if (!st.height) st.info += L"   |   " + audio;
+    if (!st.height || !st.sound.empty()) st.info += L"   |   " + audio;
     g_offered.push_back(st);
 }
 
@@ -2087,7 +2100,10 @@ static void ChooseStreams() {
         if (s.codec != L'h' && (!films || (g_live && g_liveSound.empty()) || (!rank && !pass))) continue;
         size_t at = 0;
         while (at < g_streams.size() && (g_streams[at].height < s.height || (g_streams[at].height == s.height && g_streams[at].fps < s.fps))) at++;
-        if (at < g_streams.size() && g_streams[at].name == s.name) { if (rank > CodecRank(g_streams[at].codec)) g_streams[at] = s; }
+        if (at < g_streams.size() && g_streams[at].name == s.name) { 
+            int old = CodecRank(g_streams[at].codec);
+            if (rank > old || (rank == old && !s.sound.empty())) g_streams[at] = s;
+        }
         else g_streams.insert(g_streams.begin() + at, s);
     }
 }

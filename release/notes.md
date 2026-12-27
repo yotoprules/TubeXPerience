@@ -3,7 +3,7 @@
 Live videos get their chat and better picture codecs, and there is a dark mode, smoother scrolling and more to do in the video info.
 
 **What is new**
-- The Comments button of a live video opens the live chat. You can read it in real time, and write when you are signed in.
+- The Comments button of a live video opens the live chat. You can read it in real time. YouTube refuses most messages from this kind of sign-in, so the app then opens the chat in your browser.
 - Live videos can play in VP9 and AV1 on 64-bit Windows 10 and 11, if YouTube has them for that video. Many live videos only have H.264.
 - Dark mode. On Windows 10 and 11 it follows the setting for apps. Options has light and dark too, on every version of Windows.
 - Smooth scrolling follows the refresh rate of the monitor, also in the panels next to the video. It is an option.
