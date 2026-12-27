@@ -11,7 +11,7 @@ Videos can be downloaded, live videos get their chat and better picture codecs, 
 - Smooth scrolling follows the refresh rate of the monitor, also in the panels next to the video. It is an option.
 - The full screen controls and the side panel can slide in and out. This is an option too, off at first.
 - A ring of dots in the middle of the video shows that it is loading or has to wait for more data.
-- History, in the row of buttons above the videos, shows the watch history of your account.
+- History, in the row of buttons above the videos, shows the watch history of your account. For some accounts YouTube sends only the latest videos of it, and a few old ones after them.
 - The video info has Subscribe, Copy link and Add to playlist.
 - The box for writing a comment is at the bottom of the panel.
 - The options window fits on screens of 800x600.
