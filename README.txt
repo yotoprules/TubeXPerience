@@ -201,6 +201,9 @@ Keys while playing
   Live videos play what is happening now and have no seek bar. With MPlayer, one that was paused for
   long goes on with what is happening then.
   While a video is loading or has to wait for more data, a ring of dots turns in the middle of it.
+  On the seek bar, red is what you have watched and grey is what has been loaded already. A gap
+  marks the beginning of a chapter, if the video has them. On a short bar, gaps too close to the
+  one before are left out. Hold the mouse over the bar to see the time and the name of the chapter.
   Move the mouse near the bottom in full screen to show the controls.
   The list next to the volume sets the resolution, and is remembered (see Options). Only
   those that the video really has are listed.
