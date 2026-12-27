@@ -36,7 +36,9 @@ static void AskSponsors() {
     static const char hex[] = "0123456789abcdef";
     std::string id = ToUtf8(g_playId), prefix;
     unsigned char sum[32];
-    if (mbedtls_sha256_ret((const unsigned char*)id.data(), id.size(), sum, 0)) return;
+    Sha256* s = Sha256Start();
+    Sha256Add(s, id.data(), id.size());
+    if (!Sha256End(s, sum)) return;
     for (int i = 0; i < 2; i++) { prefix += hex[sum[i] >> 4]; prefix += hex[sum[i] & 15]; }
     g_sponsorTries++;
     g_sponsorsMissing = false;

@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "download.h"
-#include "mbedtls/sha256.h"
+#include "crypto.h"
 
 // SourceForge sends a web page instead of the file to anything that calls itself Mozilla.
 static const char HEADERS[] = "User-Agent: xp-video-client/1.0\r\nAccept: */*\r\n";
@@ -86,17 +86,14 @@ std::string FileSum(const wchar_t* file) {
     std::string r;
     HANDLE f = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (f == INVALID_HANDLE_VALUE) return r;
-    mbedtls_sha256_context c;
-    mbedtls_sha256_init(&c);
-    mbedtls_sha256_starts_ret(&c, 0);
+    Sha256* c = Sha256Start();
     static const DWORD SIZE = 65536;
     unsigned char* b = (unsigned char*)malloc(SIZE);
     DWORD n = 0;
     BOOL ok = b != NULL;
-    while (ok && (ok = ReadFile(f, b, SIZE, &n, NULL)) && n) mbedtls_sha256_update_ret(&c, b, n);
+    while (ok && (ok = ReadFile(f, b, SIZE, &n, NULL)) && n) Sha256Add(c, b, n);
     unsigned char sum[32];
-    mbedtls_sha256_finish_ret(&c, sum);
-    mbedtls_sha256_free(&c);
+    ok = Sha256End(c, sum) && ok;
     free(b);
     CloseHandle(f);
     if (ok) for (int i = 0; i < 32; i++) { r += hex[sum[i] >> 4]; r += hex[sum[i] & 15]; }

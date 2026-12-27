@@ -346,7 +346,7 @@ If something goes wrong
 
 Building
   src/build.sh cross-compiles on Linux with MinGW-w64 GCC (Ubuntu package
-  g++-mingw-w64-i686). src/mbedtls holds the parts of mbed TLS 2.28.10 that are
+  g++-mingw-w64-i686). src/mbedtls holds the parts of mbed TLS 4.1.2 that are
   needed for secure connections, because Windows XP's own are too old for YouTube.
   Its license is in src/mbedtls/LICENSE.
   The emoji pictures are Google's Noto Emoji (Apache License 2.0,
