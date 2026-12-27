@@ -44,15 +44,16 @@ template class basic_string<wchar_t>;
 }
 
 enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
-       IDC_SEEK, IDC_TIME, IDC_VOLUME, IDC_FULL, IDC_QUALITY, IDC_HOME, IDC_INFO,
-       IDC_ACCOUNT, IDC_SIGNIN, IDC_CODE, IDC_LIKE, IDC_DISLIKE, IDC_SIMILAR, IDC_COMMENTS,
+       IDC_SEEK, IDC_TIME, IDC_VOLUME, IDC_FULL, IDC_QUALITY, IDC_HOME,
+       IDC_ACCOUNT, IDC_SIGNIN, IDC_CODE, IDC_LIKE, IDC_DISLIKE, IDC_COMMENTS,
        IDC_SIDECLOSE, IDC_SORT, IDC_WRITE, IDC_SEND, IDC_NOREPLY,
        IDC_CHAT_WRITE, IDC_CHAT_SEND, IDC_CHAT_ALL, IDC_CHAT_NEW,
        IDC_INFO_SUBSCRIBE, IDC_INFO_COPY, IDC_INFO_SAVE,
-       IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS, IDC_DOWNLOAD };
+       IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS, IDC_DOWNLOAD, IDC_NEXT, IDC_PLAY_NEXT, IDC_PLAY_ON,
+       IDC_SUBTITLES };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
        WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED,
-       WM_SAVING_LINE, WM_SAVING_EXIT };
+       WM_SAVING_LINE, WM_SAVING_EXIT, WM_SUGGESTED };
 enum { TIMER_TICK = 1, TIMER_MOUSE, TIMER_REDRAW, TIMER_POLL, TIMER_SKIP, TIMER_COPIED };
 enum Job { JOB_NONE, JOB_SEARCH, JOB_LINKS, JOB_RENEW };   // the last gets a new link for the sound
 
@@ -102,11 +103,12 @@ static HINSTANCE g_inst;
 // With more than that, a larger one is fetched, see SizedUrl.
 static const Px THUMB_W = { 320 }, THUMB_H = { 180 }, AVATAR = { 36 }, GAP = { 8 };
 static const Px BAR_HEIGHT = { 66 }, SIDE_WIDTH = { 360 }, PHOTO = { 28 };       // PHOTO: of the account
-static HWND g_main, g_home, g_query, g_search, g_list, g_video, g_status, g_info;
+static HWND g_main, g_home, g_query, g_search, g_list, g_video, g_status;
 static HWND g_account, g_signButton, g_codeView;
 static HWND g_quality, g_bar, g_back, g_pause, g_seek, g_time, g_volume, g_full;
-static HWND g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton;      // see side.h for all of these
-static HWND g_side, g_sideTitle, g_sideClose, g_sort, g_writeText, g_write, g_send, g_noReply, g_sideList;
+static HWND g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_nextButton;      // see side.h for all of these
+static HWND g_side, g_sideTitle, g_sideClose, g_sort, g_writeText, g_write, g_send, g_noReply, g_sideList, g_playNext;
+static HWND g_subButton, g_subs;        // the lines themselves are in a window of their own, see subtitles.h
 static HWND g_chatText, g_chatWrite, g_chatSend, g_chatNew, g_chatAllButton;        // see chat.h
 static bool g_sideStale;           // the account has changed since
 static int g_sideMode;             // what is next to the video, 0 for nothing
@@ -123,6 +125,7 @@ static DWORD g_ytLaunched, g_busySince;
 static bool g_ytReady;
 static std::vector<Stream> g_offered;   // what the current video offers
 static std::vector<Stream> g_streams;   // one of these for each resolution, lowest first
+static bool g_doubtful;                 // YouTube may refuse what it offers over HLS, because the video is new
 static Str g_picked;                    // the resolution picked for this video only
 static int g_stream;                    // the one that is playing
 static std::vector<Sound> g_sounds;     // what it offers for sound
@@ -158,9 +161,11 @@ static Str g_opusPlayer;           // MPlayer copy that can play Opus, if we hav
 static bool g_playerView, g_fullscreen, g_started, g_paused, g_live, g_dragging;
 static HANDLE g_playerProc, g_playerJob, g_playerIn;
 static int g_playerSerial, g_length, g_pos;
+static double g_speed = 1;            // how fast the video plays, see speed.h. Always 1 for live videos
 static Str g_playTitle;
+static bool g_goingOn;                 // the next video starts from queue.h, not from a click
 static bool g_noTitle;                 // yt-dlp does not know it, see FillTitle
-static bool g_ended;               // the video is over but stays open, because the panel next to it is in use
+static bool g_ended;               // the video is over but stays open, see OnPlayerExit
 static bool g_noPicture;           // MPlayer could not set up the graphics card for this video
 static int g_filmRefusals;             // how often YouTube has refused the file of this video
 static int g_filmSerial;
@@ -264,6 +269,8 @@ static void Log(Str s) {
     WriteFile(f, line.data(), (DWORD)line.size(), &n, NULL);
     CloseHandle(f);
 }
+
+#include "crash.h"
 
 static Str Since(DWORD start) {
     DWORD t = (GetTickCount() - start) / 100;
@@ -590,6 +597,9 @@ static Str AudioFormats() {
 }
 
 // What yt-dlp is asked for in every case. The same options serve searches and videos.
+// Of a video that is less than two days old, yt-dlp would download a bit of every HLS format to see whether YouTube
+// refuses it. With all that we ask for, that took a Pentium 4 ten seconds. The last field tells us instead that it
+// would have, see DropDoubtful.
 static Str YtDlpOptions() {
     Str f;
     for (int i = 0; i < FORMAT_COUNT; i++) {
@@ -600,10 +610,13 @@ static Str YtDlpOptions() {
     // Every format of a video is printed on a line of its own, then DONE. A search prints
     // its results the same way, then LIST.
     // Without --simulate, yt-dlp would download it all after answering.
-    return Str(L" --ignore-config --encoding utf-8 --flat-playlist --no-playlist --simulate -f ") + Quote(f) +
+    // --write-subs only makes it pick one address for each language. For SUBS see subtitles.h.
+    return Str(L" --ignore-config --encoding utf-8 --flat-playlist --no-playlist --simulate --no-check-formats --write-subs --sub-langs all,-live_chat --sub-format srv1 -f ") + Quote(f) +
         L" --print \"@@%(id)s\t%(duration|0)d\t%(live_status|)s\t%(channel,uploader|)s\t%(title)s\t%(format_id|)s\t%(url|)s\t"
         L"%(vcodec|)s\t%(acodec|)s\t%(width|0)s\t%(height|0)s\t%(fps|0)s\t%(tbr,abr|0)s\t%(asr|0)s\t%(audio_channels|0)s\t"
-        L"%(view_count|)s\t%(like_count|)s\t%(protocol|)s\""
+        L"%(view_count|)s\t%(like_count|)s\t%(protocol|)s\t%(__needs_testing|)s\""
+        L" --print \"pre_process:@@C%(chapters|)j\""         // before the others, and only once
+        L" --print \"after_video:@@SUBS\t%(requested_subtitles|{})j\t%(automatic_captions|{}).2000j\""
         L" --print \"after_video:@@DONE\" --print \"playlist:@@LIST\"";
 }
 
@@ -665,6 +678,7 @@ static bool RunYtDlp(Job job, const Str& address, const Str& busy) {
 }
 
 #include "mpv.h"
+#include "speed.h"
 #include "waiting.h"
 
 // ---------------------------------------------------------------- player
@@ -695,6 +709,22 @@ static void KeepPosition();
 static void HistoryAt(double now);
 static void HistoryPaused();
 static void HistoryEnd();
+static bool BufferAnswered(const std::string& line);       // see seekbar.h for these
+static void ReadChapters(const std::string& json);
+static void SeekBarNewPlayer();
+static void SeekBarNewVideo();
+static void QueuePlays(const Str& id);       // see queue.h for these
+static void LeaveList();
+static bool GoOnByItself();
+static bool StaysOpen();
+static bool HasNext();
+static void GiveUp(const Str& why);
+static void SubsNewVideo();            // see subtitles.h for these
+static void OnTracks(const std::string& line);
+static void SubsAt(double now);
+static void SubsHold();
+static void SubsTick();
+static void SubsChanged();
 
 static void MpvGaveUp(bool broken);
 static void PlayerCmd(const Str& s) {
@@ -767,6 +797,7 @@ static void ShowPlayerView(bool on) {
     }
     Layout();
     RingTick();
+    SubsTick();
     WantPictures();
     SetWindowTextW(g_main, on ? (g_playTitle + L" - TubeXPerience").c_str() : L"TubeXPerience");
     SetFocus(on ? g_video : g_list);
@@ -784,10 +815,38 @@ static void BackToResults(const Str& status) {
     CloseSound();
     StopPlayer();
     if (!g_relay.empty()) RelayStopVideo();
+    LeaveList();
     if (g_sideMode) OpenSide(g_sideMode);         // closes it
     ShowPlayerView(false);
     Status(status);
     WarmYtDlp(false);
+}
+
+// The right end of the status bar says what is playing. What is said at the left keeps at least a third of the bar.
+static Str g_playingInfo;
+static void SplitStatus() {
+    static Str shown;
+    static int leftWas = -1;
+    Str s = g_playerView ? g_playingInfo : Str();
+    RECT rc;
+    GetClientRect(g_status, &rc);
+    HDC dc = GetDC(g_status);
+    HGDIOBJ old = SelectObject(dc, (HFONT)SendMessageW(g_status, WM_GETFONT, 0, 0));
+    SIZE size;
+    GetTextExtentPoint32W(dc, s.c_str(), (int)s.size(), &size);
+    SelectObject(dc, old);
+    ReleaseDC(g_status, dc);
+    int left = rc.right - size.cx - S(32);         // with room for the corner that changes the size of the window
+    if (left < rc.right / 3) left = rc.right / 3;
+    if (s.empty()) left = -1;
+    if (left != leftWas) {
+        int ends[2] = { left, -1 };
+        SendMessageW(g_status, SB_SETPARTS, s.empty() ? 1 : 2, (LPARAM)ends);
+    }
+    // Two tabs in front move a text to the right.
+    if (!s.empty() && (s != shown || leftWas < 0)) SendMessageW(g_status, SB_SETTEXTW, 1, (LPARAM)(L"\t\t" + s).c_str());
+    shown = s;
+    leftWas = left;
 }
 
 static void ShowInfo() {
@@ -795,7 +854,9 @@ static void ShowInfo() {
     if (!g_hardware.empty() && !s.empty()) s += L", decoded by the graphics card";
     if (g_sound >= 0 && !g_streams.empty() && g_streams[g_stream].height && g_streams[g_stream].sound.empty()) s += L"   |   " + g_sounds[g_sound].info;
     if (!g_views.empty()) s += L"   |   " + g_views;
-    SetWindowTextW(g_info, s.c_str());
+    if (s == g_playingInfo) return;
+    g_playingInfo = s;
+    SplitStatus();
 }
 
 static void StartPlayer(int from) {
@@ -814,6 +875,8 @@ static void StartPlayer(int from) {
     g_mpv = mpv;
     g_hardware.clear();
     g_pos = from;
+    SeekBarNewPlayer();
+    SubsAt(from);
     if (!from) SponsorUserSeek(0);
     const Stream& st = g_streams[g_stream];
     Log(L"Playing " + st.name + (from ? L" from " + Clock(from) : Str()));
@@ -839,6 +902,7 @@ static void StartPlayer(int from) {
     // it go up to 20 ms for each picture. Only for our copy: without the change to check_framedrop
     // MPlayer would run away from the sound after a seek.
     if (!g_opusPlayer.empty() && !g_live) cmd += L" -mc 0.02";
+    cmd += SpeedOptions();
     if (from > 0) cmd += L" -ss " + Num(from);
     // MPlayer asks the graphics card for a buffer as large as the video, and old ones refuse that
     // for 1080p. With -xy the buffer is no wider than the screen. If that is not enough either,
@@ -865,7 +929,7 @@ static void StartPlayer(int from) {
     if (!g_mpv && !sound.empty() && st.height) cmd += L" -audiofile " + Quote(sound);
     if (g_mpv) {
         cmd = Quote(exe) + L" " + MpvOptions() + L" --wid=" + Num((int)(INT_PTR)g_video) +
-            L" --volume=" + Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0));
+            L" --volume=" + Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)) + SpeedOptions();
         if (from > 0) cmd += L" --start=" + Num(from);
         if (!sound.empty()) cmd += L" " + Quote(L"--audio-file=" + sound);
     }
@@ -911,6 +975,7 @@ static void TogglePause() {
         return;
     }
     if (!g_started) return;
+    SubsHold();
     g_paused = !g_paused;
     NotStuck();
     PlayerCmd(L"pause");
@@ -929,6 +994,7 @@ static void SeekPlayer(double to, bool again = false) {
     int tenths = (int)(to * 10);
     g_pos = tenths / 10;
     MayWait(true);
+    SubsAt(to);
     SponsorSought();
     PlayerCmd(L"pausing_keep seek " + Num(g_pos) + L"." + Num(tenths % 10) + L" 2");
     SendMessageW(g_seek, TBM_SETPOS, TRUE, g_pos);
@@ -958,7 +1024,7 @@ static void UseH264(const wchar_t* why) {
     Log(L"Using H.264");
     int from = g_pos ? g_pos : g_resume;
     ChooseStreams();
-    if (g_streams.empty()) { BackToResults(why); return; }
+    if (g_streams.empty()) { GiveUp(why); return; }
     ListQualities();
     EnablePlayerControls(false);
     SetWindowTextW(g_pause, L"Pause");
@@ -976,7 +1042,7 @@ static void MpvGaveUp(bool broken) {
 
 static void OnPlayerLine(const std::string& raw) {
     Str s = FromUtf8(raw);
-    if (SeekAnswered(raw)) return;
+    if (SeekAnswered(raw) || BufferAnswered(raw) || SpeedAnswered(raw)) return;
     if (raw.compare(0, 4, "ANS_") == 0) g_asked = false;
     if (raw.compare(0, 13, "ANS_time_pos=") == 0) {
         double now = strtod(raw.c_str() + 13, NULL);
@@ -993,6 +1059,7 @@ static void OnPlayerLine(const std::string& raw) {
         ShowTime();
         HistoryAt(now);
         SponsorAt(now);
+        SubsAt(now);
         return;
     }
     if (raw.compare(0, 13, "ANS_hardware=") == 0) {
@@ -1031,6 +1098,7 @@ static void OnPlayerLine(const std::string& raw) {
             PlayerCmd(L"hardware");
             MpvFit();                  // the same for its size
         }
+        SpeedStarted();
         Status(PlayingText());
     }
 }
@@ -1044,18 +1112,19 @@ static void OnPlayerExit() {
     }
     if (!played && g_mpv && g_attempts > 1) { MpvGaveUp(g_mpvSerial != g_playerSerial); return; }
     if (!played && LookUpAgain(3)) return;
-    if (played && g_sideMode && !g_live) {     // someone may still be reading or writing comments
+    if (played && GoOnByItself()) return;
+    if (played && ((g_sideMode && !g_live) || StaysOpen())) {      // someone may still be reading or writing comments
         Str title = g_playTitle;
         HistoryEnd();
         StopPlayer();
         g_ended = true;
         EnableWindow(g_seek, FALSE);
         SetWindowTextW(g_pause, L"Replay");
-        Status(L"Finished: " + title);
+        Status(L"Finished: " + title + (HasNext() ? L". Press N for the next video." : L""));
         return;
     }
-    BackToResults(played ? L"Finished: " + g_playTitle
-                         : L"MPlayer could not play this video. Details are in the logs folder.");
+    if (played) BackToResults(L"Finished: " + g_playTitle);
+    else GiveUp(L"MPlayer could not play this video. Details are in the logs folder.");
 }
 
 // ---------------------------------------------------------------- search and links
@@ -1081,6 +1150,7 @@ static bool LookUp() {
     g_streams.clear();
     g_sounds.clear();
     g_sound = -1;
+    g_doubtful = false;
     g_attempts++;
     return RunYtDlp(JOB_LINKS, L"https://www.youtube.com/watch?v=" + g_playId, L"Getting the video");
 }
@@ -1094,12 +1164,15 @@ static bool LookUpAgain(int most) {
 }
 
 static void Play(const Str& id, const Str& title) {
-    NavSound();
+    if (!g_goingOn) NavSound();
     HistoryEnd();                      // of the video that was playing until now
     g_playId = id;
+    QueuePlays(id);
     g_picked.clear();
     ResetSide();
     ExtrasNewVideo();
+    SeekBarNewVideo();
+    SubsNewVideo();
     g_attempts = g_renewals = g_filmRefusals = 0;
     g_via = VIA_NOBODY;
     g_mpvFailed = false;
@@ -1135,6 +1208,7 @@ enum FetchKind { FETCH_NONE, FETCH_HOME, FETCH_SEARCH, FETCH_THUMB, FETCH_AVATAR
                  FETCH_FACE,                    // the address of a channel picture, see faces.h
                  FETCH_TRACKING, FETCH_TELL, FETCH_STS,         // the watch history, see history.h
                  FETCH_SPONSORS, FETCH_DISLIKES,        // from outside YouTube, see extras.h
+                 FETCH_SUBTITLES,
                  // These belong to the account and not to a list.
                  FETCH_CODE, FETCH_POLL, FETCH_TOKEN, FETCH_CHANNELS, FETCH_PHOTO, FETCH_WEBSITE,
                  // These belong to the video that is playing, see side.h.
@@ -1215,8 +1289,15 @@ static void OpenChannelByHandle(const Str& handle);
 static void OpenChannelByVideo(const Str& video, const Str& name);
 static void OnSubscribed(Fetch* f);
 static void OnExtra(Fetch* f);
+static void OnSubtitles(Fetch* f);
 static void DrawChannel(HDC dc, HDC mem, Video& v, const RECT& r);
 static bool g_channelOpen;             // the list is that of one channel
+static std::string FilterParams();       // see search.h for these
+static bool Filtered();
+static bool IsFilter(HWND h);
+static void ShowFilters();
+static void HideSuggestions();
+static std::string Percent(const std::string& s);
 static int g_homeTries;
 static void OpenCookies();               // see cookies.h for these
 static void OnWebsiteChecked(Fetch* f);
@@ -1225,7 +1306,8 @@ static bool ChatHasPage();
 static void ChatInBrowser();
 static bool g_signing;                 // the code is on screen, or on its way
 
-enum { FETCH_THREADS = 3, MOST_VIDEOS = 400, MOST_IN_LIST = 5000 };       // a playlist is as long as YouTube lets it be
+enum { FETCH_THREADS = 3, MOST_VIDEOS = 400, MOST_IN_LIST = 5000,        // a playlist is as long as YouTube lets it be
+       KEEP_AROUND = MOST_VIDEOS };    // so many videos before and after those on screen keep their pictures
 static std::vector<Fetch*> g_fetches;  // waiting, the next one first
 static CRITICAL_SECTION g_fetchLock;
 static HANDLE g_fetchCount;            // semaphore: one for each that is waiting
@@ -1233,6 +1315,11 @@ static int g_listSerial;               // grows with every new list, so late ans
 static FetchKind g_feed;               // the list that is being fetched, if any
 static Str g_searchText;
 static bool g_searched;                // the list was searched for, not opened with Home
+enum { FILTER_DATE, FILTER_LENGTH, FILTER_ORDER, FILTER_COUNT };
+struct Filters { int pick[FILTER_COUNT] = {}; };   // lines of FILTERS, see search.h
+static Filters g_filters;              // what the list was searched with
+static bool g_forVideos;               // it was searched for videos, not for channels
+static bool g_typing;                  // the text in the search box is newer than the last search
 static std::vector<std::string> g_more;     // YouTube's marks for what comes after this list
 static bool g_moreAsked, g_moreWeb;    // moreWeb: the mark is the website's, see find.h
 static Str g_listTotal;                // "240 videos", if YouTube said how long the whole list is
@@ -1293,6 +1380,7 @@ static void BeginList(FetchKind kind) {
     if (g_job != JOB_NONE) DropYtDlp();
     ClearVideos();
     CloseChannel();
+    ShowFilters();
     g_more.clear();
     g_moreAsked = g_moreWeb = false;
     g_feed = kind;
@@ -1353,36 +1441,42 @@ static void OpenHome() {
     OpenPage(0);
 }
 
+static void SearchAgain();
 static void Search() {
     Str q = WindowText(g_query);
     size_t a = q.find_first_not_of(L" \t"), b = q.find_last_not_of(L" \t");
     if (a == Str::npos) return;
     q = q.substr(a, b - a + 1);
     Str id = VideoIdFromLink(q);
+    HideSuggestions();
+    g_typing = false;
     if (!id.empty()) { Play(id, q); return; }
+    // They stay for another search from the results, where they are in view.
+    if (!g_searched || !g_forVideos) g_filters = Filters();
+    g_searchText = q;
+    SearchAgain();
+}
+
+// Searches for g_searchText with g_filters.
+static void SearchAgain() {
     NavSound();
     CancelSignIn();
     g_notice.clear();
-    g_searchText = q;
-    g_searched = true;
+    g_searched = g_forVideos = true;
     SetPage(-1);
-    std::string u = ToUtf8(q), e;
+    std::string u = ToUtf8(g_searchText), e;
     for (size_t i = 0; i < u.size(); i++) {
         if (u[i] == '"' || u[i] == '\\') e += '\\';
         e += (BYTE)u[i] < 32 ? ' ' : u[i];
     }
-    // params is YouTube's "videos only" filter, the one yt-dlp's own search uses.
-    AskList(FETCH_SEARCH, "\"query\":\"" + e + "\",\"params\":\"EgIQAfABAQ==\"");
+    AskList(FETCH_SEARCH, "\"query\":\"" + e + "\",\"params\":\"" + FilterParams() + "\"");
 }
 
 // The way without us talking to YouTube: slower, and without channel pictures.
 static void SearchWithYtDlp() {
     // Percent-encoded, so it survives whatever code page yt-dlp reads its input in.
-    static const wchar_t hex[] = L"0123456789ABCDEF";
-    std::string u = ToUtf8(g_searchText);
-    Str e;
-    for (size_t i = 0; i < u.size(); i++) { e += L'%'; e += hex[(BYTE)u[i] >> 4]; e += hex[u[i] & 15]; }
-    RunYtDlp(JOB_SEARCH, L"https://www.youtube.com/results?search_query=" + e + L"&sp=EgIQAfABAQ%3D%3D", L"Searching with yt-dlp");
+    RunYtDlp(JOB_SEARCH, L"https://www.youtube.com/results?search_query=" + FromUtf8(Percent(ToUtf8(g_searchText)) + "&sp=" + FilterParams()),
+             L"Searching with yt-dlp");
 }
 
 // XP's fonts have no emoji and no "fancy" letters, and would show boxes. The letters become plain ones.
@@ -1477,6 +1571,7 @@ static void OnFetched(Fetch* f) {
     if (f->kind >= FETCH_WATCH) { OnSide(f); return; }
     if (f->kind >= FETCH_CODE) { OnAccountFetched(f); delete f; return; }
     if (f->kind == FETCH_SPONSORS || f->kind == FETCH_DISLIKES) { OnExtra(f); delete f; return; }
+    if (f->kind == FETCH_SUBTITLES) { OnSubtitles(f); delete f; return; }
     if (f->kind == FETCH_TRACKING || f->kind == FETCH_TELL || f->kind == FETCH_STS) { OnHistory(f); delete f; return; }
     if (f->kind == FETCH_FACE) { OnFace(f); delete f; return; }
     if (f->kind == FETCH_SUBSCRIBE) { OnSubscribed(f); delete f; return; }
@@ -1516,7 +1611,7 @@ static void OnFetched(Fetch* f) {
                 Num((int)f->body.size() / 1024) + L" KB" : L"Failed after " + Since(g_busySince) + L": " + error);
     if (g_videos.empty() && f->kind == FETCH_SEARCH && !f->ok) SearchWithYtDlp();
     else if (g_videos.empty()) {
-        Status(f->kind == FETCH_SEARCH ? Str(L"Nothing found.") :
+        Status(f->kind == FETCH_SEARCH ? Str(Filtered() ? L"Nothing found with these filters." : L"Nothing found.") :
                L"No recommendations" + (error.empty() ? Str() : L": " + error) + L". You can still search.");
     } else {
         Status(g_notice + (f->kind == FETCH_HOME ? Str(L"Recommended videos. ") : Str()) + Num((int)g_videos.size()) +
@@ -1548,6 +1643,18 @@ static RECT ItemRect(int i) {
     int x = gap + i % g_columns * (THUMB_W + gap), y = g_headH + GAP + i / g_columns * g_itemH - g_scroll;
     RECT r = { x, y, x + THUMB_W, y + g_itemH };
     return r;
+}
+
+// The videos from *first up to, but not including, *last are in the rows between top and bottom, as seen in the window.
+// A list can have thousands, so whatever happens often must not go over all of them.
+static void ItemsBetween(int top, int bottom, int* first, int* last) {
+    *first = *last = 0;
+    if (!g_itemH) return;
+    int start = g_headH + GAP - g_scroll, n = (int)g_videos.size();
+    if (bottom <= start) return;
+    *first = top <= start ? 0 : (top - start) / g_itemH * g_columns;
+    *last = ((bottom - 1 - start) / g_itemH + 1) * g_columns;
+    if (*last > n) *last = n;
 }
 
 static void ScrollTo(int y);
@@ -1690,6 +1797,13 @@ static void UnpackPicture(Picture* p, int w, int h, int round, COLORREF back) {
 
 static void FreePicture(Picture* p) { if (p->bitmap) { DeleteObject(p->bitmap); p->bitmap = NULL; } }
 
+// Lets go of the JPEG too. It is fetched again when it is needed.
+static void ForgetPicture(Picture* p) {
+    if (p->state != PIC_HERE) return;
+    std::string().swap(p->data);
+    p->state = PIC_NONE;
+}
+
 static void FreePictures() {
     for (size_t i = 0; i < g_videos.size(); i++) { FreePicture(&g_videos[i].thumb); FreePicture(&g_videos[i].avatar); }
 }
@@ -1768,7 +1882,7 @@ static void UnpackAhead() {
 }
 
 // Fetches the pictures that are on screen and those just below, in reading order, and lets go of
-// the ones that are far away. Whatever was still waiting for another part of the list is withdrawn.
+// the ones that are far away, unpacked ones first. Whatever was still waiting for another part of the list is withdrawn.
 static void WantPictures() {
     EnterCriticalSection(&g_fetchLock);
     for (size_t i = g_fetches.size(); i-- > 0; ) {
@@ -1792,6 +1906,7 @@ static void WantPictures() {
     for (int i = 0; i < (int)g_videos.size(); i++) {
         Video& v = g_videos[i];
         if (i < first - page || i >= last + page) { FreePicture(&v.thumb); FreePicture(&v.avatar); }
+        if (i < first - KEEP_AROUND - page || i >= last + KEEP_AROUND + page) { ForgetPicture(&v.thumb); ForgetPicture(&v.avatar); }
         if (i < first || i >= last) continue;
         for (int k = 0; k < 2; k++) {
             Picture& p = k ? v.avatar : v.thumb;
@@ -1896,8 +2011,9 @@ static void LayoutGrid() {
 static void ShowList() {
     g_scroll = g_selected = 0;
     LayoutGrid();
-    // Recommendations can arrive while something is being typed, which must not lose the keyboard.
-    if (!g_videos.empty() && !g_playerView && !g_signing && (g_searched || GetFocus() != g_query)) SetFocus(g_list);
+    // Lists can arrive while something is being typed, which must not lose the keyboard. Nor must a filter.
+    HWND f = GetFocus();
+    if (!g_videos.empty() && !g_playerView && !g_signing && (f == g_query ? g_searched && !g_typing : !IsFilter(f))) SetFocus(g_list);
 }
 
 static void Select(int i) {
@@ -1916,7 +2032,9 @@ static void Select(int i) {
 
 static int ItemAt(LPARAM lp) {
     POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
-    for (int i = 0; i < (int)g_videos.size(); i++) {
+    int first, last;
+    ItemsBetween(p.y, p.y + 1, &first, &last);
+    for (int i = first; i < last; i++) {
         RECT r = ItemRect(i);
         r.bottom -= S(12);
         if (PtInRect(&r, p)) return i;
@@ -2034,7 +2152,9 @@ static void DrawItem(HDC dc, HDC mem, int i) {
 
 static void DrawGrid(HDC dc, HDC mem, const RECT& c) {
     if (g_headH && c.top < g_headH - g_scroll) DrawHead(dc, mem);
-    for (int i = 0; i < (int)g_videos.size(); i++) {
+    int first, last;
+    ItemsBetween(c.top - S(4), c.bottom + S(4), &first, &last);
+    for (int i = first; i < last; i++) {
         RECT r = ItemRect(i), x;
         InflateRect(&r, S(4), S(4));
         if (IntersectRect(&x, &r, &c)) DrawItem(dc, mem, i);
@@ -2134,6 +2254,7 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 #include "icons.h"
 #include "pages.h"
+#include "search.h"
 #include "signin.h"
 #include "cookies.h"
 #include "subscriptions.h"
@@ -2189,11 +2310,12 @@ static void AddStream(const std::vector<Str>& r) {
     if (hz) audio += L", " + Num(hz / 1000) + (hz % 1000 ? L"." + Num(hz % 1000 / 100) : Str()) + L" kHz";
     if (channels) audio += channels == 1 ? L" mono" : channels == 2 ? L" stereo" : L", " + Num(channels) + L" channels";
     bool https = r.size() > 17 && r[17] == L"https";
+    if (r.size() > 18 && !r[18].empty()) g_doubtful = true;
     if (n == L"140" || n == L"139") {
         // Goes with VP9 and AV1 of a live video, see RelayLive.
         if (g_live && https && n == L"140") g_liveSound = r[6];
         // Without HLS it is the only AAC.
-        if (!g_live && https && (g_via || WholeSound())) { Sound s = { _wtoi(n.c_str()), r[6], audio + rate }; g_sounds.push_back(s); }
+        if (!g_live && https && (g_via || g_doubtful || WholeSound())) { Sound s = { _wtoi(n.c_str()), r[6], audio + rate }; g_sounds.push_back(s); }
         return;
     }
     if (n == L"251" || n == L"234" || n == L"233") {
@@ -2231,6 +2353,25 @@ static void AddStream(const std::vector<Str>& r) {
     st.info += rate;
     if (!st.height || !st.sound.empty()) st.info += L"   |   " + audio;
     g_offered.push_back(st);
+}
+
+// Of a new video, YouTube refuses most of what it offers over HLS. So that is left out if there is the same as one file.
+static void DropDoubtful() {
+    if (!g_doubtful) return;
+    std::vector<Stream> films;
+    std::vector<Sound> sounds;
+    bool file = false;
+    for (size_t i = 0; i < g_offered.size(); i++) {
+        const Stream& s = g_offered[i];
+        if (s.file) file = true;
+        if (s.file || s.codec != L'h' || !s.height) films.push_back(s);
+    }
+    for (size_t i = 0; i < g_sounds.size(); i++)
+        if (g_sounds[i].format != 234 && g_sounds[i].format != 233) sounds.push_back(g_sounds[i]);
+    Log(file ? L"A new video: HLS is left out" : L"A new video, but there is only HLS");
+    if (!file) return;
+    g_offered.swap(films);
+    if (!sounds.empty()) g_sounds.swap(sounds);
 }
 
 // How much the user wants a codec: 0 for not at all. H.264 always comes last, because every video has it.
@@ -2332,7 +2473,7 @@ static void UseAac() {
         int format = g_sounds[i].format;
         if (format != 251 && (opus || format == 234 || format == 233)) rest.push_back(g_sounds[i]);
     }
-    if (rest.empty()) { BackToResults(L"YouTube refuses the sound of this video. Please try again."); return; }
+    if (rest.empty()) { GiveUp(L"YouTube refuses the sound of this video. Please try again."); return; }
     if (g_relayed) {                     // it was refused in the middle: go on from here
         g_resume = g_pos;
         StopPlayer();
@@ -2389,7 +2530,7 @@ static void OnFilmRefused(int status) {
         return;
     }
     if (++g_filmRefusals == 1) { Log(L"Asking for new links"); LookUp(); return; }
-    if (last) BackToResults(why); else UseH264(why);
+    if (last) GiveUp(why); else UseH264(why);
 }
 
 static void OnSoundReady(int status) {
@@ -2414,6 +2555,7 @@ static void OnSoundReady(int status) {
 
 #include "restricted.h"
 #include "saving.h"
+#include "subtitles.h"
 
 // The answer is complete (or yt-dlp gave up).
 static void FinishYtDlp() {
@@ -2424,15 +2566,16 @@ static void FinishYtDlp() {
     if (job == JOB_RENEW) { RenewSound(); return; }
     if (job == JOB_SEARCH) {
         WarmYtDlp(false);     // the next one loads while the user reads the results
-        if (g_videos.empty()) { Status(g_ytError.empty() ? L"Nothing found." : g_ytError); return; }
+        if (g_videos.empty()) { Status(!g_ytError.empty() ? g_ytError : Filtered() ? Str(L"Nothing found with these filters.") : Str(L"Nothing found.")); return; }
         Status(Num((int)g_videos.size()) + L" videos, found in " + took + L".");
         ShowList();
         return;
     }
+    DropDoubtful();
     ChooseStreams();
     if (g_streams.empty()) {
         if (AskOtherwise()) return;
-        BackToResults(g_ytError.empty() ? L"This video has no stream that can be played." : g_ytError);
+        GiveUp(g_ytError.empty() ? L"This video has no stream that can be played." : g_ytError);
         return;
     }
     // No new copy is started here: loading it could make the video stutter.
@@ -2460,6 +2603,8 @@ static void OnYtDlpLine(const std::string& raw) {
         if (l.compare(0, 8, L"WARNING:") && l.compare(0, 11, L"Deprecated ")) g_ytError = l;
         return;
     }
+    if (l.compare(0, 4, L"@@C[") == 0 && g_job == JOB_LINKS) { ReadChapters(raw.substr(3)); return; }
+    if (l.compare(0, 7, L"@@SUBS\t") == 0) { if (g_job == JOB_LINKS) OnTracks(raw.substr(7)); return; }
     std::vector<Str> r = Split(l.substr(2), L'\t');
     if (r.size() < 17) return;
     if (g_job == JOB_SEARCH) { AddVideo(r); return; }
@@ -2487,10 +2632,11 @@ static void OnYtDlpExit() {
 // In full screen the controls sit in g_bar, a window of its own above the video, because
 // MPlayer paints over anything that shares a window with it.
 static void HoldControls(HWND parent) {
-    HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full, g_info,
-                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton };
+    HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full,
+                 g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
     if (GetParent(c[0]) == parent) return;
-    for (int i = 0; i < 14; i++) SetParent(c[i], parent);
+    for (size_t i = 0; i < sizeof c / sizeof *c; i++) SetParent(c[i], parent);
+    SetParent(g_speedList, parent);
 }
 
 static void Layout() {
@@ -2504,6 +2650,7 @@ static void Layout() {
     int sh = rs.bottom - rs.top;
     if (bars) h -= sh;
     ShowWindow(g_status, bars ? SW_SHOW : SW_HIDE);
+    SplitStatus();
 
     int search = g_playerView ? SW_HIDE : SW_SHOW, play = g_playerView ? SW_SHOW : SW_HIDE;
     MoveWindow(g_home, T(8), S(8), T(70), S(24), TRUE);
@@ -2512,6 +2659,7 @@ static void Layout() {
     MoveWindow(g_search, account - T(10) - T(92) - T(4) - T(74), S(8), T(74), S(24), TRUE);
     MoveWindow(g_find, account - T(10) - T(92), S(8), T(92), S(24), TRUE);
     int head = LayoutChannel(S(40), w) + LayoutPages(S(40));
+    head += LayoutFilters(S(40) + head, w, head);
     MoveWindow(g_account, account, S(4), T(160), S(32), TRUE);
     MoveWindow(g_signButton, w - T(172), S(8), T(78), S(24), TRUE);
     MoveWindow(g_options, w - T(88), S(8), T(80), S(24), TRUE);
@@ -2556,14 +2704,15 @@ static void Layout() {
     MoveWindow(g_like, T(8), y + S(31), T(88), S(24), TRUE);
     int more = DislikesOn() ? T(26) : 0;  // room for the number
     MoveWindow(g_dislike, T(98), y + S(31), T(70) + more, S(24), TRUE);
-    MoveWindow(g_similarButton, T(174) + more, y + S(31), T(108), S(24), TRUE);
-    MoveWindow(g_commentsButton, T(284) + more, y + S(31), T(92), S(24), TRUE);
-    MoveWindow(g_downloadButton, T(378) + more, y + S(31), T(92), S(24), TRUE);
-    MoveWindow(g_info, T(480) + more, y + S(36) - (High(16) - S(16)) / 2, w - T(488) - more, High(16), TRUE);
+    MoveWindow(g_nextButton, T(174) + more, y + S(31), T(94), S(24), TRUE);
+    MoveWindow(g_commentsButton, T(270) + more, y + S(31), T(92), S(24), TRUE);
+    MoveWindow(g_downloadButton, T(364) + more, y + S(31), T(92), S(24), TRUE);
+    MoveWindow(g_subButton, T(458) + more, y + S(31), T(88), S(24), TRUE);
+    LayoutSpeed(T(550) + more, w, y + S(31));
     ShowWindow(g_video, play);
-    HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full, g_info,
-                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton };
-    for (int i = 0; i < 14; i++) ShowWindow(c[i], play);
+    HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full,
+                 g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
+    for (size_t i = 0; i < sizeof c / sizeof *c; i++) ShowWindow(c[i], play);
     ShowWindow(g_side, side ? SW_SHOW : SW_HIDE);
     ShowWindow(g_bar, !bars && (g_barShown || g_barSlide.on) ? SW_SHOWNA : SW_HIDE);
     if (!bars && g_barShown) RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
@@ -2581,7 +2730,7 @@ static void CheckMouse() {
         if (g_hideCursor) { g_hideCursor = false; SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_ARROW)); }
     }
     HWND at = WindowFromPoint(p);
-    bool onVideo = at == g_video || IsChild(g_video, at);
+    bool onVideo = at == g_video || at == g_subs || IsChild(g_video, at);
     if (!g_hideCursor && onVideo && g_started && !g_paused && now - g_mouseMoved > 2000) {
         g_hideCursor = true;
         SetCursor(NULL);
@@ -2600,7 +2749,7 @@ static void CheckMouse() {
     inside = inside && p.x < rc.left + g_barWidth;
     bool onBar = g_barShown && inside && p.y >= rc.bottom - BAR_HEIGHT;
     bool coming = inside && p.y >= rc.bottom - BAR_HEIGHT - S(70) && now - g_mouseMoved < 300;
-    bool busy = g_barShown && (GetCapture() || SendMessageW(g_quality, CB_GETDROPPEDSTATE, 0, 0));
+    bool busy = g_barShown && (GetCapture() || SpeedOpen() || SendMessageW(g_quality, CB_GETDROPPEDSTATE, 0, 0));
     if (onBar || coming || busy) {
         g_barSeen = now;
         if (!g_barShown) ShowBar(true);
@@ -2610,24 +2759,7 @@ static void CheckMouse() {
     }
 }
 
-// Clicking the seek bar jumps to that spot instead of paging.
-static LRESULT CALLBACK SeekProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
-    if (m == WM_LBUTTONDOWN) {
-        RECT ch, th;
-        SendMessageW(h, TBM_GETCHANNELRECT, 0, (LPARAM)&ch);
-        SendMessageW(h, TBM_GETTHUMBRECT, 0, (LPARAM)&th);
-        int x = GET_X_LPARAM(lp), tw = th.right - th.left;
-        int span = ch.right - ch.left - tw;
-        if ((x < th.left || x >= th.right) && span > 0) {
-            int off = x - ch.left - tw / 2;
-            off = off < 0 ? 0 : off > span ? span : off;
-            SeekTo(MulDiv(off, g_length, span));
-            SetFocus(g_video);
-            return 0;
-        }
-    }
-    return CallWindowProcW(g_seekProc, h, m, wp, lp);
-}
+#include "seekbar.h"
 
 static LRESULT CALLBACK VideoProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_LBUTTONDOWN) SetFocus(h);
@@ -2697,6 +2829,7 @@ static void FitPictures() {
         if (!g_videos[i].face) FitPicture(&g_videos[i].avatar, AVATAR); else FreePicture(&g_videos[i].avatar);
     }
     for (size_t i = 0; i < g_similar.size(); i++) FitPicture(&g_similar[i].thumb, THUMB_W);
+    for (size_t i = 0; i < g_next.size(); i++) FitPicture(&g_next[i].thumb, THUMB_W);
     for (size_t i = 0; i < g_comments.size(); i++) FitPicture(&g_comments[i].photo, AVATAR);
     for (size_t i = 0; i < g_chat.size(); i++) FitPicture(&g_chat[i].photo, SMALL_AVATAR);
     for (size_t i = 0; i < g_infoOwners.size(); i++) FitPicture(&g_infoOwners[i].photo, INFO_PHOTO);
@@ -2767,13 +2900,15 @@ static void ApplyTheme() {
     Log(g_dark ? L"Dark colors" : L"Light colors");
     // The round corners of the pictures have the color of what is behind them.
     FreePictures();
-    for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
+    for (size_t i = 0; i < g_next.size(); i++) FreePicture(&g_next[i].thumb);
     for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
     for (size_t i = 0; i < g_chat.size(); i++) FreePicture(&g_chat[i].photo);
     FreeOwnerPhotos();
     FreeHead();
     FreePicture(&g_photo);
     ThemeWindows(true);
+    MakePlayOn();
+    Layout();                          // puts it in its place
     RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     if (g_playerView) SetTimer(g_main, TIMER_REDRAW, 700, NULL);
@@ -2787,6 +2922,7 @@ static void CreateControls() {
     g_search = Child(L"BUTTON", L"Search", WS_TABSTOP | BS_DEFPUSHBUTTON, IDC_SEARCH);
     CreateFind();
     CreatePages();
+    CreateFilters();
     g_account = Child(L"TxpAccount", L"", 0, IDC_ACCOUNT);
     g_signButton = Child(L"BUTTON", L"Sign in", WS_TABSTOP, IDC_SIGNIN);
     g_options = Child(L"BUTTON", L"Options", WS_TABSTOP, IDC_OPTIONS);
@@ -2795,6 +2931,7 @@ static void CreateControls() {
     g_list = Child(L"TxpGrid", L"", WS_TABSTOP | WS_VSCROLL, IDC_LIST, WS_EX_CLIENTEDGE);
     g_video = Child(L"TxpVideo", L"", WS_CLIPCHILDREN, 0);
     g_bar = CreateWindowExW(WS_EX_TOOLWINDOW, L"TxpBar", L"", WS_POPUP, 0, 0, 10, BAR_HEIGHT, g_main, NULL, g_inst, NULL);
+    g_subs = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"TxpSubs", L"", WS_POPUP, 0, 0, 10, 10, g_main, NULL, g_inst, NULL);
     g_back = Child(L"BUTTON", L"Back", WS_TABSTOP, IDC_BACK);
     g_pause = Child(L"BUTTON", L"Pause", WS_TABSTOP, IDC_PAUSE);
     g_seek = Child(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS, IDC_SEEK);
@@ -2805,8 +2942,9 @@ static void CreateControls() {
     SendMessageW(g_volume, TBM_SETRANGE, FALSE, MAKELPARAM(0, 100));
     SendMessageW(g_volume, TBM_SETPOS, TRUE, _wtoi(Ini(L"Playback", L"Volume", L"80").c_str()));
     g_full = Child(L"BUTTON", L"Full screen", WS_TABSTOP, IDC_FULL);
-    g_info = Child(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS | SS_NOPREFIX, IDC_INFO);
+    CreateSpeed();
     CreateSide();
+    g_subButton = Child(L"BUTTON", L"Subtitles", WS_TABSTOP | WS_DISABLED, IDC_SUBTITLES);
     DressButtons(g_main);
     g_status = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0,
                                g_main, (HMENU)IDC_STATUS, g_inst, NULL);
@@ -2826,10 +2964,14 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_SIZE:
         if (wp != SIZE_MINIMIZED) Layout();
+        HideSuggestions();
         if (g_ringShown) RingTick();
+        if (g_subsUp) SubsTick();
         return 0;
     case WM_MOVE:
+        HideSuggestions();
         if (g_ringShown) RingTick();
+        if (g_subsUp) SubsTick();
         return 0;
     case 0x02E0:                       // WM_DPICHANGED, from Windows 10 on
         OnScale(HIWORD(wp), (const RECT*)lp);
@@ -2844,6 +2986,8 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_COMMAND:
+        if (SpeedCommand(wp)) return 0;
+        if (lp && SearchCommand(LOWORD(wp), HIWORD(wp))) return 0;
         if (HIWORD(wp) == BN_CLICKED && SideCommand(LOWORD(wp))) return 0;
         if (HIWORD(wp) == BN_CLICKED && FindCommand(LOWORD(wp))) return 0;
         if (HIWORD(wp) == BN_CLICKED && PageCommand(LOWORD(wp))) return 0;
@@ -2862,6 +3006,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             if (g_live) Status(L"This video is live. It can be downloaded once it is over.");
             else SaveVideo(g_playId, g_playTitle);
             return 0;
+        case IDC_SUBTITLES: PressSubs(); SetFocus(g_video); return 0;
         case IDC_FULL: SetFullscreen(!g_fullscreen); SetFocus(g_video); return 0;
         }
         break;
@@ -2889,14 +3034,17 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == TIMER_POLL) { Poll(); return 0; }
+        if (SearchTimer(wp)) return 0;
         if (wp == TIMER_SKIP) { SkipTimer(); return 0; }
-        if (wp == TIMER_MOUSE) { CheckMouse(); AskTime(); RingTick(); return 0; }
+        if (wp == TIMER_MOUSE) { CheckMouse(); AskTime(); RingTick(); SubsTick(); return 0; }
         if (g_signing) TickCode();
         SideTick();
+        QueueTick();
         ExtrasTick();
         HistoryTick();
         UpdateTick();
         SoundEndTick();
+        SeekBarTick();
         // Not while a small window is open, because its controls were made for the other theme.
         if (g_themeDue && IsWindowEnabled(h)) ApplyTheme();
         if (!g_busyText.empty())
@@ -2905,6 +3053,9 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_FETCHED:
         OnFetched((Fetch*)lp);
+        return 0;
+    case WM_SUGGESTED:
+        OnSuggested((Suggested*)lp);
         return 0;
     case WM_RELAY_LOG:
         Log(FromUtf8(*(std::string*)lp));
@@ -2960,6 +3111,8 @@ static bool HandleKey(const MSG& msg) {
     if (msg.message != WM_KEYDOWN) return false;
     HWND f = GetFocus();
     if (!g_playerView) {
+        if (FilterOpen()) return false;
+        if (SearchKey(msg.wParam, f)) return true;
         if (msg.wParam == VK_ESCAPE && g_signing) { CancelSignIn(); return true; }
         if (FindKey(msg.wParam, f)) return true;
         if (msg.wParam == VK_ESCAPE && g_feed != FETCH_NONE) { CancelFeed(); Status(L"Cancelled"); return true; }
@@ -2979,7 +3132,8 @@ static bool HandleKey(const MSG& msg) {
         SetFocus(g_video);
         return true;
     }
-    if (SendMessageW(g_quality, CB_GETDROPPEDSTATE, 0, 0)) return false;
+    if (SpeedOpen() || SendMessageW(g_quality, CB_GETDROPPEDSTATE, 0, 0)) return false;
+    if (SpeedKey(msg.wParam)) return true;
     int vol = (int)SendMessageW(g_volume, TBM_GETPOS, 0, 0);
     switch (msg.wParam) {
     case VK_ESCAPE:
@@ -2998,7 +3152,9 @@ static bool HandleKey(const MSG& msg) {
     case VK_DOWN:  SetVolume(vol - 5); return true;
     case VK_PRIOR: if (g_sideMode) SendMessageW(g_sideList, WM_VSCROLL, SB_PAGEUP, 0); return true;
     case VK_NEXT:  if (g_sideMode) SendMessageW(g_sideList, WM_VSCROLL, SB_PAGEDOWN, 0); return true;
+    case 'C':      ToggleSubs(); return true;
     case 'F':      SetFullscreen(!g_fullscreen); return true;
+    case 'N':      PressNext(); return true;
     }
     return false;
 }
@@ -3072,6 +3228,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     g_dir.erase(g_dir.find_last_of(L'\\') + 1);
     g_ini = g_dir + L"TubeXPerience.ini";
     StartLog();
+    WatchForCrashes();
 
     INITCOMMONCONTROLSEX ic = { sizeof ic, ICC_BAR_CLASSES | ICC_PROGRESS_CLASS | ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&ic);
@@ -3083,6 +3240,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     wc.lpszClassName = L"TxpVideo";
     wc.style = CS_DBLCLKS;
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    RegisterClassW(&wc);
+    wc.lpfnWndProc = SubsProc;
+    wc.lpszClassName = L"TxpSubs";
+    RegisterClassW(&wc);
+    wc.lpfnWndProc = SeekTipProc;
+    wc.lpszClassName = L"TxpSeekTip";
     RegisterClassW(&wc);
     wc.lpfnWndProc = GridProc;
     wc.lpszClassName = L"TxpGrid";
@@ -3100,6 +3263,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     wc.style = 0;
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     RegisterClassW(&wc);
+    RegisterSuggest();
     wc.lpfnWndProc = MainProc;
     wc.lpszClassName = L"TubeXPerience";
     wc.style = 0;

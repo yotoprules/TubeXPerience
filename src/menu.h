@@ -25,6 +25,7 @@ static void OpenWeb(const Str& address) {
 static void OpenVideo(const Video& v) {
     if (v.isChannel) OpenChannel(v);
     else if (v.isPlaylist) OpenPlaylist(v);
+    else if (g_playerView && ShowsNext() && PlayFromPanel(v.id)) return;
     else { TakeListed(v); Play(v.id, v.title); }
 }
 
@@ -45,7 +46,7 @@ static void VideoMenu(const Video& from, POINT at) {
     if (!v.isChannel) AppendMenuW(menu, MF_STRING | (v.isPlaylist && v.channelId.empty() ? MF_GRAYED : 0), CHANNEL, L"&Go to channel");
     if (!v.isChannel && !v.isPlaylist) AppendMenuW(menu, MF_STRING | (v.duration == L"Live" ? MF_GRAYED : 0), DOWNLOAD, L"&Download...");
     Str shown = ShownList();
-    if (!v.isChannel && !v.isPlaylist) AddListMenu(menu);
+    if (!v.isChannel && !v.isPlaylist) { AddQueueMenu(menu, v); AddListMenu(menu); }
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, LINK, (Str(L"&Copy ") + kind + L" link").c_str());
     AppendMenuW(menu, MF_STRING, TITLE, v.isChannel ? L"Copy &name" : L"Copy &title");
@@ -63,6 +64,6 @@ static void VideoMenu(const Video& from, POINT at) {
     case LINK: CopyText(link); break;
     case TITLE: CopyText(NoEmoji(v.title)); break;
     case WEB: OpenWeb(link); break;
-    default: ListMenuPick(pick, v, shown);
+    default: QueueMenuPick(pick, v); ListMenuPick(pick, v, shown);
     }
 }

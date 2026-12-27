@@ -12,7 +12,7 @@ static DWORD g_idleAt;                 // since when
 static bool g_moving;                  // the time in the video goes on
 static bool g_fresh;                   // MPlayer's answers are from after the last seek
 static int g_mark;                     // which of these it is asked to find that out. Each seek takes the other one,
-static const char* const MARKS[] = { "speed", "osdlevel" };    // so that an answer from the seek before does not count
+static const char* const MARKS[] = { "loop", "osdlevel" };    // so that an answer from the seek before does not count
 static double g_lastTime;              // the last answer, below 0 if there is none to compare with
 static DWORD g_changedAt, g_answerAt;  // when the time was last a new one, and when there was an answer at all
 
@@ -46,6 +46,7 @@ static void AskTime() {
     // It answers in turn. When it gets to the first question here, the seek is over.
     if (!g_fresh) PlayerCmd(L"pausing_keep_force get_property " + FromUtf8(MARKS[g_mark]));
     PlayerCmd(L"pausing_keep_force get_property time_pos");
+    AskSpeed();
 }
 
 // Whether this is an answer to that first question.

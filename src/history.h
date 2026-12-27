@@ -311,13 +311,14 @@ static void HistoryAt(double now) {
         g_playings.push_back(p);
     }
     // A jump starts a new part, whoever has caused it.
-    bool on = !p->parts.empty() && now >= p->last && now - p->last < (tick - p->lastAt) / 1000.0 + 2;
+    double most = (tick - p->lastAt) / 1000.0 * (g_speed > 1 ? g_speed : 1) + 2;
+    bool on = !p->parts.empty() && now >= p->last && now - p->last < most;
     if (on) p->seen += now - p->last;
     if (on) p->parts.back().to = now;
     else {
         if (!p->parts.empty() && p->parts.back().to - p->parts.back().from < 0.5) p->parts.pop_back();
         // Right after a message the next part begins where that one ended.
-        bool next = p->parts.empty() && p->last >= 0 && now >= p->last && now - p->last < (tick - p->lastAt) / 1000.0 + 2;
+        bool next = p->parts.empty() && p->last >= 0 && now >= p->last && now - p->last < most;
         Part a = { next ? p->last : now, now };
         if (next) p->seen += now - p->last;
         if (p->parts.size() >= 30) p->parts.erase(p->parts.begin());
