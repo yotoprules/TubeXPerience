@@ -18,6 +18,8 @@ static const Choice CODECS[] = {
 static const Choice SOUNDS[] = {
     { L"251,234,233", L"Opus (best sound)" }, { L"234,233", L"AAC" },
     { L"233,234", L"AAC, low quality (less data)" }, { NULL, NULL } };
+static const Choice THEMES[] = {
+    { L"auto", L"As in Windows" }, { L"light", L"Light" }, { L"dark", L"Dark" }, { NULL, NULL } };
 
 // No key: the title of a group. No section: a line of text.
 static const Option OPTIONS[] = {
@@ -34,6 +36,7 @@ static const Option OPTIONS[] = {
     { L"History", L"Resume", L"1", L"Continue long videos where I stopped", NULL },
     { L"History", L"YouTubeHistory", L"1", L"Add videos I play to my YouTube history, when signed in", NULL },
     { NULL, NULL, NULL, L"Window", NULL },
+    { L"Window", L"Theme", L"auto", L"Colors:", THEMES },
     { L"Window", L"SmoothScrolling", L"0", L"Smooth scrolling", NULL },
     { L"Window", L"Animations", L"0", L"Slide the full screen controls and the side panel in and out", NULL },
     { L"Window", L"NavigationSound", L"1", L"Play the Windows \"Start Navigation\" sound", NULL },
@@ -82,6 +85,7 @@ static void NavSound() {
 static void PrepareOpus();
 static bool WarmYtDlp(bool ask);
 static void DropYtDlp();
+static void ApplyTheme();
 static void DressButtons(HWND window);
 static LRESULT DrawButton(const DRAWITEMSTRUCT* d);
 static void ExtrasChanged();
@@ -113,6 +117,7 @@ static void ApplyOptions(const std::vector<Str>& changed) {
     }
     for (size_t i = 0; i < changed.size(); i++)
         if (changed[i] == L"SkipSponsors" || changed[i] == L"DislikeEstimate") { ExtrasChanged(); break; }
+    for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"Theme") g_themeDue = true;       // once this window is closed
     for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"GraphicsCard" || changed[i] == L"Codec") { OfferMpv(); break; }
 }
 
@@ -237,6 +242,7 @@ static bool SaveOptions(HWND d) {
 }
 
 static INT_PTR CALLBACK OptionsProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
+    if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     switch (m) {
     case WM_INITDIALOG:
         SetWindowTextW(d, L"TubeXPerience options");
@@ -263,5 +269,7 @@ static void OpenOptions() {
     struct { DLGTEMPLATE t; WORD menu, cls, title; } empty;
     ZeroMemory(&empty, sizeof empty);
     empty.t.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
-    if (DialogBoxIndirectParamW(g_inst, &empty.t, g_main, OptionsProc, 0) == IDC_CHECKNOW) PressCheckNow();
+    INT_PTR pressed = DialogBoxIndirectParamW(g_inst, &empty.t, g_main, OptionsProc, 0);
+    if (g_themeDue) ApplyTheme();
+    if (pressed == IDC_CHECKNOW) PressCheckNow();
 }

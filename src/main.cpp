@@ -255,6 +255,7 @@ static Str LastErrorText(DWORD e) {
     return b;
 }
 
+#include "theme.h"
 #include "smooth.h"
 #include "options.h"
 
@@ -1592,8 +1593,8 @@ static void UnpackAhead() {
         if (v.isChannel) continue;
         bool thumb = v.thumb.state == PIC_HERE && !v.thumb.bitmap;
         if (!thumb && (v.avatar.state != PIC_HERE || v.avatar.bitmap)) continue;
-        if (thumb) UnpackPicture(&v.thumb, THUMB_W, THUMB_H, S(8), RGB(255, 255, 255));
-        else UnpackPicture(&v.avatar, AVATAR, AVATAR, AVATAR / 2, RGB(255, 255, 255));
+        if (thumb) UnpackPicture(&v.thumb, THUMB_W, THUMB_H, S(8), ColorOf(SHADE_PAGE));
+        else UnpackPicture(&v.avatar, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE));
         return;
     }
     KillTimer(g_list, TIMER_AHEAD);
@@ -1758,7 +1759,7 @@ static void PlaySelected() {
 }
 
 static void DrawPicture(HDC dc, HDC mem, Picture* p, int x, int y, int w, int h, int round,
-                        COLORREF back = RGB(255, 255, 255)) {
+                        COLORREF back = ColorOf(SHADE_PAGE)) {
     UnpackPicture(p, w, h, round, back);
     if (p->bitmap) {
         HGDIOBJ old = SelectObject(mem, p->bitmap);
@@ -1768,7 +1769,7 @@ static void DrawPicture(HDC dc, HDC mem, Picture* p, int x, int y, int w, int h,
     }
     SelectObject(dc, GetStockObject(DC_BRUSH));
     SelectObject(dc, GetStockObject(NULL_PEN));
-    SetDCBrushColor(dc, RGB(229, 229, 229));
+    SetDCBrushColor(dc, ColorOf(SHADE_NO_PICTURE));
     RoundRect(dc, x, y, x + w + 1, y + h + 1, round * 2, round * 2);
 }
 
@@ -1808,8 +1809,7 @@ static void DrawWatched(HDC dc, const Video& v, int x, int bottom, int w) {
     int part = MulDiv(w - S(16), WatchedPercent(v), 100);
     if (!part) return;
     RECT r = { x + S(8), bottom - S(4), x + w - S(8), bottom };
-    SetDCBrushColor(dc, RGB(190, 190, 190));
-    FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
+    FillRect(dc, &r, BrushOf(SHADE_UNWATCHED));
     r.right = r.left + part;
     SetDCBrushColor(dc, RGB(204, 0, 0));
     FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
@@ -1827,13 +1827,13 @@ static void DrawVideo(HDC dc, HDC mem, Video& v, const RECT& r) {
     y += THUMB_H + S(8);
     int left = S(2);
     if (v.face || !v.avatar.url.empty()) { DrawPicture(dc, mem, &v.avatar, x, y, AVATAR, AVATAR, AVATAR / 2); left = AVATAR + S(10); }
-    SetTextColor(dc, RGB(15, 15, 15));
+    SetTextColor(dc, ColorOf(SHADE_TEXT));
     SelectObject(dc, g_bold);
     int lines = WrappedHeight(dc, v.title, THUMB_W - left) > g_lineH + 2 ? 2 : 1;
     Text(dc, v.title, x + left, y, THUMB_W - left, lines * g_lineH, lines == 2 ? DT_WORDBREAK | DT_EDITCONTROL : DT_SINGLELINE);
     y += lines * g_lineH + 1;
     SelectObject(dc, g_font);
-    SetTextColor(dc, RGB(96, 96, 96));
+    SetTextColor(dc, ColorOf(SHADE_GREY));
     if (v.channel.empty()) y -= g_lineH;       // as in a channel's own lists
     else Text(dc, v.channel, x + left, y, THUMB_W - left, g_lineH, DT_SINGLELINE);
     Str s = v.views;
@@ -1864,7 +1864,8 @@ static void PaintGrid() {
         HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
         int state = SaveDC(back);
         SelectObject(back, bmp);
-        PatBlt(back, 0, 0, w, h, WHITENESS);
+        RECT all = { 0, 0, w, h };
+        FillRect(back, &all, BrushOf(SHADE_PAGE));
         SetWindowOrgEx(back, c.left, c.top, NULL);
         if (g_headH && c.top < g_headH - g_scroll) DrawHead(back, mem);
         for (int i = 0; i < (int)g_videos.size(); i++) {
@@ -1896,20 +1897,15 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (!g_videos.empty()) RedrawItem(g_selected);
         return 0;
     case WM_GETDLGCODE: return DLGC_WANTARROWS;
-    case WM_VSCROLL: {
-        SCROLLINFO si;
-        ZeroMemory(&si, sizeof si);
-        si.cbSize = sizeof si;
-        si.fMask = SIF_TRACKPOS;
-        GetScrollInfo(h, SB_VERT, &si);
+    case WM_VSCROLL:
         switch (LOWORD(wp)) {
         case SB_LINEUP: ScrollBy(-S(60)); break;
         case SB_LINEDOWN: ScrollBy(S(60)); break;
         case SB_PAGEUP: ScrollBy(S(40) - rc.bottom); break;
         case SB_PAGEDOWN: ScrollBy(rc.bottom - S(40)); break;
-        case SB_THUMBTRACK: case SB_THUMBPOSITION: ScrollTo(si.nTrackPos); break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: ScrollTo(BarTrack(h)); break;
         }
-        return 0; }
+        return 0;
     case WM_MOUSEWHEEL:
         ScrollBy(WheelWay(&g_wheel, wp, S(120)));
         return 0;
@@ -2417,6 +2413,7 @@ static LRESULT CALLBACK VideoProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 }
 
 static LRESULT CALLBACK BarProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     if (m == WM_COMMAND || m == WM_HSCROLL || m == WM_DRAWITEM) return SendMessageW(g_main, m, wp, lp);
     if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (m == WM_CLOSE) return SendMessageW(g_main, m, 0, 0);
@@ -2522,6 +2519,35 @@ static void OnScale(int dpi, const RECT* place) {
     if (g_playerView) SetTimer(g_main, TIMER_REDRAW, 700, NULL);
 }
 
+// The colors of the windows themselves, and of all controls in them.
+static void ThemeWindows(bool changed) {
+    SetClassLongW(g_main, GCL_HBRBACKGROUND, (LONG)(INT_PTR)BrushOf(SHADE_FACE));
+    SetClassLongW(g_bar, GCL_HBRBACKGROUND, (LONG)(INT_PTR)BrushOf(SHADE_FACE));
+    SetClassLongW(g_side, GCL_HBRBACKGROUND, (LONG)(INT_PTR)BrushOf(SHADE_PAGE));
+    EnumChildWindows(g_main, ThemeControl, changed);
+    EnumChildWindows(g_bar, ThemeControl, changed);
+    ThemeTitleBar(g_main);
+}
+
+// Changes between light and dark if the options or Windows say so.
+static void ApplyTheme() {
+    g_themeDue = false;
+    if (WantDark() == g_dark) return;
+    PickTheme();
+    Log(g_dark ? L"Dark colors" : L"Light colors");
+    // The round corners of the pictures have the color of what is behind them.
+    FreePictures();
+    for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
+    for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
+    FreeOwnerPhotos();
+    FreeHead();
+    FreePicture(&g_photo);
+    ThemeWindows(true);
+    RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    if (g_playerView) SetTimer(g_main, TIMER_REDRAW, 700, NULL);
+}
+
 static void CreateControls() {
     CreateFonts();
     g_home = Child(L"BUTTON", L"Home", WS_TABSTOP, IDC_HOME);
@@ -2557,11 +2583,14 @@ static void CreateControls() {
 }
 
 static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     switch (m) {
     case WM_CREATE:
         g_main = h;
         ReadScale(h);
+        PickTheme();
         CreateControls();
+        ThemeWindows(false);
         SetTimer(h, TIMER_TICK, 1000, NULL);
         return 0;
     case WM_SIZE:
@@ -2574,6 +2603,9 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case 0x02E0:                       // WM_DPICHANGED, from Windows 10 on
         OnScale(HIWORD(wp), (const RECT*)lp);
         return 0;
+    case WM_SETTINGCHANGE:             // Windows sends several of these at once, so the clock deals with them
+        g_themeDue = true;
+        break;
     case WM_GETMINMAXINFO:
         if (!g_fullscreen) {
             ((MINMAXINFO*)lp)->ptMinTrackSize.x = T(720);
@@ -2629,6 +2661,8 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         HistoryTick();
         UpdateTick();
         SoundEndTick();
+        // Not while a small window is open, because its controls were made for the other theme.
+        if (g_themeDue && IsWindowEnabled(h)) ApplyTheme();
         if (!g_busyText.empty())
             Status(g_busyText + L"... " + Num((GetTickCount() - g_busySince) / 1000) + L" s");
         if (g_started && !g_paused && !g_asked) { g_asked = true; PlayerCmd(L"pausing_keep_force get_property time_pos"); }

@@ -666,7 +666,7 @@ static void AddSpot(int x, int y, int w, int h, const Str& address) {
 static int HeadPass(HDC dc, HDC mem, bool draw) {
     enum { MANY = 100000 };
     if (g_ch.own) { g_spots.clear(); return 0; }       // its name is in the bar
-    COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96), link = RGB(6, 95, 212);
+    COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY), link = ColorOf(SHADE_LINK);
     RECT rc = ItemRect(0);
     int x = rc.left, w, y = GAP + S(2), up = draw ? -g_scroll : 0;
     GetClientRect(g_list, &rc);
@@ -836,10 +836,10 @@ static void DrawChannel(HDC dc, HDC mem, Video& v, const RECT& r) {
     y += CHANNEL_PHOTO + S(10);
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, g_bold);
-    SetTextColor(dc, RGB(15, 15, 15));
+    SetTextColor(dc, ColorOf(SHADE_TEXT));
     Text(dc, v.title, r.left, y, THUMB_W, g_lineH, DT_SINGLELINE | DT_CENTER);
     SelectObject(dc, g_font);
-    SetTextColor(dc, RGB(96, 96, 96));
+    SetTextColor(dc, ColorOf(SHADE_GREY));
     Text(dc, v.channel, r.left, y + g_lineH, THUMB_W, g_lineH, DT_SINGLELINE | DT_CENTER);
 }
 
@@ -849,13 +849,13 @@ static void PaintHead() {
     RECT rc;
     GetClientRect(g_head, &rc);
     int state = SaveDC(dc), x = g_ch.own ? 0 : HEAD_PHOTO + S(10), w = rc.right - x, line = g_lineH ? g_lineH : S(14);
-    COLORREF back = GetSysColor(COLOR_BTNFACE);
-    FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+    COLORREF back = ColorOf(SHADE_FACE);
+    FillRect(dc, &rc, BrushOf(SHADE_FACE));
     SetBkMode(dc, TRANSPARENT);
     if (!g_ch.own) DrawPicture(dc, mem, &g_ch.photo, 0, (rc.bottom - HEAD_PHOTO) / 2, HEAD_PHOTO, HEAD_PHOTO, HEAD_PHOTO / 2, back);
     int top = (rc.bottom - 2 * line) / 2;
     SelectObject(dc, g_bold);
-    SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+    SetTextColor(dc, ColorOf(SHADE_LABEL));
     Text(dc, g_ch.name, x, top, w, line, DT_SINGLELINE);
     SelectObject(dc, g_font);
     Str s = Plain(FromUtf8(g_ch.page.info));

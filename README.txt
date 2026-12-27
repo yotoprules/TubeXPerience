@@ -98,6 +98,10 @@ Options
   - Avoid 60 fps, and faster decoding with a slightly less clean picture. Both help slow PCs.
   - Continue long videos where you stopped, and add videos to your YouTube history, both on
     at first.
+  - Colors: light, dark, or as in Windows. Windows 10 and 11 have a setting for light or dark
+    apps, and "As in Windows" follows it, also while TubeXPerience is open. On older versions of
+    Windows it means light, but you can pick dark there too. The title bar, menus and message
+    boxes then keep the colors of Windows.
   - Smooth scrolling, off at first.
   - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
     It is the one set for Windows Explorer in Sounds and Audio Devices.

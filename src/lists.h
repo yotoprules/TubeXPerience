@@ -251,6 +251,7 @@ static void SaveChoices(HWND d) {
 }
 
 static INT_PTR CALLBACK SaveBoxProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
+    if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     switch (m) {
     case WM_INITDIALOG:
         SetWindowTextW(d, L"Add to playlist");

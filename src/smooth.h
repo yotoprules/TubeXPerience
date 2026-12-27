@@ -96,7 +96,7 @@ static void SetBar(Glide* g, HWND h, const SCROLLINFO& si) {
         if (MulDiv(moved, si.nPage, si.nMax + 1) < 1 || (cost > 1000 && Micros() - drawn < 100000)) return;
     }
     LONGLONG start = Micros();
-    SetScrollInfo(h, SB_VERT, &si, TRUE);
+    SetBar(h, &si);
     drawn = Micros();
     cost = drawn - start;
     g->bar = si.nPos;

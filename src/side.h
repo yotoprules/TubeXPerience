@@ -824,14 +824,14 @@ static void SideAhead() {
         Picture* p = &g_similar[i].thumb;
         int y = S(8) + (int)i * SimilarRow();
         if (y + SIDE_THUMB_H < top || y > bottom || p->state != PIC_HERE || p->bitmap) continue;
-        UnpackPicture(p, SIDE_THUMB_W, SIDE_THUMB_H, S(6), RGB(255, 255, 255));
+        UnpackPicture(p, SIDE_THUMB_W, SIDE_THUMB_H, S(6), ColorOf(SHADE_PAGE));
         return;
     }
     if (g_smooth && g_sideMode == SIDE_COMMENTS) for (size_t i = 0; i < g_comments.size(); i++) {
         Comment& c = g_comments[i];
         if (c.y + c.h < top || c.y > bottom || c.photo.state != PIC_HERE || c.photo.bitmap) continue;
         int a = c.depth ? (int)SMALL_AVATAR : (int)AVATAR;
-        UnpackPicture(&c.photo, a, a, a / 2, RGB(255, 255, 255));
+        UnpackPicture(&c.photo, a, a, a / 2, ColorOf(SHADE_PAGE));
         return;
     }
     KillTimer(g_sideList, TIMER_AHEAD);
@@ -964,14 +964,14 @@ static void DrawSimilar(HDC dc, HDC mem, int i, int y, int w) {
     DrawLength(dc, v.duration, S(8) + SIDE_THUMB_W, y + SIDE_THUMB_H - (WatchedPercent(v) ? S(4) : 0));
     DrawWatched(dc, v, S(8), y + SIDE_THUMB_H, SIDE_THUMB_W);
     int x = S(8) + SIDE_THUMB_W + S(8), room = w - x - S(6);
-    SetTextColor(dc, RGB(15, 15, 15));
+    SetTextColor(dc, ColorOf(SHADE_TEXT));
     SelectObject(dc, g_bold);
     int lines = (WrappedHeight(dc, v.title, room) + g_lineH - 2) / (g_lineH - 1);
     lines = lines < 1 ? 1 : lines > 3 ? 3 : lines;
     Text(dc, v.title, x, y, room, lines * g_lineH, DT_WORDBREAK | DT_EDITCONTROL);
     y += lines * g_lineH + S(2);
     SelectObject(dc, g_font);
-    SetTextColor(dc, RGB(96, 96, 96));
+    SetTextColor(dc, ColorOf(SHADE_GREY));
     Text(dc, v.channel, x, y, room, g_lineH, DT_SINGLELINE);
     Text(dc, v.views, x, y + g_lineH, room, g_lineH, DT_SINGLELINE);
     Text(dc, v.age, x, y + 2 * g_lineH, room, g_lineH, DT_SINGLELINE);
@@ -987,7 +987,7 @@ static void DrawComment(HDC dc, HDC mem, Comment& c, int y, int w) {
     CommentParts p = PartsOf(dc, c, w);
     RECT* all[] = { &p.photo, &p.name, &p.text, &p.more, &p.likes, &p.like, &p.reply, &p.replies };
     for (int i = 0; i < 8; i++) OffsetRect(all[i], 0, y);
-    COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96), link = RGB(6, 95, 212);
+    COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY), link = ColorOf(SHADE_LINK);
     if (!c.id.empty()) {
         int a = p.photo.right - p.photo.left;
         DrawPicture(dc, mem, &c.photo, p.photo.left, p.photo.top, a, a, a / 2);
@@ -1036,7 +1036,8 @@ static void PaintSide() {
         HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
         int state = SaveDC(back);
         SelectObject(back, bmp);
-        PatBlt(back, 0, 0, w, h, WHITENESS);
+        RECT all = { 0, 0, w, h };
+        FillRect(back, &all, BrushOf(SHADE_PAGE));
         SetWindowOrgEx(back, c.left, c.top, NULL);
         SetBkMode(back, TRANSPARENT);
         if (g_sideMode == SIDE_SIMILAR) {
@@ -1052,7 +1053,7 @@ static void PaintSide() {
         }
         Str note = SideNote();
         SelectObject(back, g_font);
-        SetTextColor(back, RGB(96, 96, 96));
+        SetTextColor(back, ColorOf(SHADE_GREY));
         Text(back, note, S(10), g_sideAll - g_sideScroll + S(6), width - S(20), S(60), DT_WORDBREAK);
         BitBlt(dc, c.left, c.top, w, h, back, c.left, c.top, SRCCOPY);
         RestoreDC(back, state);
@@ -1134,20 +1135,15 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == TIMER_AHEAD) SideAhead();
         return 0;
-    case WM_VSCROLL: {
-        SCROLLINFO si;
-        ZeroMemory(&si, sizeof si);
-        si.cbSize = sizeof si;
-        si.fMask = SIF_TRACKPOS;
-        GetScrollInfo(h, SB_VERT, &si);
+    case WM_VSCROLL:
         switch (LOWORD(wp)) {
         case SB_LINEUP: SideBy(-S(40)); break;
         case SB_LINEDOWN: SideBy(S(40)); break;
         case SB_PAGEUP: SideBy(S(40) - rc.bottom); break;
         case SB_PAGEDOWN: SideBy(rc.bottom - S(40)); break;
-        case SB_THUMBTRACK: case SB_THUMBPOSITION: ScrollSide(si.nTrackPos); break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: ScrollSide(BarTrack(h)); break;
         }
-        return 0; }
+        return 0;
     case WM_MOUSEWHEEL:
         SideBy(WheelWay(&g_sideWheel, wp, S(90)));
         return 0;
@@ -1182,6 +1178,7 @@ static LRESULT CALLBACK SideProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         SetWindowTextW(g_infoTools[1], L"Copy link");
         return 0;
     }
+    if (LRESULT brush = ControlColor(m, wp, SHADE_PAGE)) return brush;
     if (m == WM_CTLCOLORSTATIC && (HWND)lp != g_write) {
         SetBkColor((HDC)wp, RGB(255, 255, 255));
         return (LRESULT)GetStockObject(WHITE_BRUSH);

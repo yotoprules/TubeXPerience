@@ -226,7 +226,7 @@ static int MeasureInfo(int w) {
 static void DrawInfo(HDC dc, HDC mem, int w, const RECT& clip) {
     if (!g_watchHere) return;
     int up = -g_sideScroll, room = w - S(10) - INFO_LEFT;
-    COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96), link = RGB(6, 95, 212);
+    COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY), link = ColorOf(SHADE_LINK);
     SelectObject(dc, g_bold);
     SetTextColor(dc, dark);
     Text(dc, g_infoTitle, INFO_LEFT, S(6) + up, room, g_infoTitleH, DT_WORDBREAK);

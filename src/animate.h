@@ -30,7 +30,7 @@ static bool ErasePanelGap(HDC dc) {
     if (!g_playerView || !g_panelSlide.on) return false;
     RECT rc, v;
     GetClientRect(g_main, &rc);
-    FillRect(dc, &rc, (HBRUSH)(COLOR_BTNFACE + 1));
+    FillRect(dc, &rc, BrushOf(SHADE_FACE));
     GetClientRect(g_video, &v);
     rc.left = v.right;
     rc.bottom = v.bottom;
