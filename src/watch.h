@@ -5,21 +5,49 @@
 #include <vector>
 #include "account.h"
 
+// A text field of a small protobuf message, and such a message in Base64 for web addresses.
+void Field(std::string* m, int number, const std::string& s);
+std::string Base64(const std::string& s);
+
 // The answer to each comes from YouTube's TV app, the only one that accepts a TV sign-in.
 enum Rating { RATE_NONE, RATE_LIKE, RATE_DISLIKE };
 
 struct VideoAsk {                  // one request, before the account's key is added
     std::string path, what, mask;
     bool web = false;              // as the website and without an account, see WebRequest
+    bool embed = false;            // with web: as the player that other websites put into their pages
+    bool site = false;             // as the website, with its own sign-in, see website.h
 };
 VideoAsk WatchAsk(const std::string& video);
 VideoAsk SimilarAsk(const std::string& more);
+// For age-restricted videos YouTube names similar ones only to that player, without an account: the 12 for its end.
+VideoAsk EndAsk(const std::string& video);
+// The description of one is only in the answer about its streams, which says no to the video itself.
+VideoAsk DescriptionAsk(const std::string& video);
+std::string ReadDescriptionText(const std::string& json);
 VideoAsk CommentsAsk(const std::string& mark);         // also for replies and for the next part of either
 VideoAsk RateAsk(const std::string& video, Rating rating);
 // parent: the comment that is replied to, or empty. text: with \n between lines.
 VideoAsk WriteAsk(const std::string& video, const std::string& parent, const std::string& text);
 
-struct Owner { std::string name, id, photo, subscribers; };    // id is empty if not known
+// What a Subscribe button of YouTube says: whether the account is subscribed, and what to send to change it.
+#define SUBSCRIBE_BUTTON "subscribeButtonRenderer(subscribed,serviceEndpoints(authDeterminedCommand.authenticatedCommand." \
+    "subscribeEndpoint.params,subscribeEndpoint.params,unsubscribeEndpoint.params))"
+// Whether the account is subscribed also stands apart from the button, and only this one is always right.
+#define SUBSCRIBED "frameworkUpdates.entityBatchUpdate.mutations.payload.subscriptionStateEntity"
+struct SubscribeState {
+    bool known = false, subscribed = false;        // known: YouTube said whether the account is subscribed
+    std::string on, off;           // params for subscribing and unsubscribing
+};
+// p: the subscribeButtonRenderer. Both are in channel.cpp.
+void ReadSubscribeButton(const char* p, SubscribeState* state);
+// 1 if the answer says that the account is subscribed now, 0 if it is not, -1 if it does not say.
+int ReadSubscribed(const std::string& json, const std::string& id);
+
+struct Owner {
+    std::string name, id, photo, subscribers;      // id is empty if not known
+    SubscribeState sub;
+};
 
 struct WatchInfo {
     Rating rating;
@@ -49,7 +77,7 @@ bool ReadCommentLiked(const std::string& json);
 // next: the mark for what comes after these, or empty. False if the answer has no comments part.
 bool ReadComments(const std::string& json, std::vector<CommentText>* all, std::string* next);
 
-enum Written { WRITTEN, WRITE_REFUSED, WRITE_UNSURE };
+enum Written { WRITTEN, WRITE_REFUSED, WRITE_UNSURE, WRITE_ELSEWHERE };   // the last: only the website may write there
 // id: the new comment, if YouTube names it. reason: for the user only, not for the log.
 Written ReadWritten(const std::string& json, int status, std::string* id, std::string* reason);
 // The names of the parts of an answer, for the log. No contents.

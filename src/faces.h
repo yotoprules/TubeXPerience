@@ -120,7 +120,7 @@ static bool ReadyFace(int i) {
     if (!face.data.empty()) {
         v.avatar.data = face.data;
         v.avatar.state = PIC_HERE;
-        RedrawItem(i);
+        if (!g_smooth) RedrawItem(i);  // else it is unpacked first, see WantPictures
         return false;
     }
     // YouTube refuses now and then. A new list, such as after a click on Home, is a new chance.

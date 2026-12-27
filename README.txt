@@ -1,4 +1,4 @@
-TubeXPerience 0.16
+TubeXPerience 0.18
 ==================
 
 Setup
@@ -16,8 +16,9 @@ TubeXPerience.ini to that folder.
    disk space and takes a few minutes on a slow PC. The player is mpv on 64-bit Windows 10 and
    11, and MPlayer on all others. You can also put them there yourself: yt-dlp\yt-dlp.exe,
    mpv\mpv.exe and mplayer\mplayer.exe. MPlayer is also found in C:\mplayer.
-2. With MPlayer: for Opus sound, TubeXPerience makes a copy of MPlayer on the first start, called
-   mplayer-opus4.exe, with a few bytes changed. Your mplayer.exe is not touched.
+2. With MPlayer: for Opus sound and for seeking, TubeXPerience makes a copy of MPlayer on the
+   first start, called mplayer-opus4.exe, with a few bytes changed. Your mplayer.exe is not
+   touched.
 
 Newer versions of Windows
   TubeXPerience runs on Windows XP SP3 to Windows 11, and the same folder can be used on all of
@@ -38,18 +39,39 @@ The list of videos
   Lists and pictures come straight from YouTube. If a search fails that way,
   yt-dlp does it instead, which is slower and has no channel pictures.
   The right mouse button on a video, here, in a channel or in Similar videos, opens a
-  menu: Play, Go to channel, Copy video link, Copy title, Open in web browser. For a video
+  menu: Play, Go to channel, Download, Copy video link, Copy title, Open in web browser. For a video
   of several channels, "Go to channel" opens the first one.
 
-Subscriptions, Watch later and Playlists
+Subscriptions, Watch later, Playlists and History
   When you are signed in, there is a row of buttons above the videos. Recommended is what Home
   opens. Subscriptions shows the newest videos of the channels you follow, from new to old, and
   gets more while you scroll. Playlists shows all of yours. Click one to open it, and Back to
-  return.
+  return. History shows the videos that you watched last with your account, here or on another
+  device, the newest first. A red line shows how far you got. Shorts are left out. Press History
+  again to get the list anew.
   To put a video in a list, click it with the right mouse button. "Add to Watch later" does it
   at once. "Add to playlist..." shows your playlists, to tick the ones it should be in. Unticking
   takes it out. In Watch later and in your own playlists there is also "Remove from ...".
   These changes are made in your YouTube account. New playlists can't be made here.
+
+Downloading videos
+  Press Download below a video that is playing, or click a video in a list with the right mouse
+  button and pick "Download...". A window opens and asks YouTube what there is, which takes as long
+  as starting a video. Then you can choose:
+  - Video and sound, video only, or sound only.
+  - Resolution, video codec and sound. At first they are what would be played.
+  - The file type: MP4, MKV or WebM for videos, and MP3, OPUS, M4A or AAC for sound. WebM only
+    holds VP9 or AV1 with Opus. The type that you pick is suggested again the next time.
+  - The folder. It is used for this download only, unless you tick "Make this the default folder".
+    Options has the default folder too. At first it is the one that Windows has for videos.
+  YouTube has no MP3. It is made from the Opus sound, at 192 kbit/s, which takes a while on a slow
+  PC. Everything else is only packed differently, so nothing gets worse.
+  Opus in MP4 does not play in some older players. Take AAC for those, or MKV.
+  The window can be minimized, and you can go on watching or start more downloads. Closing it stops
+  the download. Until it is finished, the parts are in a folder that ends in .download. They need
+  about twice the space of the video, for a short time.
+  Live videos can be downloaded once they are over.
+  The program that makes the files, join.exe, appears next to TubeXPerience.exe.
 
 Going on where you stopped
   Videos of 3 minutes and more continue where you stopped. The red line in a picture shows how
@@ -98,7 +120,14 @@ Options
   - Avoid 60 fps, and faster decoding with a slightly less clean picture. Both help slow PCs.
   - Continue long videos where you stopped, and add videos to your YouTube history, both on
     at first.
-  - Smooth scrolling, off at first.
+  - The folder for downloads.
+  - Colors: light, dark, or as in Windows. Windows 10 and 11 have a setting for light or dark
+    apps, and "As in Windows" follows it, also while TubeXPerience is open. On older versions of
+    Windows it means light, but you can pick dark there too. The title bar, menus and message
+    boxes then keep the colors of Windows.
+  - Smooth scrolling, off at first. It follows the refresh rate of the monitor. While MPlayer plays a
+    video it takes longer steps, to leave the processor to MPlayer.
+  - Slide the full screen controls and the side panel in and out, off at first.
   - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
     It is the one set for Windows Explorer in Sounds and Audio Devices.
   - Skip sponsors automatically, off at first: the paid parts of a video are skipped, as
@@ -126,6 +155,8 @@ VP9, AV1 and the graphics card
   processor. The line under the controls then says "decoded by the graphics card". AV1 needs
   a fairly new card, such as a GeForce RTX 30, a Radeon RX 6000 or newer. VP9 and H.264 work
   with many older ones.
+  Live videos have VP9 or AV1 only now and then. YouTube makes them for some, and many, such as those of
+  news channels, only have H.264, which is then used.
   If the picture is not right, switch off "Decode on the graphics card" in Options.
   If YouTube refuses the VP9 or AV1 video, H.264 is used. If mpv is not there or does not work,
   MPlayer plays the videos, if you have it.
@@ -158,6 +189,9 @@ Keys while playing
   Up, Down     volume
   Home         back to the beginning
   F            full screen (or double-click the video)
+  Live videos play what is happening now and have no seek bar. With MPlayer, one that was paused for
+  long goes on with what is happening then.
+  While a video is loading or has to wait for more data, a ring of dots turns in the middle of it.
   Move the mouse near the bottom in full screen to show the controls.
   The list next to the volume sets the resolution, and is remembered (see Options). Only
   those that the video really has are listed.
@@ -175,21 +209,66 @@ Next to the video
   Info shows the title, views, date, likes, channel (or channels) and full description. Click a time in
   the description to go there, the channel to open its page, or a link to open it.
   Links to YouTube videos play here, other links open in your web browser.
+  The buttons above it subscribe to the channel, copy the video's link, and add the video to
+  Watch later or your playlists. If several channels made the video, Subscribe... shows them all.
+  Those with a check mark are the ones you are subscribed to, and a click on one ends that.
   Click a similar video to play it. More of them load as you scroll down.
   Comments start with the top ones, or press Newest first. Click "12 replies" to read
   the replies. A reply to another reply is shown below that one, if it starts with the name of
-  the person it answers. YouTube does not say it for the others, so they stand below the comment. Emoji are shown in titles and comments. Ones newer than Unicode 16 are
-  left out, and so are emoji in Arabic and Hebrew texts.
+  the person it answers. YouTube does not say it for the others, so they stand below the comment.
+  Emoji are shown in titles and comments. Ones newer than Unicode 16 are left out, and so are emoji in Arabic and Hebrew texts.
   Click the name or picture of someone who wrote a comment to open their channel. Back
   returns to the video, at the same place in it.
   When a video ends while the panel is open, it stays open. Replay starts the video again.
+
+Live chat
+  While a video is live, the Comments button is called Live chat and shows the chat as it goes on.
+  Names are green for members of the channel, blue for moderators and on yellow for the owner.
+  Paid messages have the color that YouTube gives them. A channel's own emoji are shown as their
+  names, such as :wave:.
+  Scroll up to read older messages. The list then stays where it is until you press Newest messages.
+  YouTube leaves some messages out, as on its website. All messages shows those too.
+  To write, sign in, type at the bottom and press Enter or Send. Everybody can see it. If YouTube
+  does not take a message, the reason is shown above your text. Some chats are only for subscribers
+  or members, or let you write only now and then.
+  YouTube refuses most chat messages from a sign-in with a code. Send then becomes Set up, for the
+  sign-in of YouTube's website, see below. There you can also open the chat in your browser instead.
+  The chat only uses the internet while it is open. Replays of old chats are not shown.
+
+Age-restricted videos
+  YouTube shows these only to accounts that it knows to be of age. When a video turns out to be
+  age-restricted and you are signed in, TubeXPerience asks for it once more with your account. All
+  other videos are still asked for without it. If YouTube refuses, confirm your age on its website,
+  signed in with the same account, and try again. With a website sign-in, see below, TubeXPerience
+  tries that too.
+  The first one takes longer, because a part of YouTube's player has to be worked out: almost a
+  minute on a Pentium 4. That is only needed again when YouTube changes its player, every few days
+  or weeks. The program for that, qjs.exe, appears next to TubeXPerience.exe, and what it has worked
+  out in up to three files named qjs-....cache. You can delete those at any time.
+  The similar videos next to such a video are those that YouTube shows at its end on other websites.
+
+Website sign-in
+  Some things, such as live chat messages, need the sign-in of YouTube's website. TubeXPerience can
+  use the one of a browser, if you copy its cookies over once. Click your name at the top right and
+  choose Website sign-in, or press Set up in the live chat.
+  1. On any PC with a current browser, install an add-on that saves cookies as a cookies.txt file, and
+     allow it in private windows. Take one that keeps them on your PC: whoever gets them can use your
+     account.
+  2. Open a private window and sign in at youtube.com with the same Google account as here.
+  3. Save the cookies of youtube.com with the add-on. Then close the private window without signing
+     out, because signing out, or going on in it, can end these cookies.
+  4. Press Open file in TubeXPerience, or paste the text of the file, and delete the file afterwards.
+  The cookies are encrypted by Windows for your Windows user on this PC, so each PC needs them once,
+  and they are sent only to YouTube. If YouTube ends them after some time, copy them again.
+  Remove deletes them, and Sign out does too. To end that sign-in at Google as well, open
+  myaccount.google.com/device-activity.
 
 Likes and writing comments
   These need you to be signed in, and use the channel that you picked at the top right.
   Everybody can see your comments, so read them once more before you press the button.
   Press Like or Dislike again to take it back. The number on Like is the video's likes.
   To like a comment, press Like below it. Press Liked to take it back.
-  To answer someone, press Reply below the comment.
+  To answer someone, press Reply below the comment. You write in the box at the bottom.
   If YouTube refuses a comment, the reason is shown above the text and your text is kept.
   The logs say whether it worked, but not what you wrote.
 

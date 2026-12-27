@@ -21,8 +21,8 @@ static Str ShownList() {
     return g_page == PAGE_LATER ? Str(L"" WATCH_LATER) : Str();
 }
 
-// Lists that YouTube makes up go on without end. A playlist is shown to its last video.
-static int MostVideos() { return OwnPage() || (!g_channelOpen && g_page == PAGE_LATER) ? MOST_IN_LIST : MOST_VIDEOS; }
+// Lists that YouTube makes up go on without end. A playlist and the history are shown to the last video.
+static int MostVideos() { return OwnPage() || (!g_channelOpen && (g_page == PAGE_LATER || g_page == PAGE_HISTORY)) ? MOST_IN_LIST : MOST_VIDEOS; }
 
 // ---------------------------------------------------------------- reading them
 
@@ -251,6 +251,7 @@ static void SaveChoices(HWND d) {
 }
 
 static INT_PTR CALLBACK SaveBoxProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
+    if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     switch (m) {
     case WM_INITDIALOG:
         SetWindowTextW(d, L"Add to playlist");

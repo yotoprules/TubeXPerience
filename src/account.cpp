@@ -18,12 +18,12 @@ static Channel g_channel;
 
 // In the Windows user's own folder and not next to the program, because that folder gets shared,
 // copied and replaced by newer versions.
-static std::wstring KeepFile(bool create) {
+static std::wstring KeepFile(const wchar_t* name, bool create) {
     wchar_t p[MAX_PATH];
     if (SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, p) != S_OK) return std::wstring();
     std::wstring dir = std::wstring(p) + L"\\TubeXPerience";
     if (create) CreateDirectoryW(dir.c_str(), NULL);
-    return dir + L"\\account.dat";
+    return dir + L"\\" + name;
 }
 
 static std::string OneLine(std::string s) {
@@ -32,12 +32,10 @@ static std::string OneLine(std::string s) {
 }
 
 // Windows encrypts it, so that only this Windows user on this PC can read it.
-static bool Save() {
-    std::string s = "1\n" + OneLine(g_refresh) + "\n" + OneLine(g_channel.name) + "\n" +
-                    OneLine(g_channel.photo) + "\n" + OneLine(g_channel.page) + "\n";
+bool KeepSecret(const wchar_t* file, std::string s) {
     DATA_BLOB in = { (DWORD)s.size(), (BYTE*)&s[0] }, out = { 0, NULL };
     if (!CryptProtectData(&in, L"TubeXPerience", NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
-    std::wstring name = KeepFile(true), fresh = name + L".new";
+    std::wstring name = KeepFile(file, true), fresh = name + L".new";
     HANDLE f = CreateFileW(fresh.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     DWORD n = 0;
     bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, out.pbData, out.cbData, &n, NULL) && n == out.cbData;
@@ -46,17 +44,32 @@ static bool Save() {
     return ok && MoveFileExW(fresh.c_str(), name.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
-void AccountLoad() {
-    HANDLE f = CreateFileW(KeepFile(false).c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return;
-    BYTE b[8192];
-    DWORD n = 0;
-    BOOL read = ReadFile(f, b, sizeof b, &n, NULL);
+std::string ReadSecret(const wchar_t* file) {
+    std::string b, s;
+    HANDLE f = CreateFileW(KeepFile(file, false).c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return s;
+    DWORD size = GetFileSize(f, NULL), n = 0;
+    if (size && size < 1 << 20) {
+        b.resize(size);
+        if (!ReadFile(f, &b[0], size, &n, NULL)) n = 0;
+    }
     CloseHandle(f);
-    DATA_BLOB in = { n, b }, out = { 0, NULL };
-    if (!read || !n || !CryptUnprotectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out)) return;
-    std::string s((char*)out.pbData, out.cbData), line[5];
+    DATA_BLOB in = { n, (BYTE*)&b[0] }, out = { 0, NULL };
+    if (!n || !CryptUnprotectData(&in, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out)) return s;
+    s.assign((char*)out.pbData, out.cbData);
     LocalFree(out.pbData);
+    return s;
+}
+
+void ForgetSecret(const wchar_t* file) { DeleteFileW(KeepFile(file, false).c_str()); }
+
+static bool Save() {
+    return KeepSecret(L"account.dat", "1\n" + OneLine(g_refresh) + "\n" + OneLine(g_channel.name) + "\n" +
+                      OneLine(g_channel.photo) + "\n" + OneLine(g_channel.page) + "\n");
+}
+
+void AccountLoad() {
+    std::string s = ReadSecret(L"account.dat"), line[5];
     size_t p = 0;
     for (int i = 0; i < 5; i++) {
         size_t e = s.find('\n', p);
@@ -86,7 +99,7 @@ void AccountForget() {
     g_access.clear();
     g_device.clear();
     g_channel = Channel();
-    DeleteFileW(KeepFile(false).c_str());
+    ForgetSecret(L"account.dat");
 }
 
 // ---------------------------------------------------------------- codes and keys
@@ -172,6 +185,8 @@ bool TokenFresh() {
     return !g_access.empty() && (GetTickCount() - g_accessTime) / 1000 + 300 < g_accessLife;
 }
 
+std::string AccountKeyHeader() { return "Authorization:Bearer " + g_access; }
+
 void TokenDrop() { g_access.clear(); }
 
 // ---------------------------------------------------------------- asking YouTube as a TV
@@ -222,8 +237,10 @@ std::vector<Channel> ReadChannels(const std::string& json) {
     return all;
 }
 
-Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second) {
+Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second, bool simple) {
     Request r = TvRequest("browse", country, more.empty() ? "\"browseId\":" + Quoted(browse) : "\"continuation\":" + Quoted(more), true, second);
+    size_t from = r.json.find("\"tvAppInfo\""), to = r.json.find("\"hl\"");
+    if (simple && from < to) r.json.erase(from, to - from);
     if (!second) r.headers += "X-Goog-FieldMask: " + mask + "\r\n";
     return r;
 }

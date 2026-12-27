@@ -75,7 +75,8 @@ static void AskAs(FetchKind kind, int serial, const VideoAsk& ask, bool second, 
     Ask(f, true);
 }
 
-static bool Subscribed() { return AccountSignedIn() && g_ch.page.subscribed; }
+static bool SubscribeBusy() { return g_subBusy; }
+static bool Subscribed() { return AccountSignedIn() && g_ch.page.sub.subscribed; }
 
 static void ShowSubscribe() {
     bool here = g_subBusy && g_subId == g_ch.id;
@@ -185,7 +186,7 @@ static void PutList(Listing* l) {
     ShowList();
     g_selected = selected < (int)g_videos.size() ? selected : 0;
     ScrollTo(scroll);
-    InvalidateRect(g_list, NULL, FALSE);
+    DrawAgain(&g_glide, g_list, NULL);
 }
 
 // Like BeginList, for something that belongs to the channel that is open.
@@ -546,7 +547,7 @@ static void OnChannelPage(Fetch* f) {
         return;
     }
     int state = ReadSubscribed(f->body, ToUtf8(g_ch.id));
-    if (state >= 0) { page.known = true; page.subscribed = state == 1; }
+    if (state >= 0) { page.sub.known = true; page.sub.subscribed = state == 1; }
     if (page.info.empty()) page.info = g_ch.page.info;
     g_ch.page = page;
     g_ch.pageHere = true;
@@ -558,7 +559,7 @@ static void OnChannelPage(Fetch* f) {
     std::string mark = NextMark(videos.c_str());
     if (!mark.empty()) g_more.push_back(mark);
     Log(Num((int)g_videos.size()) + L" videos of a channel after " + Since(g_busySince) + L", " + Num((int)f->body.size() / 1024) +
-        L" KB, " + (g_more.empty() ? L"no more to come" : L"more to come") + (page.known ? L"" : L", no word on the subscription"));
+        L" KB, " + (g_more.empty() ? L"no more to come" : L"more to come") + (page.sub.known ? L"" : L", no word on the subscription"));
     if (g_ch.photo.state != PIC_HERE && !page.photo.empty()) {
         g_ch.photo = NewPicture(SizedUrl(page.photo, CHANNEL_PHOTO));
         AskHeadPicture(&g_ch.photo, FETCH_HEAD_PHOTO);
@@ -665,7 +666,7 @@ static void AddSpot(int x, int y, int w, int h, const Str& address) {
 static int HeadPass(HDC dc, HDC mem, bool draw) {
     enum { MANY = 100000 };
     if (g_ch.own) { g_spots.clear(); return 0; }       // its name is in the bar
-    COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96), link = RGB(6, 95, 212);
+    COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY), link = ColorOf(SHADE_LINK);
     RECT rc = ItemRect(0);
     int x = rc.left, w, y = GAP + S(2), up = draw ? -g_scroll : 0;
     GetClientRect(g_list, &rc);
@@ -762,33 +763,43 @@ static void SendSubscribe() {
     AskAs(FETCH_SUBSCRIBE, g_subSerial, SubscribeAsk(ToUtf8(g_subId), g_subWant, g_subParams), g_subTries > 0, true);
 }
 
-static void PressSubscribe() {
-    if (!g_ch.pageHere || g_subBusy) return;
+// Subscribes, or takes that back. state: what YouTube said about the channel.
+static void ChangeSubscription(const Str& id, const Str& name, const SubscribeState& state) {
+    if (g_subBusy) return;
     if (!AccountSignedIn()) {
         MessageBoxW(g_main, L"You need to be signed in to subscribe.\n\nPress Sign in at the top right.",
                     L"TubeXPerience", MB_OK | MB_ICONINFORMATION);
         return;
     }
     g_subBusy = true;
-    g_subWant = !g_ch.page.subscribed;
-    g_subParams = g_subWant ? g_ch.page.on : g_ch.page.off;
-    g_subId = g_ch.id;
-    g_subName = g_ch.name;
+    g_subWant = !state.subscribed;
+    g_subParams = g_subWant ? state.on : state.off;
+    g_subId = id;
+    g_subName = name;
     g_subTries = 0;
     g_subSerial++;
     Log(g_subWant ? L"Subscribing" : L"Unsubscribing");
-    ShowSubscribe();
-    SetFocus(g_list);
+    if (g_channelOpen) ShowSubscribe();
+    ShowInfoButtons();
     WhenTokenReady(WAIT_SUBSCRIBE);
+}
+
+static void PressSubscribe() {
+    if (!g_ch.pageHere) return;
+    ChangeSubscription(g_ch.id, g_ch.name, g_ch.page.sub);
+    SetFocus(g_list);
 }
 
 static void EndSubscribe(bool ok, const Str& why) {
     g_subBusy = false;
     Log(L"Subscription: " + (ok ? Str(L"accepted") : why));
-    if (ok && g_channelOpen && g_subId == g_ch.id) g_ch.page.subscribed = g_subWant;
+    if (ok && g_channelOpen && g_subId == g_ch.id) g_ch.page.sub.subscribed = g_subWant;
     for (size_t i = 0; ok && i < g_places.size(); i++)
-        if (g_places[i]->channel && g_places[i]->ch.id == g_subId) g_places[i]->ch.page.subscribed = g_subWant;
+        if (g_places[i]->channel && g_places[i]->ch.id == g_subId) g_places[i]->ch.page.sub.subscribed = g_subWant;
     if (g_channelOpen) ShowSubscribe();
+    for (size_t i = 0; ok && i < g_watch.owners.size(); i++)
+        if (FromUtf8(g_watch.owners[i].id) == g_subId) g_watch.owners[i].sub.subscribed = g_subWant;
+    ShowInfoButtons();
     if (ok) Status((g_subWant ? L"You are now subscribed to " : L"You are no longer subscribed to ") + g_subName + L".");
     else Status(L"YouTube did not change the subscription to " + g_subName + L": " + why);
 }
@@ -825,10 +836,10 @@ static void DrawChannel(HDC dc, HDC mem, Video& v, const RECT& r) {
     y += CHANNEL_PHOTO + S(10);
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, g_bold);
-    SetTextColor(dc, RGB(15, 15, 15));
+    SetTextColor(dc, ColorOf(SHADE_TEXT));
     Text(dc, v.title, r.left, y, THUMB_W, g_lineH, DT_SINGLELINE | DT_CENTER);
     SelectObject(dc, g_font);
-    SetTextColor(dc, RGB(96, 96, 96));
+    SetTextColor(dc, ColorOf(SHADE_GREY));
     Text(dc, v.channel, r.left, y + g_lineH, THUMB_W, g_lineH, DT_SINGLELINE | DT_CENTER);
 }
 
@@ -838,13 +849,13 @@ static void PaintHead() {
     RECT rc;
     GetClientRect(g_head, &rc);
     int state = SaveDC(dc), x = g_ch.own ? 0 : HEAD_PHOTO + S(10), w = rc.right - x, line = g_lineH ? g_lineH : S(14);
-    COLORREF back = GetSysColor(COLOR_BTNFACE);
-    FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+    COLORREF back = ColorOf(SHADE_FACE);
+    FillRect(dc, &rc, BrushOf(SHADE_FACE));
     SetBkMode(dc, TRANSPARENT);
     if (!g_ch.own) DrawPicture(dc, mem, &g_ch.photo, 0, (rc.bottom - HEAD_PHOTO) / 2, HEAD_PHOTO, HEAD_PHOTO, HEAD_PHOTO / 2, back);
     int top = (rc.bottom - 2 * line) / 2;
     SelectObject(dc, g_bold);
-    SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+    SetTextColor(dc, ColorOf(SHADE_LABEL));
     Text(dc, g_ch.name, x, top, w, line, DT_SINGLELINE);
     SelectObject(dc, g_font);
     Str s = Plain(FromUtf8(g_ch.page.info));

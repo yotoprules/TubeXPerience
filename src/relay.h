@@ -14,7 +14,13 @@ std::string RelayStart(HWND window, UINT logMsg);
 std::string RelayVideo(const std::string& url);
 // The same for a video that is one large file. If YouTube keeps refusing it, msg is posted to window once, with
 // serial as wParam and the error number as lParam (-1 if there was no answer).
-std::string RelayFilm(const std::string& url, HWND window, UINT msg, int serial);
+std::string RelayFilm(const std::string& url, bool mplayer, HWND window, UINT msg, int serial);
+// The same for a live video whose picture and sound come as numbered pieces. The address of the sound goes to *sound.
+std::string RelayLive(const std::string& video, const std::string& audio, std::string* sound, HWND window, UINT msg, int serial);
+// The same for a live video in H.264, for MPlayer: video and audio are its HLS playlists. MPlayer asks for a
+// playlist only once and stops at its end, so it gets one endless stream instead. If a piece is missing, as after
+// a long pause, sound and picture would no longer fit. Then msg is posted once, with 0 as lParam.
+std::string RelayLiveLists(const std::string& video, const std::string& audio, std::string* sound, HWND window, UINT msg, int serial);
 void RelayStopVideo();
 // The piece of the video that has the second at in it: from when until when. False if that is not known.
 bool RelayPieceAt(double at, double* from, double* to);

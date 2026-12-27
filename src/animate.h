@@ -1,0 +1,110 @@
+// The controls and the panel next to the video slide in and out. Included once, by main.cpp. See smooth.h.
+//
+// The video gets its new size once and not with every step: MPlayer and mpv both need a moment for that. So it
+// makes room before the panel comes and takes the room back after the panel has gone, and in between what is
+// not covered is black. The panel never covers the video, because MPlayer would paint over it.
+
+// The controls in full screen. They grow from the lower edge, because there can be another monitor below.
+static void PlaceBar() {
+    RECT rc;
+    GetClientRect(g_main, &rc);
+    int h = g_barSlide.on ? (int)(BAR_HEIGHT * g_barSlide.now + 0.5) : (int)BAR_HEIGHT;
+    if (h < 1) h = 1;
+    POINT p = { 0, rc.bottom - h };
+    ClientToScreen(g_main, &p);
+    SetWindowPos(g_bar, NULL, p.x, p.y, g_barWidth, h, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+}
+
+static void ShowBar(bool on) {
+    g_barShown = on;
+    if (g_animate) SlideTo(&g_barSlide, on);
+    if (on) { PlaceBar(); ShowWindow(g_bar, SW_SHOWNA); }
+    else if (!g_animate) ShowWindow(g_bar, SW_HIDE);
+}
+
+// Left edge of the panel, if it has all its room from x on.
+static int PanelAt(int x, int w) { return g_panelSlide.on ? x + w - (int)(w * g_panelSlide.now + 0.5) : x; }
+
+// The place that the panel is about to take or has just left.
+static bool ErasePanelGap(HDC dc) {
+    if (!g_playerView || !g_panelSlide.on) return false;
+    RECT rc, v;
+    GetClientRect(g_main, &rc);
+    FillRect(dc, &rc, BrushOf(SHADE_FACE));
+    GetClientRect(g_video, &v);
+    rc.left = v.right;
+    rc.bottom = v.bottom;
+    FillRect(dc, &rc, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    return true;
+}
+
+static void StopSlides() { g_barSlide.on = g_panelSlide.on = g_sideLeaving = false; }
+
+// Says in the log how well scrolling goes on this PC, now and then, for the videos and for the side panel.
+static void LogSteps(bool side, LONGLONG start) {
+    static struct { int steps, all, longest, late, gap; DWORD said; LONGLONG last; } logs[2];
+    static bool was;
+    auto& l = logs[side];
+    int took = (int)(Micros() - start);
+    if (side != was || !l.steps) {       // what was spent on the other list does not count
+        l.steps = l.all = l.longest = l.late = l.gap = 0;
+        ZeroMemory(&g_spent, sizeof g_spent);
+        was = side;
+    }
+    int gap = l.last ? (int)(start - l.last) : 0;
+    l.last = g_glide.on || g_sideGlide.on ? start : 0;
+    l.steps++;
+    l.all += took;
+    if (took > l.longest) l.longest = took;
+    if (gap > 30000) l.late++;
+    if (gap > l.gap) l.gap = gap;
+    if (l.last || l.steps < 20 || (l.said && GetTickCount() - l.said < 30000)) return;
+    int n = l.steps;
+    wchar_t s[300];
+    wsprintfW(s, L"Smooth scrolling, %s: %d steps, %d us for one (scroll bar %d, move %d, draw %d, copy %d), at most %d ms. "
+              L"%d came late, at most %d ms apart. %d pictures unpacked, %d us for one", side ? L"side panel" : L"videos", n, l.all / n,
+              g_spent.bar / n, g_spent.move / n, g_spent.draw / n, g_spent.copy / n, l.longest / 1000, l.late, l.gap / 1000,
+              g_spent.unpacked, g_spent.unpacked ? g_spent.unpack / g_spent.unpacked : 0);
+    Log(s);
+    l.said = GetTickCount();
+    l.steps = 0;
+}
+
+static void OnFrame() {
+    LONGLONG start = Micros();
+    bool videos = g_glide.on, side = g_sideGlide.on;
+    // XP lets a thread run for up to a tenth of a second before one of the same rank gets its turn, and those
+    // that fetch the pictures have a lot to decrypt. Not next to a video, where the player needs its turn too.
+    static bool first;
+    if (videos && !first) first = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    GlideStep(&g_glide);
+    GlideStep(&g_sideGlide);
+    if (videos || side) LogSteps(!videos, start);
+    if (first && !g_glide.on) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL); first = false; }
+    if (g_barSlide.on) {
+        SlideStep(&g_barSlide);
+        if (!g_barSlide.on && !g_barShown) ShowWindow(g_bar, SW_HIDE);
+        PlaceBar();
+        RedrawWindow(g_bar, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    }
+    if (g_panelSlide.on) {
+        SlideStep(&g_panelSlide);
+        if (!g_panelSlide.on && g_sideLeaving) {
+            g_sideLeaving = false;
+            Layout();
+            SetTimer(g_main, TIMER_REDRAW, 700, NULL);     // see SetFullscreen
+        } else {
+            RECT v, s;
+            GetClientRect(g_video, &v);
+            GetClientRect(g_side, &s);
+            SetWindowPos(g_side, NULL, PanelAt(v.right, s.right), 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            RedrawWindow(g_side, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+            RedrawWindow(g_main, NULL, NULL, RDW_UPDATENOW | RDW_NOCHILDREN);     // not the player: it may be stuck
+        }
+    }
+    if (!g_glide.on && !g_sideGlide.on && !g_barSlide.on && !g_panelSlide.on) ResetEvent(g_frames);
+    LONGLONG end = Micros();
+    bool busy = g_started && !g_paused && !g_mpv;
+    InterlockedExchange(&g_frameAfter, (LONG)(end + (busy ? end - start : (end - start) / 2)));
+    InterlockedExchange(&g_frameAsked, 0);
+}

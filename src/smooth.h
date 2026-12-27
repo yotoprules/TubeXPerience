@@ -1,59 +1,285 @@
-// Smooth scrolling, off unless the user turns it on. Included once, by main.cpp.
+// Smooth scrolling and animations, both off unless the user turns them on. Included once, by main.cpp.
 //
-// To stay cheap on an old PC it only moves what is already drawn, by the same functions that scroll
-// without it. The position follows from the clock and not from the number of steps, so a slow PC takes
-// fewer steps and is not later at the end. Timer messages only come when nothing else is waiting.
+// Whatever moves gets one step for each picture that the monitor shows. A small thread waits for the monitor,
+// or for the clock where Windows cannot tell (XP), and posts WM_FRAME. How far a step goes follows from the time
+// that has passed, so an old PC takes fewer steps and is not later at the end. After a step the window rests for
+// half the time that the step took, and for as long as it took while MPlayer needs the processor for a video.
+// What comes into view is drawn once for the whole way and then copied, so most steps only move pixels.
+// When nothing moves, there are no steps and the thread sleeps.
 
-enum { TIMER_GLIDE = 50, TIMER_AHEAD, GLIDE_TIME = 170 };
-static bool g_smooth;
+enum { TIMER_AHEAD = 51 };
+static bool g_smooth, g_animate;
+
+static LONGLONG Micros() {
+    static LARGE_INTEGER f;
+    LARGE_INTEGER n;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&n);
+    return n.QuadPart / f.QuadPart * 1000000 + n.QuadPart % f.QuadPart * 1000000 / f.QuadPart;
+}
+
+// ---------------------------------------------------------------- the steps
+
+static HANDLE g_frames;                // set while something moves
+static volatile LONG g_frameAsked;     // WM_FRAME is on its way or being worked on
+static volatile LONG g_frameAfter;     // the next one not before this, in Micros()
+
+static int FrameMicros() {
+    HDC dc = GetDC(NULL);
+    int hz = GetDeviceCaps(dc, VREFRESH);
+    ReleaseDC(NULL, dc);
+    return 1000000 / (hz < 30 ? 60 : hz > 500 ? 500 : hz);     // 0 and 1 mean that it is not known
+}
+
+static DWORD WINAPI FrameThread(void*) {
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");                 // since Vista
+    HRESULT (WINAPI *flush)() = dwm ? (HRESULT (WINAPI*)())(void*)GetProcAddress(dwm, "DwmFlush") : NULL;
+    HRESULT (WINAPI *enabled)(BOOL*) = dwm ? (HRESULT (WINAPI*)(BOOL*))(void*)GetProcAddress(dwm, "DwmIsCompositionEnabled") : NULL;
+    for (;;) {
+        WaitForSingleObject(g_frames, INFINITE);
+        BOOL on = FALSE;
+        bool monitor = flush && enabled && enabled(&on) == S_OK && on;
+        int frame = FrameMicros(), quick = 0;
+        timeBeginPeriod(1);
+        LONGLONG next = Micros();
+        while (WaitForSingleObject(g_frames, 0) == WAIT_OBJECT_0) {
+            LONGLONG before = Micros();
+            if (monitor && flush() == S_OK) {
+                // It must not run without a pause if Windows does not really wait.
+                quick = Micros() - before < 1000 ? quick + 1 : 0;
+                if (quick > 3) monitor = false;
+                next = Micros();
+            } else {
+                next += frame;
+                if (next < before) next = before;
+                if (next - before >= 1000) Sleep((DWORD)((next - before + 500) / 1000));
+            }
+            // Half a millisecond early is not early: neither clock is that exact.
+            if (g_frameAsked || (LONG)((ULONG)Micros() - (ULONG)g_frameAfter) < -500) continue;
+            InterlockedExchange(&g_frameAsked, 1);
+            if (!PostMessageW(g_main, WM_FRAME, 0, 0)) InterlockedExchange(&g_frameAsked, 0);
+        }
+        timeEndPeriod(1);
+    }
+}
+
+static void StartFrames() {
+    if (!g_frames) {
+        g_frames = CreateEventW(NULL, TRUE, FALSE, NULL);
+        HANDLE th = CreateThread(NULL, 0, FrameThread, NULL, 0, NULL);
+        if (th) { SetThreadPriority(th, THREAD_PRIORITY_ABOVE_NORMAL); CloseHandle(th); }
+    }
+    if (WaitForSingleObject(g_frames, 0) == WAIT_OBJECT_0) return;
+    InterlockedExchange(&g_frameAfter, (LONG)Micros());        // the last one can be so old that it seems to be ahead
+    SetEvent(g_frames);
+}
+
+// ---------------------------------------------------------------- scrolling
 
 struct Glide {
     void (*move)(int);                 // scrolls the list to a place, and corrects it if there is none
     const int* pos;                    // where the list is
-    bool on;
-    int from, to, at;                  // at: where we left it, to notice if someone else has moved it
-    DWORD start;
-    int bar;                           // the place that the scroll bar shows
+    bool on = false;
+    int to = 0, at = 0;                // at: where we left it, to notice if someone else has moved it
+    double x = 0, speed = 0;           // the exact place, and pixels for each second
+    LONGLONG when = 0;                 // of the last step
+    int bar = 0;                       // the place that the scroll bar shows
+    int pull = 0;                      // see GlideTo
+    HBITMAP strip = NULL;              // the part of the list that is about to come into view
+    int stripW = 0, stripH = 0;        // size of that picture
+    int left = 0, top = 0, bottom = 0; // what is in it: from which column on, and which rows of the list
 };
-
-static void StopGlide(HWND h, Glide* g) {
-    if (g->on) KillTimer(h, TIMER_GLIDE);
-    g->on = false;
-}
 
 // Where the list is, or will be in a moment.
 static int GlideEnd(const Glide& g) { return g.on && *g.pos == g.at ? g.to : *g.pos; }
 
-// Drawing the scroll bar can take longer than all the rest. On the way it is only drawn when it would
-// move by 3 pixels. all: height of the whole list, height: of the part that is visible.
-static bool BarDue(Glide* g, int y, int all, int height) {
-    if (g->on && MulDiv(y > g->bar ? y - g->bar : g->bar - y, height, all) < 3) return false;
-    g->bar = y;
-    return true;
+// For the log: where the time of the steps goes, in microseconds, and how often a picture was unpacked.
+static struct { int bar, move, draw, copy, unpack, unpacked; } g_spent;
+
+// Drawing the scroll bar can take longer than all the rest. On the way it is then only drawn now and then.
+static void SetBar(Glide* g, HWND h, const SCROLLINFO& si) {
+    static LONGLONG drawn, cost;       // when, and how long it took
+    if (g->on) {
+        int moved = si.nPos > g->bar ? si.nPos - g->bar : g->bar - si.nPos;
+        if (MulDiv(moved, si.nPage, si.nMax + 1) < 1 || (cost > 1000 && Micros() - drawn < 100000)) return;
+    }
+    LONGLONG start = Micros();
+    SetBar(h, &si);
+    drawn = Micros();
+    cost = drawn - start;
+    g_spent.bar += (int)cost;
+    g->bar = si.nPos;
 }
 
-static void GlideStep(HWND h, Glide* g) {
-    if (!g->on) return;
-    if (*g->pos != g->at) { StopGlide(h, g); g->move(*g->pos); return; }
-    int t = (int)(GetTickCount() - g->start), y = g->to;
-    if (t < GLIDE_TIME) {              // fast at first, then slower and slower
-        double left = 1 - (double)t / GLIDE_TIME;
-        y = g->to - (int)((g->to - g->from) * left * left * left);
+static void DropStrip(Glide* g) {
+    if (g->strip) DeleteObject(g->strip);
+    g->strip = NULL;
+}
+
+// Instead of InvalidateRect: something in the list looks different now, maybe also below what is visible.
+static void DrawAgain(Glide* g, HWND h, const RECT* r) {
+    DropStrip(g);
+    InvalidateRect(h, r, FALSE);
+}
+
+// A picture in our own memory. The one that the graphics driver would make can be in the memory of the
+// graphics card, where drawing smooth letters is slow, because what is behind them has to be read back.
+static HBITMAP MemoryPicture(HDC dc, int w, int h) {
+    if (GetDeviceCaps(dc, BITSPIXEL) != 32) return CreateCompatibleBitmap(dc, w, h);
+    BITMAPINFO bi;
+    ZeroMemory(&bi, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void* bits;
+    return CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+}
+
+// Like DrawAgain, for a small part that draw can already draw as it is now. What was drawn ahead stays, with
+// this part of it corrected.
+static void RedrawPart(Glide* g, HWND h, const RECT& r, HBRUSH page, void (*draw)(HDC, HDC, const RECT&)) {
+    RECT s = { g->left, g->top - *g->pos, g->left + g->stripW, g->bottom - *g->pos }, x;
+    if (g->strip && IntersectRect(&x, &r, &s)) {
+        HDC back = CreateCompatibleDC(NULL), mem = CreateCompatibleDC(NULL);
+        int state = SaveDC(back);
+        SelectObject(back, g->strip);
+        SetWindowOrgEx(back, s.left, s.top, NULL);
+        IntersectClipRect(back, x.left, x.top, x.right, x.bottom);
+        FillRect(back, &x, page);
+        SetBkMode(back, TRANSPARENT);
+        draw(back, mem, x);
+        RestoreDC(back, state);
+        DeleteDC(mem);
+        DeleteDC(back);
     }
-    if (y == g->to) StopGlide(h, g);   // before the last step, so that the list knows it is the last
+    InvalidateRect(h, &r, FALSE);
+}
+
+// WM_PAINT of a list. draw gets a rectangle of the window, which can go on above or below what is visible.
+static void PaintList(HWND h, Glide* list, HBRUSH page, void (*draw)(HDC, HDC, const RECT&)) {
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(h, &ps);
+    RECT c = ps.rcPaint, rc;
+    GetClientRect(h, &rc);
+    // A single picture must not take the place of what was drawn ahead over the whole width.
+    Glide small = *list, *g = list;
+    if (c.left || c.right != rc.right) { g = &small; g->strip = NULL; g->on = false; }
+    LONGLONG start = Micros(), drawn = start;
+    int w = c.right - c.left, pos = *g->pos, top = c.top + pos, bottom = c.bottom + pos;
+    if (w > 0 && bottom > top) {
+        HDC back = CreateCompatibleDC(dc);
+        int state = SaveDC(back);
+        if (!g->strip || g->left != c.left || g->stripW != w || top < g->top || bottom > g->bottom) {
+            int from = top, to = bottom, more = g->on ? g->to - pos : 0, most = rc.bottom / 2;
+            if (more > 0 && c.bottom == rc.bottom) to += more < most ? more : most;
+            if (more < 0 && !c.top) from -= -more < most ? -more : most;
+            if (g->strip && (g->stripW != w || g->stripH < to - from)) DropStrip(g);
+            if (!g->strip) {
+                g->strip = MemoryPicture(dc, w, to - from);
+                g->stripW = w;
+                g->stripH = to - from;
+            }
+            g->left = c.left;
+            g->top = from;
+            g->bottom = to;
+            HDC mem = CreateCompatibleDC(dc);
+            SelectObject(back, g->strip);
+            RECT all = { 0, 0, w, to - from }, part = { c.left, from - pos, c.right, to - pos };
+            FillRect(back, &all, page);
+            SetWindowOrgEx(back, part.left, part.top, NULL);
+            SetBkMode(back, TRANSPARENT);
+            draw(back, mem, part);
+            DeleteDC(mem);
+            SetWindowOrgEx(back, 0, 0, NULL);
+        } else SelectObject(back, g->strip);
+        drawn = Micros();
+        BitBlt(dc, c.left, c.top, w, bottom - top, back, 0, top - g->top, SRCCOPY);
+        RestoreDC(back, state);
+        DeleteDC(back);
+    }
+    if (!g->on) DropStrip(g);
+    EndPaint(h, &ps);
+    g_spent.draw += (int)(drawn - start);
+    g_spent.copy += (int)(Micros() - drawn);
+}
+
+// How hard the target pulls: a larger number is quicker. A PC that only manages a few steps cannot show the
+// soft start and end anyway, and there they would just feel slow.
+enum { PULL = 26, PULL_SLOW = 40, SLOW_STEP = 25000 };
+static int g_stepGap;                  // time between two steps, on average, in microseconds
+
+// Speeds up softly and slows down softly, as if a spring without any swing pulled the list to its target.
+// Turning the wheel again only moves the target, so the list never jerks.
+static void GlideStep(Glide* g) {
+    if (!g->on) return;
+    if (*g->pos != g->at) { g->on = false; g->move(*g->pos); return; }
+    LONGLONG now = Micros();
+    double t = (double)(now - g->when) / 1000000, away = g->x - g->to;
+    g->when = now;
+    if (t < 0) t = 0;
+    if (t < 0.2) g_stepGap += ((int)(t * 1000000) - g_stepGap) / 8;
+    double left = exp(-g->pull * t), turn = (g->speed + g->pull * away) * t;
+    g->x = g->to + (away + turn) * left;
+    g->speed = (g->speed - g->pull * turn) * left;
+    double rest = g->x > g->to ? g->x - g->to : g->to - g->x;
+    int y = rest < 0.6 ? g->to : (int)(g->x + 0.5);
+    if (rest < 0.6) g->on = false;     // before the last step, so that the list knows it is the last
     g->move(y);
     g->at = *g->pos;
+    if (g->at != y) g->on = false;     // the list has become shorter
 }
 
-// last: the lowest place that the list can be at. pause: time between two steps, in milliseconds.
-static void GlideTo(HWND h, Glide* g, int to, int last, int pause) {
+// last: the lowest place that the list can be at.
+static void GlideTo(Glide* g, int to, int last) {
     if (to > last) to = last;
     if (to < 0) to = 0;
-    if (!g_smooth || to == *g->pos) { StopGlide(h, g); g->move(to); return; }
-    g->from = g->at = *g->pos;
+    if (!g_smooth || to == *g->pos) { g->on = false; g->move(to); return; }
+    if (!g->on || *g->pos != g->at) {
+        g->x = g->at = *g->pos;
+        g->speed = 0;
+        g->when = Micros();
+        g->pull = g_stepGap > SLOW_STEP ? PULL_SLOW : PULL;
+        g->on = true;
+    }
     g->to = to;
-    g->start = GetTickCount() - 16;    // the first step is made at once
-    g->on = true;
-    SetTimer(h, TIMER_GLIDE, pause, NULL);
-    GlideStep(h, g);
+    // Never so fast that it would go past the target.
+    double most = g->pull * (to > g->x ? to - g->x : g->x - to);
+    if (g->speed > most) g->speed = most;
+    if (g->speed < -most) g->speed = -most;
+    StartFrames();
+}
+
+// Touchpads and some mice send small parts of a step. Returns how far to go, and keeps what is less than a pixel.
+static int WheelWay(int* wheel, WPARAM wp, int step) {
+    *wheel += GET_WHEEL_DELTA_WPARAM(wp);
+    int way = *wheel * step / WHEEL_DELTA;
+    *wheel -= way * WHEEL_DELTA / step;
+    return -way;
+}
+
+// ---------------------------------------------------------------- what slides in and out
+
+struct Slide {
+    int time;                          // for the whole way, in milliseconds
+    bool on = false;
+    double now = 0, from = 0, to = 0;  // 0: out of sight, 1: all of it is there
+    LONGLONG start = 0;                // 0: with the next step
+};
+
+static void SlideTo(Slide* s, int to) {
+    s->from = s->now = s->on ? s->now : 1 - to;
+    s->to = to;
+    s->start = 0;
+    s->on = true;
+    StartFrames();
+}
+
+static void SlideStep(Slide* s) {
+    LONGLONG now = Micros();
+    if (!s->start) s->start = now;
+    double way = s->to - s->from, t = way ? (double)(now - s->start) / (s->time * 1000 * (way < 0 ? -way : way)) : 1;
+    if (t >= 1) { s->now = s->to; s->on = false; }
+    else s->now = s->from + way * t * t * (3 - 2 * t);
 }

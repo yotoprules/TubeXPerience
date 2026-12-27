@@ -2,8 +2,6 @@
 #include "json.h"
 #include "channel.h"
 
-// Whether the account is subscribed stands apart from the button, and only this one is always right.
-#define SUBSCRIBED "frameworkUpdates.entityBatchUpdate.mutations.payload.subscriptionStateEntity"
 
 static std::string Quoted(const std::string& s) {
     std::string r = "\"";
@@ -32,8 +30,7 @@ VideoAsk ChannelAsk(const std::string& id) {
     a.mask = "contents.tvBrowseRenderer.content.tvSurfaceContentRenderer("
         "header.channelHeaderRenderer(title(simpleText,runs.text),avatar.thumbnails.url,"
         "subtitle.lineRenderer.items.lineItemRenderer.text(simpleText,runs.text),"
-        "buttons.subscribeButtonRenderer(subscribed,serviceEndpoints(authDeterminedCommand.authenticatedCommand."
-        "subscribeEndpoint.params,subscribeEndpoint.params,unsubscribeEndpoint.params))),"
+        "buttons." SUBSCRIBE_BUTTON "),"
         "content.sectionListRenderer.contents.shelfRenderer(endpoint.browseEndpoint.params,"
         "content.horizontalListRenderer(continuations," 
         "items.tileRenderer(style,header.tileHeaderRenderer.thumbnailOverlays.thumbnailOverlayTimeStatusRenderer("
@@ -83,6 +80,20 @@ std::vector<FoundChannel> ReadFoundChannels(const std::string& json) {
     return all;
 }
 
+void ReadSubscribeButton(const char* p, SubscribeState* state) {
+    if (!p) return;
+    const char* v = JsonGet(p, "subscribed");
+    state->known = v != NULL;
+    state->subscribed = v && *v == 't';
+    for (const char* e = JsonFirst(JsonGet(p, "serviceEndpoints")); e; e = JsonNext(e)) {
+        const char* on = JsonGet(e, "subscribeEndpoint");
+        if (!on) on = JsonGet(JsonGet(JsonGet(e, "authDeterminedCommand"), "authenticatedCommand"), "subscribeEndpoint");
+        if (on) state->on = JsonString(JsonGet(on, "params"));
+        const char* off = JsonGet(e, "unsubscribeEndpoint");
+        if (off) state->off = JsonString(JsonGet(off, "params"));
+    }
+}
+
 int ReadSubscribed(const std::string& json, const std::string& id) {
     // The key of each state is a small protobuf in Base64: 0x12, a length, then the channel's id.
     const char* m = JsonFirst(JsonGet(JsonGet(JsonGet(json.c_str(), "frameworkUpdates"), "entityBatchUpdate"), "mutations"));
@@ -119,23 +130,9 @@ bool ReadChannelPage(const std::string& json, ChannelPage* page) {
     page->info.clear();
     const char* i = JsonFirst(JsonGet(JsonGet(JsonGet(h, "subtitle"), "lineRenderer"), "items"));
     for (; i; i = JsonNext(i)) Join(&page->info, JsonText(JsonGet(JsonGet(i, "lineItemRenderer"), "text")));
-    page->known = page->subscribed = false;
-    page->on.clear();
-    page->off.clear();
-    for (const char* b = JsonFirst(JsonGet(h, "buttons")); b; b = JsonNext(b)) {
-        const char* s = JsonGet(b, "subscribeButtonRenderer");
-        if (!s) continue;
-        const char* v = JsonGet(s, "subscribed");
-        page->known = v != NULL;
-        page->subscribed = v && *v == 't';
-        for (const char* e = JsonFirst(JsonGet(s, "serviceEndpoints")); e; e = JsonNext(e)) {
-            const char* on = JsonGet(e, "subscribeEndpoint");
-            if (!on) on = JsonGet(JsonGet(JsonGet(e, "authDeterminedCommand"), "authenticatedCommand"), "subscribeEndpoint");
-            if (on) page->on = JsonString(JsonGet(on, "params"));
-            const char* off = JsonGet(e, "unsubscribeEndpoint");
-            if (off) page->off = JsonString(JsonGet(off, "params"));
-        }
-    }
+    page->sub = SubscribeState();
+    for (const char* b = JsonFirst(JsonGet(h, "buttons")); b; b = JsonNext(b))
+        ReadSubscribeButton(JsonGet(b, "subscribeButtonRenderer"), &page->sub);
     return true;
 }
 
@@ -170,8 +167,8 @@ Request WebRequest(const VideoAsk& ask, const std::string& country, bool second)
     Request r;
     r.host = second ? "www.youtube.com" : "youtubei.googleapis.com";
     r.path = "/youtubei/v1/" + ask.path + "?prettyPrint=false";
-    r.json = "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20260708.00.00\",\"hl\":\"en\",\"gl\":\"" +
-             country + "\"}}," + ask.what + "}";
+    r.json = "{\"context\":{\"client\":{\"clientName\":\"" + std::string(ask.embed ? "WEB_EMBEDDED_PLAYER" : "WEB") +
+             "\",\"clientVersion\":\"2.20260708.00.00\",\"hl\":\"en\",\"gl\":\"" + country + "\"}}," + ask.what + "}";
     if (!second) r.headers = "X-Goog-FieldMask: " + ask.mask + "\r\n";
     return r;
 }

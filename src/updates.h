@@ -537,7 +537,7 @@ static void AskToRestart() {
 static void UpdateTick() {
     if (g_updateRunning && g_updateReady) {
         bool yt = g_update->tool == YTDLP;
-        if (yt ? g_job == JOB_NONE : !g_playerProc) {
+        if (yt ? g_job == JOB_NONE && !SavingUsesYtDlp() : !g_playerProc) {
             g_updateReady = false;
             g_held = g_update->tool;
             if (yt) DropYtDlp();
@@ -556,5 +556,5 @@ static void UpdateTick() {
         MessageBoxW(g_main, s.c_str(), L"TubeXPerience", MB_OK | (g_updateBad ? MB_ICONWARNING : MB_ICONINFORMATION));
         g_updateDialog = false;
     } else if (g_updateAsk && !g_updateRunning && GoodMoment(g_update->missing || g_update->asked)) AskToUpdate();
-    else if (g_selfAsk && !g_updateRunning && GoodMoment(true)) AskToRestart();
+    else if (g_selfAsk && !g_updateRunning && !SavingsRunning() && GoodMoment(true)) AskToRestart();
 }

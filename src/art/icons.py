@@ -120,6 +120,12 @@ ICONS = [
     ("PODCASTS", '<path d="M3.4 7V8.2A4.6 4.6 0 0 0 12.6 8.2V7M8 12.8V14.6M4.8 14.8H11.2" fill="none" stroke="#44547a" stroke-width="1.4" stroke-linecap="round"/>'
                  '<rect x="5.2" y=".8" width="5.6" height="10.2" rx="2.8" fill="url(#steel)" stroke="#44547a" stroke-width=".9"/>'
                  '<path d="M5.7 3.6H10.3M5.7 5.4H10.3" stroke="#6a7a9c" stroke-width=".7"/><path d="M5.6 7H10.4V8.2A2.4 2.4 0 0 1 5.6 8.2Z" fill="url(#blue)"/>'),
+    ("DOWNLOAD", '<path d="M1.6 9.6H4.4V12H11.6V9.6H14.4V14.6H1.6Z" fill="url(#steel)" stroke="#4c5a78" stroke-width=".9" stroke-linejoin="round"/>'
+                 '<path d="M6 1H10V5.6H12.8L8 10.6L3.2 5.6H6Z" fill="url(#green)" stroke="#1c6a0c" stroke-width=".9" stroke-linejoin="round"/>'),
+    ("HISTORY", '<circle cx="8.6" cy="8" r="5" fill="#fff"/><path d="M3.1 10.2A6 6 0 1 0 3.4 5" fill="none" stroke="#176008" stroke-width="2.6"/>'
+                '<path d="M3.1 10.2A6 6 0 1 0 3.4 5" fill="none" stroke="#58cc30" stroke-width="1.3"/>'
+                '<path d="M.7 2.2L6.4 3.4L2.2 7.6Z" fill="url(#green)" stroke="#176008" stroke-width=".7" stroke-linejoin="round"/>'
+                '<path d="M8.6 4.8V8.2L11 9.6" fill="none" stroke="#1b3f9c" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'),
 ]
 
 def draw(body, size):

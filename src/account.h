@@ -14,6 +14,11 @@ struct Channel {
     Channel() : selected(false) {}
 };
 
+// Small files in the Windows user's own folder, encrypted by Windows for this user.
+bool KeepSecret(const wchar_t* file, std::string s);
+std::string ReadSecret(const wchar_t* file);
+void ForgetSecret(const wchar_t* file);
+
 void AccountLoad();                // reads the sign-in that was kept from last time
 bool AccountSignedIn();
 bool AccountKeep(const Channel& c);    // uses this channel from now on. False if it could not be saved
@@ -29,13 +34,14 @@ Request PollRequest();             // asks if the user has typed in the code
 Request TokenRequest();            // asks for the next key, each works for an hour
 TokenAnswer ReadToken(const std::string& json, bool polling, std::string* error);
 bool TokenFresh();
+std::string AccountKeyHeader();         // for yt-dlp. Never for the log
 void TokenDrop();                  // YouTube did not accept it
 
 // second: the other server and the whole answer, for when the first try brought nothing.
 Request ChannelsRequest(bool second);
 std::vector<Channel> ReadChannels(const std::string& json);
 // A page of the TV app. browse: its name. more: YouTube's mark for the next part of the list, empty for the start.
-Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second);
+Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second, bool simple = false);
 // Something about one video. Also works without a sign-in, for whatever does not need one.
 Request VideoRequest(const std::string& path, const std::string& country, const std::string& what,
                      const std::string& mask, bool second, bool account = true);     // account: say who is asking
@@ -51,7 +57,7 @@ Request WebsiteRequest(const std::string& path);       // a public file, without
 #define TILES "tileRenderer(style,header.tileHeaderRenderer.thumbnailOverlays(thumbnailOverlayTimeStatusRenderer(text,style),"  \
     "thumbnailOverlayResumePlaybackRenderer.percentDurationWatched)," \
     "metadata.tileMetadataRenderer(title,lines.lineRenderer.items.lineItemRenderer.text)," \
-    "onSelectCommand.watchEndpoint(videoId,startTimeSeconds),menu." TILE_MENU ",onLongPressCommand.showMenuCommand.menu." TILE_MENU ")"
+    "onSelectCommand.watchEndpoint(videoId,startTimeSeconds,playlistId),menu." TILE_MENU ",onLongPressCommand.showMenuCommand.menu." TILE_MENU ")"
 #define SHELVES "(continuations,contents.shelfRenderer.content.horizontalListRenderer(continuations,items." TILES "))"
 
 #define SURFACE "tvSurfaceContentRenderer.content"
@@ -67,6 +73,17 @@ Request WebsiteRequest(const std::string& path);       // a public file, without
     "tabs.tabRenderer.content." SURFACE "(sectionListRenderer" TITLED ",gridRenderer" GRID ")," \
     SURFACE "(sectionListRenderer" TITLED ",gridRenderer" GRID "))"
 #define SUBSCRIPTIONS_MORE_MASK "continuationContents(sectionListContinuation" TITLED ",gridContinuation" GRID ")"
+// The watch history. It comes as a grid or in rows, see watched.h.
+#define GO_ON "continuationItemRenderer.continuationEndpoint.continuationCommand.token"
+#define HISTORY_LINE "(continuations,items." TILES ")"
+#define HISTORY_GRID "(continuations,items(" TILES "," GO_ON "))"
+#define HISTORY_ROWS "(continuations,contents(" GO_ON ",gridRenderer" HISTORY_GRID ",shelfRenderer(endpoint.browseEndpoint.browseId," \
+    "content(gridRenderer" HISTORY_GRID ",horizontalListRenderer" HISTORY_LINE "))))"
+#define HISTORY_LIST "(gridRenderer" HISTORY_GRID ",sectionListRenderer" HISTORY_ROWS ")"
+#define HISTORY_MASK "contents.tvBrowseRenderer.content(" SURFACE HISTORY_LIST \
+    ",tvSecondaryNavRenderer.sections.tvSecondaryNavSectionRenderer.tabs.tabRenderer.content." SURFACE HISTORY_LIST ")"
+#define HISTORY_MORE_MASK "continuationContents(gridContinuation" HISTORY_GRID ",horizontalListContinuation" HISTORY_LINE \
+    ",sectionListContinuation" HISTORY_ROWS ")"
 
 // The kinds of parts in an answer, for the log. Has no names, titles or keys in it.
 std::string JsonShape(const std::string& json);

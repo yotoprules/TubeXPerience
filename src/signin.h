@@ -25,9 +25,10 @@ static void AskAccount(FetchKind kind, const Request& r) {
     Ask(f, true);
 }
 
-static void AskTvList(FetchKind kind, const std::string& more, bool second) {
+// simple: as a TV that says nothing about its abilities. Only the watch history needs that, see watched.h.
+static void AskTvList(FetchKind kind, const std::string& more, bool second, bool simple = false) {
     const Page& p = PageNow();
-    Request r = TvPageRequest(Country(), p.browse, more.empty() ? p.mask : p.more, more, second);
+    Request r = TvPageRequest(Country(), p.browse, more.empty() ? p.mask : p.more, more, second, simple);
     Fetch* f = new Fetch;
     f->kind = kind;
     f->list = g_listSerial;
@@ -58,6 +59,8 @@ static void WhenTokenReady(int what) {
     if (what & WAIT_EDIT) SendEdit();
     if (what & WAIT_SAVE) AskSaveTo();
     if (what & WAIT_SIDE) SendSide();
+    if (what & WAIT_PLAY) KeyIsHere();
+    if (what & WAIT_SAVING) SavingKeyHere();
     if (what & WAIT_CHANNELS) AskAccount(FETCH_CHANNELS, ChannelsRequest(g_channelsAgain));
 }
 
@@ -137,6 +140,7 @@ static void SignOut() {
     DropEdits(L"you signed out");
     g_sideStale = true;
     AccountForget();
+    WebsiteForget();
     g_channels.clear();
     FreePicture(&g_photo);
     g_photo = NewPicture("");
@@ -228,6 +232,9 @@ static void OnToken(Fetch* f) {
     DropSide(why);
     DropSubscribe(why);
     HistoryNoKey();
+    SavingNoKey(a == TOKEN_EXPIRED ? L"YouTube has signed you out, please sign in again." : L"Your account could not be reached. Please try again.");
+    NoKeyToPlay(a == TOKEN_EXPIRED ? L"YouTube has signed you out, please sign in again." :
+                L"Your account could not be reached, and this video needs it. Please try again.");
     DropEdits(why);
     if (a == TOKEN_EXPIRED) {          // the user or Google has ended it
         SignOut();
@@ -274,6 +281,7 @@ static void OnAccountFetched(Fetch* f) {
     case FETCH_POLL: OnPoll(f); break;
     case FETCH_TOKEN: OnToken(f); break;
     case FETCH_CHANNELS: OnChannels(f); break;
+    case FETCH_WEBSITE: OnWebsiteChecked(f); break;
     default:
         if (f->ok) { g_photo.data.swap(f->body); g_photo.state = PIC_HERE; }
         else { g_photo.state = PIC_FAILED; Log(L"Profile picture: " + FromUtf8(f->error)); }
@@ -398,6 +406,7 @@ static void ReadHome(const std::string& json, bool start) {
 }
 
 static void OnTvHome(Fetch* f) {
+    if (HistoryAgain(f)) return;
     if (f->ok) PageNow().read(f->body, true);
     if (g_videos.empty() && g_homeTries++ == 0) {
         Log(L"No videos from the first server: " + FromUtf8(f->ok ? JsonShape(f->body) : f->error));
@@ -428,7 +437,8 @@ static void OnMore(Fetch* f) {
     else { Log(L"No further videos: " + FromUtf8(f->error)); if (f->status == 401) TokenDrop(); g_more.clear(); }
     static int empty;                  // YouTube could go on sending parts without videos
     if (g_videos.size() > before) empty = 0;
-    else if (++empty >= 5) { empty = 0; g_more.clear(); }
+    else if (++empty >= (PageNow().read == ReadHistory ? 40 : 5)) {      // a history can have many Shorts in a row
+        empty = 0; g_more.clear(); }
     if (g_more.empty()) PageEnded(before);
     Log(Num((int)(g_videos.size() - before)) + L" more videos");
     g_moreAsked = false;
@@ -444,10 +454,10 @@ static void PaintAccount() {
     RECT rc;
     GetClientRect(g_account, &rc);
     int state = SaveDC(dc), x = PHOTO + S(8), w = rc.right - x, line = g_lineH ? g_lineH : S(14);
-    COLORREF back = GetSysColor(COLOR_BTNFACE);
-    FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+    COLORREF back = ColorOf(SHADE_FACE);
+    FillRect(dc, &rc, BrushOf(SHADE_FACE));
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+    SetTextColor(dc, ColorOf(SHADE_LABEL));
     if (AccountSignedIn()) {
         Str name = Rich(FromUtf8(AccountChannel().name));
         DrawPicture(dc, mem, &g_photo, 0, S(2), PHOTO, PHOTO, PHOTO / 2, back);
@@ -455,7 +465,7 @@ static void PaintAccount() {
         SelectObject(dc, g_bold);
         Text(dc, name.empty() ? L"YouTube account" : name, x, top, w, line, DT_SINGLELINE);
         SelectObject(dc, g_font);
-        SetTextColor(dc, RGB(0, 112, 0));
+        SetTextColor(dc, ColorOf(SHADE_SIGNED));
         Text(dc, g_channels.size() > 1 ? L"Signed in, switch..." : L"Signed in", x, top + line, w, line, DT_SINGLELINE);
     } else {
         Picture none = NewPicture("");
@@ -469,17 +479,21 @@ static void PaintAccount() {
 }
 
 static void PickChannel() {
-    if (!AccountSignedIn() || g_channels.size() < 2) return;
+    if (!AccountSignedIn()) return;
+    enum { WEBSITE = 9999 };
     HMENU menu = CreatePopupMenu();
-    for (size_t i = 0; i < g_channels.size(); i++) {
+    for (size_t i = 0; g_channels.size() > 1 && i < g_channels.size(); i++) {
         Str name = Plain(FromUtf8(g_channels[i].name)), safe;
         for (size_t k = 0; k < name.size(); k++) { if (name[k] == L'&') safe += L'&'; safe += name[k]; }
         AppendMenuW(menu, MF_STRING | (g_channels[i].page == AccountChannel().page ? MF_CHECKED : 0), i + 1, safe.c_str());
     }
+    if (g_channels.size() > 1) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING | (WebsiteSignedIn() ? MF_CHECKED : 0), WEBSITE, L"Website sign-in...");
     RECT rc;
     GetWindowRect(g_account, &rc);
     size_t i = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, rc.left, rc.bottom, 0, g_main, NULL);
     DestroyMenu(menu);
+    if (i == WEBSITE) { OpenCookies(); return; }
     // The list can have changed while the menu was open.
     if (!i || i > g_channels.size() || g_channels[i - 1].page == AccountChannel().page) return;
     Channel c = g_channels[i - 1];
@@ -497,7 +511,7 @@ static LRESULT CALLBACK AccountProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_PAINT && g_account) { PaintAccount(); return 0; }
     if (m == WM_ERASEBKGND) return 1;
     if (m == WM_LBUTTONUP) { PickChannel(); return 0; }
-    if (m == WM_SETCURSOR && g_channels.size() > 1) { SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_HAND)); return TRUE; }
+    if (m == WM_SETCURSOR && AccountSignedIn()) { SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_HAND)); return TRUE; }
     return DefWindowProcW(h, m, wp, lp);
 }
 
@@ -522,9 +536,9 @@ static LRESULT CALLBACK CodeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     int w = rc.right, y = rc.bottom > S(420) ? rc.bottom / 2 - S(190) : S(12), state = SaveDC(dc);
     HBITMAP bmp = CreateCompatibleBitmap(to, w, rc.bottom);
     SelectObject(dc, bmp);
-    PatBlt(dc, 0, 0, w, rc.bottom, WHITENESS);
+    FillRect(dc, &rc, BrushOf(SHADE_PAGE));
     SetBkMode(dc, TRANSPARENT);
-    COLORREF dark = RGB(15, 15, 15), grey = RGB(96, 96, 96);
+    COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY);
     y = CodeLine(dc, g_large, dark, L"Sign in to YouTube", y, w) + S(24);
     if (!g_codeError.empty())
         CodeLine(dc, g_font, dark, g_codeError + L".\nPress Cancel, then Sign in to try again.", y, w);
