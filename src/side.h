@@ -1,8 +1,8 @@
-// What stands next to the video: similar videos, comments, the live chat, or what the video is about. Also the like buttons.
+// What stands next to the video: similar videos, what plays next, comments, the live chat, or what the video is about. Also the like buttons.
 // Part of the window, included once, by main.cpp.
 // ---------------------------------------------------------------- asking YouTube about a video
 
-enum SideMode { SIDE_NONE, SIDE_SIMILAR, SIDE_COMMENTS, SIDE_INFO, SIDE_CHAT };
+enum SideMode { SIDE_NONE, SIDE_SIMILAR, SIDE_COMMENTS, SIDE_INFO, SIDE_CHAT, SIDE_NEXT };
 static const Px SIDE_HEAD = { 32 }, SIDE_THUMB_W = { 168 }, SIDE_THUMB_H = { 94 }, SMALL_AVATAR = { 24 };
 enum { MOST_SIMILAR = 100, MOST_COMMENTS = 600, SHORT_LINES = 6 };
 
@@ -109,6 +109,11 @@ static void ScrollSide(int y);
 static Glide g_sideGlide = { ScrollSide, &g_sideScroll };
 
 #include "chat.h"
+#include "queue.h"
+
+// Both are lists of videos that look alike.
+static bool ShowsVideos() { return g_sideMode == SIDE_SIMILAR || ShowsNext(); }
+static std::vector<Video>& SideVideos() { return ShowsNext() ? g_next : g_similar; }
 
 // Withdraws the pictures that have not been fetched yet.
 static void DropSidePictures() {
@@ -127,8 +132,8 @@ static void DropSidePictures() {
         Picture& p = g_infoOwners[i].photo;
         if (p.state == PIC_ASKED && gone.find(p.url + "\n") != std::string::npos) p.state = PIC_NONE;
     }
-    for (size_t i = 0; i < g_chat.size(); i++) {
-        Picture& p = g_chat[i].photo;
+    for (size_t i = 0; i < g_chat.size() + g_next.size(); i++) {
+        Picture& p = i < g_chat.size() ? g_chat[i].photo : g_next[i - g_chat.size()].thumb;
         if (p.state == PIC_ASKED && gone.find(p.url + "\n") != std::string::npos) p.state = PIC_NONE;
     }
     for (size_t i = 0; i < g_similar.size() + g_comments.size(); i++) {
@@ -449,6 +454,7 @@ static void OnSidePicture(Fetch* f) {
     bool again = false;
     std::vector<Picture*> all;
     for (size_t i = 0; i < g_similar.size(); i++) all.push_back(&g_similar[i].thumb);
+    for (size_t i = 0; i < g_next.size(); i++) all.push_back(&g_next[i].thumb);
     for (size_t i = 0; i < g_comments.size(); i++) all.push_back(&g_comments[i].photo);
     for (size_t i = 0; i < g_infoOwners.size(); i++) all.push_back(&g_infoOwners[i].photo);
     for (size_t i = 0; i < g_chat.size(); i++) {
@@ -817,7 +823,8 @@ static int SimilarRow() {
 static void MeasureSide() {
     static int measuredWidth;
     int w = SideWidth();
-    if (g_sideMode == SIDE_SIMILAR) { g_sideAll = S(8) + (int)g_similar.size() * SimilarRow(); return; }
+    if (ShowsNext()) FillNext();
+    if (ShowsVideos()) { g_sideAll = S(8) + (int)SideVideos().size() * SimilarRow(); return; }
     if (g_sideMode == SIDE_INFO) { g_sideAll = MeasureInfo(w); return; }
     if (g_sideMode == SIDE_CHAT) { g_sideAll = w < S(100) ? 0 : MeasureChat(w); return; }
     if (g_sideMode != SIDE_COMMENTS || w < S(100)) { g_sideAll = 0; return; }
@@ -881,12 +888,14 @@ static void WantSide() {
     GetClientRect(g_sideList, &rc);
     int top = g_sideScroll, bottom = g_sideScroll + rc.bottom, soon = bottom + (g_smooth ? S(360) : S(120));
     if (g_smooth) SetTimer(g_sideList, TIMER_AHEAD, 30, NULL);
-    if (g_sideMode == SIDE_SIMILAR) {
-        for (size_t i = 0; i < g_similar.size(); i++) {
+    if (ShowsVideos()) {
+        std::vector<Video>& all = SideVideos();
+        for (size_t i = 0; i < all.size(); i++) {
             int y = S(8) + (int)i * SimilarRow();
-            if (y + SIDE_THUMB_H < top - rc.bottom || y > bottom + rc.bottom) FreePicture(&g_similar[i].thumb);
-            if (y + SIDE_THUMB_H >= top && y < soon) WantSidePicture(&g_similar[i].thumb);
+            if (y + SIDE_THUMB_H < top - rc.bottom || y > bottom + rc.bottom) FreePicture(&all[i].thumb);
+            if (y + SIDE_THUMB_H >= top && y < soon) WantSidePicture(&all[i].thumb);
         }
+        if (ShowsNext()) return;
         if (bottom + S(200) > g_sideAll && !g_similarMore.empty() && !g_similarAsked && g_similar.size() < MOST_SIMILAR) {
             g_similarAsked = true;
             QueueSide(NewSide(FETCH_SIMILAR, SimilarAsk(g_similarMore)));
@@ -926,14 +935,15 @@ static void WantSide() {
 // Unpacks the pictures that are about to come into view, see UnpackAhead.
 static void SideAhead() {
     KillTimer(g_sideList, TIMER_AHEAD);
-    if (!g_smooth || !g_sideList || (g_sideMode != SIDE_SIMILAR && g_sideMode != SIDE_COMMENTS)) return;
+    if (!g_smooth || !g_sideList || (!ShowsVideos() && g_sideMode != SIDE_COMMENTS)) return;
     RECT rc;
     GetClientRect(g_sideList, &rc);
     int top = g_sideScroll - S(300), bottom = g_sideScroll + rc.bottom + S(400);
-    bool similar = g_sideMode == SIDE_SIMILAR;
-    for (size_t i = 0; i < (similar ? g_similar.size() : g_comments.size()); i++) {
+    bool similar = ShowsVideos();
+    std::vector<Video>& videos = SideVideos();
+    for (size_t i = 0; i < (similar ? videos.size() : g_comments.size()); i++) {
         int y = similar ? S(8) + (int)i * SimilarRow() : g_comments[i].y, h = similar ? (int)SIDE_THUMB_H : g_comments[i].h;
-        Picture* p = similar ? &g_similar[i].thumb : &g_comments[i].photo;
+        Picture* p = similar ? &videos[i].thumb : &g_comments[i].photo;
         if (y + h < top || y > bottom || p->state != PIC_HERE || p->bitmap) continue;
         int a = !similar && g_comments[i].depth ? (int)SMALL_AVATAR : (int)AVATAR;
         bool here = similar ? Unpacked(p, SIDE_THUMB_W, SIDE_THUMB_H, S(6), ColorOf(SHADE_PAGE))
@@ -1000,7 +1010,7 @@ static void SideBy(int d) {
 static void SideChanged() {
     if (!g_side || g_sideMode == SIDE_NONE) return;
     Str title = g_sideMode == SIDE_SIMILAR ? L"Similar videos" : g_sideMode == SIDE_INFO ? L"About this video" :
-                g_sideMode == SIDE_CHAT ? L"Live chat" : L"Comments";
+                g_sideMode == SIDE_CHAT ? L"Live chat" : ShowsNext() ? L"Up next" : L"Comments";
     if (g_sideMode == SIDE_COMMENTS && !g_watch.count.empty()) title += L"  (" + FromUtf8(g_watch.count) + L")";
     SetWindowTextW(g_sideTitle, title.c_str());
     EnableWindow(g_sort, !g_watch.newest.empty() && !g_commentsAsked);
@@ -1025,9 +1035,11 @@ static int LayoutWriting(int w, int bottom) {
 static void LayoutSide(int x, int y, int w, int h) {
     bool comments = g_sideMode == SIDE_COMMENTS, chat = g_sideMode == SIDE_CHAT;
     MoveWindow(g_side, x, y, w, h, TRUE);
-    MoveWindow(g_sideTitle, T(10), S(9) - (High(18) - S(18)) / 2, w - (comments || chat ? T(154) : T(50)), High(18), TRUE);
+    MoveWindow(g_sideTitle, T(10), S(9) - (High(18) - S(18)) / 2, w - (comments || chat || ShowsNext() ? T(154) : T(50)), High(18), TRUE);
     MoveWindow(g_sort, w - T(140), S(5), T(102), S(23), TRUE);
     MoveWindow(g_chatAllButton, w - T(144), S(5), T(106), S(23), TRUE);
+    MoveWindow(g_playNext, w - T(140), S(5), T(102), S(23), TRUE);
+    ShowWindow(g_playNext, ShowsNext() ? SW_SHOW : SW_HIDE);
     MoveWindow(g_sideClose, w - T(32), S(5), T(24), S(23), TRUE);
     int top = SIDE_HEAD;
     if (comments) h -= LayoutWriting(w, h);
@@ -1062,6 +1074,7 @@ static void OpenSide(int mode) {
     g_sideMode = mode;
     SendMessageW(g_similarButton, BM_SETCHECK, mode == SIDE_SIMILAR ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_commentsButton, BM_SETCHECK, mode == SIDE_COMMENTS || mode == SIDE_CHAT ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g_nextButton, BM_SETCHECK, mode == SIDE_NEXT ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_infoButton, BM_SETCHECK, mode == SIDE_INFO ? BST_CHECKED : BST_UNCHECKED, 0);
     g_sideScroll = 0;
     g_sideMeasured = 0;
@@ -1069,6 +1082,7 @@ static void OpenSide(int mode) {
         FreeOwnerPhotos();
         DropSidePictures();
         for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
+        for (size_t i = 0; i < g_next.size(); i++) FreePicture(&g_next[i].thumb);
         for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
     }
     if (mode == SIDE_CHAT) StartChat(); else StopChat();
@@ -1094,6 +1108,7 @@ static void PressSort() {
 
 // What is said below the last entry, or instead of the entries.
 static Str SideNote() {
+    if (ShowsNext()) return NextNote();
     if (!g_sideError.empty()) return g_sideError + L"  Click here to try again.";
     if (g_sideMode == SIDE_SIMILAR) {
         if (!g_watchHere || g_similarAsked) return L"Loading...";
@@ -1111,10 +1126,14 @@ static Str SideNote() {
     return g_comments.empty() ? Str(L"No comments yet.") : Str();
 }
 
+// Where a video from the queue has its Remove, counted from the top of its row.
+static RECT RemoveSpot() { RECT r = { S(8) + SIDE_THUMB_W + S(8), 5 * g_lineH, S(8) + SIDE_THUMB_W + S(68), 6 * g_lineH }; return r; }
+
 static void DrawSimilar(HDC dc, HDC mem, int i, int y, int w) {
-    Video& v = g_similar[i];
+    Video& v = SideVideos()[i];
+    int row = y;
     DrawPicture(dc, mem, &v.thumb, S(8), y, SIDE_THUMB_W, SIDE_THUMB_H, S(6), ColorOf(SHADE_PAGE), g_sideGlide.on);
-    DrawLength(dc, v.duration, S(8) + SIDE_THUMB_W, y + SIDE_THUMB_H - (WatchedPercent(v) ? S(4) : 0));
+    if (!v.duration.empty()) DrawLength(dc, v.duration, S(8) + SIDE_THUMB_W, y + SIDE_THUMB_H - (WatchedPercent(v) ? S(4) : 0));
     DrawWatched(dc, v, S(8), y + SIDE_THUMB_H, SIDE_THUMB_W);
     int x = S(8) + SIDE_THUMB_W + S(8), room = w - x - S(6);
     SetTextColor(dc, ColorOf(SHADE_TEXT));
@@ -1126,8 +1145,14 @@ static void DrawSimilar(HDC dc, HDC mem, int i, int y, int w) {
     SelectObject(dc, g_font);
     SetTextColor(dc, ColorOf(SHADE_GREY));
     Text(dc, v.channel, x, y, room, g_lineH, DT_SINGLELINE);
-    Text(dc, v.views, x, y + g_lineH, room, g_lineH, DT_SINGLELINE);
-    Text(dc, v.age, x, y + 2 * g_lineH, room, g_lineH, DT_SINGLELINE);
+    bool queued = ShowsNext() && (size_t)i < g_nextQueued;
+    Text(dc, queued ? Str(L"In the queue") : ShowsNext() ? g_listName : v.views, x, y + g_lineH, room, g_lineH, DT_SINGLELINE);
+    if (queued) {
+        RECT r = RemoveSpot();
+        SelectObject(dc, g_bold);
+        SetTextColor(dc, ColorOf(SHADE_LINK));
+        Text(dc, L"Remove", r.left, row + r.top, r.right - r.left, r.bottom - r.top, DT_SINGLELINE);
+    } else if (!ShowsNext()) Text(dc, v.age, x, y + 2 * g_lineH, room, g_lineH, DT_SINGLELINE);
 }
 
 static void DrawPart(HDC dc, const Str& s, const RECT& r, HFONT font, COLORREF color, UINT flags = DT_SINGLELINE) {
@@ -1180,8 +1205,8 @@ static void DrawComment(HDC dc, HDC mem, Comment& c, int y, int w) {
 
 static void DrawSide(HDC dc, HDC mem, const RECT& c) {
     int width = SideWidth();
-    if (g_sideMode == SIDE_SIMILAR) {
-        for (int i = 0; i < (int)g_similar.size(); i++) {
+    if (ShowsVideos()) {
+        for (int i = 0; i < (int)SideVideos().size(); i++) {
             int y = S(8) + i * SimilarRow() - g_sideScroll;
             if (y < c.bottom && y + SimilarRow() > c.top) DrawSimilar(dc, mem, i, y, width);
         }
@@ -1209,7 +1234,7 @@ static void PaintSide() {
 static bool SideAt(int x, int y, bool press) {
     y += g_sideScroll;
     if (y >= g_sideAll) {
-        if (g_sideError.empty()) return false;
+        if (g_sideError.empty() || ShowsNext()) return false;
         if (press) {
             g_sideError.clear();
             if (g_sideMode == SIDE_SIMILAR && g_watchHere) g_similarMore = g_watch.more;
@@ -1223,9 +1248,19 @@ static bool SideAt(int x, int y, bool press) {
     }
     if (g_sideMode == SIDE_CHAT) return false;     // the messages move, so a click would often hit the wrong one
     if (g_sideMode == SIDE_INFO) return InfoAt(x, y, press);
-    if (g_sideMode == SIDE_SIMILAR) {
+    if (ShowsVideos()) {
         int row = SimilarRow(), i = (y - S(8)) / row;
-        if (y < S(8) || i >= (int)g_similar.size() || (y - S(8)) % row >= row - S(10)) return false;
+        if (y < S(8) || i >= (int)SideVideos().size()) return false;
+        if (ShowsNext()) {
+            RECT r = RemoveSpot();
+            POINT at = { x, (y - S(8)) % row };
+            Str id = g_next[i].id;                 // the list is made anew by both
+            bool remove = (size_t)i < g_nextQueued && PtInRect(&r, at);
+            if (!remove && at.y >= row - S(10)) return false;
+            if (press) { if (remove) Unqueue(id); else PlayFromPanel(id); }
+            return true;
+        }
+        if ((y - S(8)) % row >= row - S(10)) return false;
         if (press) {
             Str id = g_similar[i].id, title = g_similar[i].title;      // the list is emptied by playing
             TakeListed(g_similar[i]);
@@ -1305,8 +1340,8 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }, c = p;
         ScreenToClient(h, &c);
         int row = SimilarRow(), y = c.y + g_sideScroll - S(8), i = y / row;
-        if (lp != -1 && g_sideMode == SIDE_SIMILAR && y >= 0 && i < (int)g_similar.size() && y % row < SIDE_THUMB_H)
-            VideoMenu(g_similar[i], p);
+        if (lp != -1 && ShowsVideos() && y >= 0 && i < (int)SideVideos().size() && y % row < SIDE_THUMB_H)
+            VideoMenu(SideVideos()[i], p);
         return 0; }
     case WM_LBUTTONDOWN:
         SetFocus(g_video);             // so that the keys go on working for the video
@@ -1338,6 +1373,8 @@ static bool SideCommand(int id) {
     case IDC_SIMILAR: OpenSide(SIDE_SIMILAR); return true;
     case IDC_COMMENTS: OpenSide(g_chatMark.empty() ? SIDE_COMMENTS : SIDE_CHAT); return true;
     case IDC_ABOUT: OpenSide(SIDE_INFO); return true;
+    case IDC_NEXT: OpenSide(SIDE_NEXT); return true;
+    case IDC_PLAY_NEXT: PressNext(); break;
     case IDC_SIDECLOSE: OpenSide(SIDE_NONE); return true;
     case IDC_SORT: PressSort(); break;
     case IDC_SEND: SendComment(); return true;
@@ -1391,11 +1428,13 @@ static void CreateSide() {
     g_similarButton = Child(L"BUTTON", L"Similar videos", push, IDC_SIMILAR);
     g_commentsButton = Child(L"BUTTON", L"Comments", push, IDC_COMMENTS);
     g_downloadButton = Child(L"BUTTON", L"Download", WS_TABSTOP, IDC_DOWNLOAD);
+    g_nextButton = Child(L"BUTTON", L"Up next", push, IDC_NEXT);
     g_infoButton = Child(L"BUTTON", L"Info", push, IDC_ABOUT);
     g_side = Child(L"TxpSide", L"", WS_CLIPCHILDREN, 0, WS_EX_CONTROLPARENT);
     g_sideTitle = SideChild(L"STATIC", L"", WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_NOPREFIX, 0);
     SendMessageW(g_sideTitle, WM_SETFONT, (WPARAM)g_bold, FALSE);
     g_sort = SideChild(L"BUTTON", L"Newest first", push, IDC_SORT);
+    g_playNext = SideChild(L"BUTTON", L"Next video", WS_TABSTOP, IDC_PLAY_NEXT);
     g_sideClose = SideChild(L"BUTTON", L"X", WS_VISIBLE | WS_TABSTOP, IDC_SIDECLOSE);
     g_writeText = SideChild(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS | SS_NOPREFIX, 0);
     g_write = SideChild(L"EDIT", L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, IDC_WRITE, WS_EX_CLIENTEDGE);

@@ -51,6 +51,7 @@ struct Place {
     OpenedChannel ch;
     Str video, title;
     int position = 0, side = 0, sideScroll = 0;
+    Str listAt, listName;                  // see queue.h
 };
 static std::vector<Place*> g_places;
 
@@ -399,6 +400,8 @@ static void LeavePlace() {
         if (g_length > 0 && p->position > g_length - 15) p->position = 0;
         p->side = g_sideMode;
         p->sideScroll = g_sideScroll;
+        p->listAt = g_listAt;
+        p->listName = g_listName;
     }
     StopPart();
     TakeList(&p->list);
@@ -523,6 +526,8 @@ static void GoBack() {
         Play(p->video, p->title);
         if (g_playerView) {
             g_resume = g_pos = p->position;
+            g_listAt = p->listAt;
+            g_listName = p->listName;
             if (p->side && !g_sideMode) { OpenSide(p->side); ScrollSide(p->sideScroll); }
         }
     }
