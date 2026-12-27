@@ -5,7 +5,7 @@ Subtitles, playback speed, a queue, chapters on the seek bar, and search filters
 **What is new**
 - Subtitles, also the ones that YouTube makes from the speech. Press Subtitles below the video, or C. Options has the language and the text size.
 - Playback speed from 0.25x to 2x, in the list at the lower right of the video or with the keys + and -.
-- A queue: right-click a video and choose Play next or Add to queue. The button Up next shows what comes, and N goes on at once. The videos of a playlist now follow each other by themselves; Options can turn that off.
+- The button Up next shows what comes: your queue, then the rest of the playlist, or else similar videos. The next video now starts by itself; a check box there turns that off, and then a video stays open at its end. To fill the queue, right-click a video and choose Play next or Add to queue. N goes on at once.
 - The seek bar shows in red what you have watched and in grey what is loaded, and has gaps where chapters begin. Hold the mouse over it for the time and the chapter's name.
 - Search has filters for upload date, length, live videos and popularity, and suggests searches while you type. For that, what you type is sent to YouTube; Options can turn it off.
 - The full screen controls and the panel next to the video slide in and out. Options can turn that off. The codec, resolution and bit rates are now at the right end of the status bar.

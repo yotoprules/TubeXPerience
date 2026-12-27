@@ -47,7 +47,7 @@ The list of videos
   They stay as they are for the next search, until you go to Home or another page.
   Lists and pictures come straight from YouTube. If a search fails that way,
   yt-dlp does it instead, which is slower and has no channel pictures.
-  The right mouse button on a video, here, in a channel or in Similar videos, opens a
+  The right mouse button on a video, here, in a channel or in Up next, opens a
   menu: Play, Go to channel, Download, Play next, Add to queue, Copy video link, Copy title, Open in web browser. For a video
   of several channels, "Go to channel" opens the first one.
 
@@ -65,16 +65,23 @@ Subscriptions, Watch later, Playlists and History
   These changes are made in your YouTube account. New playlists can't be made here.
 
 What plays next
-  Click a video in Watch later or in any other playlist, and the ones below it follow by themselves,
-  to the end of the list. Options has a switch for this. Videos that are private or deleted are
-  passed over. After three in a row that can't be played, it stops.
-  You can also make a queue. Click videos with the right mouse button, in a list or in Similar
-  videos, and pick "Add to queue", or "Play next" to put one at the front. The queue starts when the
-  video that is playing is over. If none is playing, pick "Start the queue" in the same menu. After
-  the queue, the playlist goes on where it was. The queue is gone when you close TubeXPerience.
-  Up next, below the video, shows what follows. Click one to play it now, or Remove to take it out of
-  the queue. Next video and the N key go on at once. If you are writing a comment or a chat message
-  when a video ends, the next one waits until you press N.
+  When a video is over, the next one starts by itself. Up next, below the video, shows what follows:
+  - In Watch later or any other playlist, the videos below the one you clicked, to the end of the list.
+  - Everywhere else, similar videos. More of them load as you scroll down. The first one plays next.
+    Live streams are passed over, and so are videos that you have already played, unless there is
+    nothing else.
+  Take the check mark off "Play the next video automatically" at the top of the panel, or in Options,
+  if you don't want that. The video then stays open at its end until you press Back. Replay starts it
+  again, and Next video or the N key goes on.
+  Click a video in the panel to play it now. Videos that are private or deleted are passed over. After
+  three in a row that can't be played, it stops.
+  You can also make a queue. It plays before everything else. Click videos with the right mouse
+  button, in a list or in Up next, and pick "Add to queue", or "Play next" to put one at the front.
+  If no video is playing, pick "Start the queue" in the same menu. After the queue, a playlist goes on
+  where it was. Remove, in the panel, takes a video out of the queue. The queue is gone when you
+  close TubeXPerience.
+  If you are writing a comment or a chat message when a video ends, the next one waits until you
+  press N.
 
 Downloading videos
   Press Download below a video that is playing, or click a video in a list with the right mouse
@@ -252,7 +259,7 @@ Keys while playing
   Esc          leave full screen, then close the panel, then back to the results
 
 Next to the video
-  Info, Similar videos, Comments and Up next open a panel on the right, also in full screen. Press
+  Info, Up next and Comments open a panel on the right, also in full screen. Press
   the button again, X or Esc to close it. The mouse wheel or Page Up and Page Down scroll it.
   Info shows the title, views, date, likes, channel (or channels) and full description. Click a time in
   the description to go there, the channel to open its page, or a link to open it.
@@ -260,14 +267,13 @@ Next to the video
   The buttons above it subscribe to the channel, copy the video's link, and add the video to
   Watch later or your playlists. If several channels made the video, Subscribe... shows them all.
   Those with a check mark are the ones you are subscribed to, and a click on one ends that.
-  Click a similar video to play it. More of them load as you scroll down.
+  Up next shows similar videos, or the rest of the playlist. See "What plays next" above.
   Comments start with the top ones, or press Newest first. Click "12 replies" to read
   the replies. A reply to another reply is shown below that one, if it starts with the name of
   the person it answers. YouTube does not say it for the others, so they stand below the comment.
   Emoji are shown in titles and comments. Ones newer than Unicode 16 are left out, and so are emoji in Arabic and Hebrew texts.
   Click the name or picture of someone who wrote a comment to open their channel. Back
   returns to the video, at the same place in it.
-  When a video ends while the panel is open, it stays open. Replay starts the video again.
 
 Live chat
   While a video is live, the Comments button is called Live chat and shows the chat as it goes on.
