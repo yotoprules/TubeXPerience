@@ -22,6 +22,9 @@ VideoAsk WatchAsk(const std::string& video);
 VideoAsk SimilarAsk(const std::string& more);
 // For age-restricted videos YouTube names similar ones only to that player, without an account: the 12 for its end.
 VideoAsk EndAsk(const std::string& video);
+// The description of one is only in the answer about its streams, which says no to the video itself.
+VideoAsk DescriptionAsk(const std::string& video);
+std::string ReadDescriptionText(const std::string& json);
 VideoAsk CommentsAsk(const std::string& mark);         // also for replies and for the next part of either
 VideoAsk RateAsk(const std::string& video, Rating rating);
 // parent: the comment that is replied to, or empty. text: with \n between lines.

@@ -41,6 +41,7 @@ static Str g_sideError;                // why there is nothing to see
 static std::vector<Video> g_similar;
 static std::string g_similarMore;
 static bool g_similarAsked, g_endAsked;      // g_endAsked: with EndAsk
+static bool g_aboutAsked, g_aboutHere;       // the description, with DescriptionAsk
 static std::vector<Comment> g_comments;
 static std::string g_commentsMore;
 static bool g_commentsAsked, g_commentsHere, g_newest;
@@ -168,7 +169,8 @@ static void ResetSide() {
     for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
     g_similar.clear();
     g_similarMore.clear();
-    g_similarAsked = g_endAsked = g_watchAsked = g_watchHere = g_rateBusy = g_rateTouched = g_writing = g_writeFailed = false;
+    g_similarAsked = g_endAsked = g_aboutAsked = g_aboutHere = g_watchAsked = g_watchHere = false;
+    g_rateBusy = g_rateTouched = g_writing = g_writeFailed = false;
     g_watch = WatchInfo();
     g_likeCount = -1;
     g_rated = g_rateWanted = RATE_NONE;
@@ -606,6 +608,7 @@ static void SideFailed(SideAsk* a, const Str& why) {
     g_sideError = L"YouTube did not answer: " + why;
     if (a->kind == FETCH_WATCH) g_watchAsked = false;
     if (a->kind == FETCH_SIMILAR) { g_similarMore.clear(); g_similarAsked = g_endAsked = false; }
+    if (a->kind == FETCH_DESCRIPTION) g_aboutAsked = false;
     if (a->kind == FETCH_COMMENTS) { g_commentsMore.clear(); g_commentsAsked = false; }
     if (a->kind == FETCH_REPLIES) g_wanted.clear();
     if (a->kind == FETCH_REPLIES)
@@ -688,6 +691,11 @@ static void OnSideAnswer(Fetch* f) {
         g_similarMore = g_similar.size() > before ? ReadSimilarMore(f->body) : "";
         g_similarAsked = false;
         Log(Num((int)(g_similar.size() - before)) + L" more similar videos" + size);
+    } else if (good && a->kind == FETCH_DESCRIPTION) {
+        g_watch.description = ReadDescriptionText(f->body);
+        g_aboutHere = true;
+        g_infoWidth = 0;               // to be laid out again
+        Log((g_watch.description.empty() ? L"No description" : L"The description came separately") + size);
     } else if (good && a->kind == FETCH_COMMENTS) {
         std::vector<CommentText> all;
         std::string next;
@@ -891,6 +899,10 @@ static void WantSide() {
     }
     if (g_sideMode == SIDE_INFO) {
         for (size_t i = 0; g_watchHere && i < g_infoOwners.size(); i++) WantSidePicture(&g_infoOwners[i].photo);
+        if (g_watchHere && g_watch.description.empty() && !g_aboutAsked && g_sideError.empty()) {
+            g_aboutAsked = true;
+            QueueSide(NewSide(FETCH_DESCRIPTION, DescriptionAsk(ToUtf8(g_sideVideo))));
+        }
         return;
     }
     if (g_sideMode == SIDE_CHAT) {
@@ -1089,6 +1101,7 @@ static Str SideNote() {
     }
     if (g_sideMode == SIDE_INFO) {
         if (!g_watchHere) return L"Loading...";
+        if (g_watch.description.empty() && g_aboutAsked && !g_aboutHere) return L"Loading...";
         return g_watch.description.empty() ? Str(L"This video has no description.") : Str();
     }
     if (g_sideMode == SIDE_CHAT) return ChatPanelNote();
