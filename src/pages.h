@@ -12,6 +12,8 @@ static void ReadPlaylistVideos(const std::string& json, bool start);     // see 
 static void ReadPlaylistTiles(const std::string& json, bool start);
 static void ReadHistory(const std::string& json, bool start);           // see watched.h
 static bool HistoryAgain(Fetch* f);
+static Request HistoryRequest(const std::string& more, bool second);
+static Str HistoryNote();
 static void PageEnded(size_t before);   // nothing further comes. before: how many videos there were before the last part
 
 enum PageId { PAGE_NONE = -1, PAGE_RECOMMENDED, PAGE_SUBSCRIPTIONS, PAGE_LATER, PAGE_PLAYLISTS, PAGE_HISTORY, PAGE_COUNT };

@@ -4,37 +4,13 @@
 // is it asked for again as the user: with the TV sign-in, or, if that does not help, with the one of the website.
 // The app gets around nothing here. If YouTube does not show the video to this account, neither do we.
 //
-// For a signed-in TV, yt-dlp has to run a part of YouTube's player, which is JavaScript. For that we bring QuickJS
-// along, see qjs.c. For a new version of the player that takes a Pentium 4 almost a minute, and a few
+// For a signed-in TV, yt-dlp has to run a part of YouTube's player, which is JavaScript. For that there is
+// QuickJS, see qjs.c and helpers.h. For a new version of the player that takes a Pentium 4 almost a minute, and a few
 // seconds after that: qjs.exe keeps the result. The video comes as one large file instead of HLS, see RelayFilm.
 
 static bool SaysAgeLimit(const Str& l) {
     return l.find(L"confirm your age") != Str::npos || l.find(L"age-restricted") != Str::npos ||
            l.find(L"inappropriate for some users") != Str::npos;
-}
-
-// Puts a program that is inside this one next to it, so that an update brings the right one along.
-static Str OwnProgram(int data, const wchar_t* name) {
-    Str path = g_dir + name, fresh = path + L".new";
-    HRSRC r = FindResourceW(g_inst, MAKEINTRESOURCEW(data), RT_RCDATA);
-    HGLOBAL h = r ? LoadResource(g_inst, r) : NULL;
-    const BYTE* p = h ? (const BYTE*)LockResource(h) : NULL;
-    DWORD size = p ? SizeofResource(g_inst, r) : 0, n = 0;
-    if (!size) return Str();
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f != INVALID_HANDLE_VALUE) {
-        std::vector<BYTE> b(size);
-        bool same = GetFileSize(f, NULL) == size && ReadFile(f, &b[0], size, &n, NULL) && n == size && !memcmp(&b[0], p, size);
-        CloseHandle(f);
-        if (same) return path;
-    }
-    f = CreateFileW(fresh.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, p, size, &n, NULL) && n == size;
-    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
-    if (ok && MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return path;
-    Log(Str(name) + L" could not be written: " + LastErrorText(GetLastError()));
-    DeleteFileW(fresh.c_str());
-    return Str();
 }
 
 // For yt-dlp's options, which it reads the way a Unix shell does.
@@ -46,9 +22,9 @@ static std::string ShellQuote(const std::string& s) {
 
 // Adds to a command line for yt-dlp what it takes to ask for a video as the user, and sets what has to go to its
 // standard input. The sign-in is in that, because other programs can read a command line, and our log has it.
-// False without qjs.exe.
-static bool UserOptions(Via via, const Str& id, Str* cmd, std::string* in) {
-    Str js = OwnProgram(QUICKJS_DATA, L"qjs.exe");
+// False without qjs.exe, and then *why says what to tell the user, who was asked about it in front of owner.
+static bool UserOptions(Via via, const Str& id, HWND owner, Str* cmd, std::string* in, Str* why) {
+    Str js = FindHelper(QJS, owner, L"This age-restricted video", why);
     if (js.empty()) return false;
     bool code = via == VIA_CODE;
     // With the TV sign-in, YouTube's web pages are of no use: they only know the one of the website.
@@ -64,7 +40,7 @@ static bool StartAsUser() {
     if (exe.empty()) return false;
     Str cmd = Quote(exe) + YtDlpOptions();
     std::string in;
-    if (!UserOptions(g_via, g_playId, &cmd, &in)) { Status(L"This video needs qjs.exe, which could not be written to the program's folder."); return false; }
+    if (!UserOptions(g_via, g_playId, g_main, &cmd, &in, &g_ytError)) { Status(g_ytError); return false; }
     HANDLE out, to;
     DWORD err, n = 0;
     Log(cmd);

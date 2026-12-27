@@ -25,10 +25,10 @@ static void AskAccount(FetchKind kind, const Request& r) {
     Ask(f, true);
 }
 
-// simple: as a TV that says nothing about its abilities. Only the watch history needs that, see watched.h.
-static void AskTvList(FetchKind kind, const std::string& more, bool second, bool simple = false) {
+static void AskTvList(FetchKind kind, const std::string& more, bool second) {
     const Page& p = PageNow();
-    Request r = TvPageRequest(Country(), p.browse, more.empty() ? p.mask : p.more, more, second, simple);
+    Request r = p.read == ReadHistory ? HistoryRequest(more, second) :
+                TvPageRequest(Country(), p.browse, more.empty() ? p.mask : p.more, more, second);
     Fetch* f = new Fetch;
     f->kind = kind;
     f->list = g_listSerial;
@@ -426,7 +426,7 @@ static void OnTvHome(Fetch* f) {
     g_busyText.clear();
     Log(Num((int)g_videos.size()) + L" videos after " + Since(g_busySince) + L", " + Num((int)f->body.size() / 1024) +
         L" KB, " + (g_more.empty() ? L"no more to come" : L"more to come"));
-    Status(PageNow().title + CountText() + L", found in " + Since(g_busySince) + L".");
+    Status(PageNow().title + CountText() + L", found in " + Since(g_busySince) + L"." + HistoryNote());
     ShowList();
 }
 

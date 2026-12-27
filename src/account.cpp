@@ -237,11 +237,33 @@ std::vector<Channel> ReadChannels(const std::string& json) {
     return all;
 }
 
-Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second, bool simple) {
+Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second) {
     Request r = TvRequest("browse", country, more.empty() ? "\"browseId\":" + Quoted(browse) : "\"continuation\":" + Quoted(more), true, second);
-    size_t from = r.json.find("\"tvAppInfo\""), to = r.json.find("\"hl\"");
-    if (simple && from < to) r.json.erase(from, to - from);
     if (!second) r.headers += "X-Goog-FieldMask: " + mask + "\r\n";
+    return r;
+}
+
+#define WORDS "(simpleText,runs.text)"
+#define WEB_HISTORY "(itemSectionRenderer.contents(" GO_ON ",lockupViewModel(contentId,contentType,contentImage.thumbnailViewModel." \
+    "overlays.thumbnailBottomOverlayViewModel(progressBar.thumbnailOverlayProgressBarViewModel.startPercent," \
+    "badges.thumbnailBadgeViewModel.text),metadata.lockupMetadataViewModel(title.content,metadata.contentMetadataViewModel." \
+    "metadataRows.metadataParts.text(content,commandRuns.onTap.innertubeCommand.browseEndpoint.browseId))," \
+    "rendererContext.commandContext.onTap.innertubeCommand.watchEndpoint.startTimeSeconds)," \
+    "videoRenderer(videoId,title" WORDS ",lengthText" WORDS ",shortViewCountText" WORDS ",longBylineText.runs(text," \
+    "navigationEndpoint.browseEndpoint.browseId),thumbnailOverlays.thumbnailOverlayResumePlaybackRenderer." \
+    "percentDurationWatched))," GO_ON ")"
+
+Request WebHistoryRequest(const std::string& country, const std::string& more) {
+    Request r;
+    r.host = "youtubei.googleapis.com";
+    r.path = "/youtubei/v1/browse?prettyPrint=false";
+    r.headers = "Authorization: Bearer " + g_access + "\r\n";
+    if (!g_channel.page.empty()) r.headers += "X-Goog-PageId: " + OneLine(g_channel.page) + "\r\n";
+    r.headers += "X-Goog-FieldMask: responseContext.mainAppWebResponseContext.loggedOut," +
+        std::string(more.empty() ? "contents.twoColumnBrowseResultsRenderer.tabs.tabRenderer.content.sectionListRenderer.contents" WEB_HISTORY :
+                    "onResponseReceivedActions.appendContinuationItemsAction.continuationItems" WEB_HISTORY) + "\r\n";
+    r.json = "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20260708.00.00\",\"hl\":\"en\",\"gl\":\"" + country +
+             "\"}}," + (more.empty() ? "\"browseId\":\"FEhistory\"" : "\"continuation\":" + Quoted(more)) + "}";
     return r;
 }
 

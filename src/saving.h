@@ -30,6 +30,7 @@ struct Saving {
     Str id, title, channel;
     Via via;                           // who YouTube is asked as, see restricted.h
     bool keyWait, ageLimit, live;
+    bool helperWait;                   // starts over when the helpers are there
     Str error;
     int length, tries;
     std::vector<Film> films;
@@ -177,13 +178,24 @@ static bool RunForSaving(Saving* s, const Str& cmd, const Str& dir, const std::s
 static Str FilmFormat(const Str& id, bool pieces) { return L"bv[format_id^=" + id + (pieces ? L"]" : L"][protocol=https]"); }
 static Str TrackFormat(const Str& id) { return L"ba[format_id^=" + id + L"]"; }
 
+// If the helpers are on their way, the window goes on by itself once they are there.
+static void HelperMissing(Saving* s, const Str& why) {
+    s->helperWait = ToolOnItsWay(HELPERS);
+    SavingFailed(s, s->helperWait ? Str(L"TubeXPerience's helpers are being installed. This goes on once they are there.") : why);
+}
+
 // Starts yt-dlp to ask what there is, or to download what was picked.
 static void AskForSaving(Saving* s) {
     if (s->via == VIA_CODE && !TokenFresh()) { s->keyWait = true; WhenTokenReady(WAIT_SAVING); return; }
     HWND window = s->window;
-    Str exe = FindYtDlp();
+    Str exe = FindYtDlp(), why;
     if (!SavingOf(window)) return;     // closed while the user was being asked for yt-dlp
     if (exe.empty()) { SavingFailed(s, L"yt-dlp is needed for downloading."); return; }
+    // At the end it would be too late to notice that join.exe is not there.
+    if (s->stage == SAVING_ASKS && FindHelper(JOIN, window, L"Downloading videos", &why).empty()) {
+        if (SavingOf(window)) HelperMissing(s, why);
+        return;
+    }
     Str cmd = Quote(exe) + L" --ignore-config --encoding utf-8 --no-playlist", dir = g_dir;
     if (s->stage == SAVING_ASKS) {
         Str f;
@@ -203,7 +215,7 @@ static void AskForSaving(Saving* s) {
     }
     std::string in;
     if (!s->via) cmd += L" --extractor-args \"youtube:player_client=visionos\" -- " + VideoLink(s->id);
-    else if (!UserOptions(s->via, s->id, &cmd, &in)) { SavingFailed(s, L"This video needs qjs.exe, which could not be written to the program's folder."); return; }
+    else if (!UserOptions(s->via, s->id, window, &cmd, &in, &why)) { if (SavingOf(window)) HelperMissing(s, why); return; }
     s->error.clear();
     s->ageLimit = false;
     RunForSaving(s, cmd, dir, in);
@@ -220,9 +232,17 @@ static void SavingNoKey(const Str& why) {
     for (size_t i = 0; i < g_savings.size(); i++) if (g_savings[i]->keyWait) SavingFailed(g_savings[i], why);
 }
 
+static void OpenSaving(Saving* s);
+static void SavingHelpersHere() {
+    for (size_t i = 0; i < g_savings.size(); i++) if (g_savings[i]->helperWait) {
+        g_savings[i]->helperWait = false;
+        if (g_savings[i]->stage == SAVING_FAILED) OpenSaving(g_savings[i]);
+    }
+}
+
 // Starts join.exe on what yt-dlp has left in the folder.
 static void JoinSaving(Saving* s) {
-    Str parts[2], exe = OwnProgram(JOIN_DATA, L"join.exe"), cmd;
+    Str parts[2], exe = HelperHere(JOIN), cmd;
     int n = 0;
     for (int i = 0; i < 2; i++) {
         if ((i ? s->track : s->film) < 0) continue;
@@ -232,7 +252,7 @@ static void JoinSaving(Saving* s) {
         FindClose(h);
         parts[n++] = d.cFileName;
     }
-    if (exe.empty()) { SavingFailed(s, L"join.exe is needed, and could not be written to the program's folder."); return; }
+    if (exe.empty()) { SavingFailed(s, L"join.exe is needed, and is no longer in the program's folder."); return; }
     s->stage = SAVING_JOINS;
     const FileType& t = FILE_TYPES[s->type];
     cmd = Quote(exe) + L" " + t.join + L" " + Quote(Str(L"new") + t.end) + L" " + Quote(s->title) + L" " + Quote(s->channel);

@@ -336,13 +336,20 @@ static bool ReadLockup(const char* p, WebItem* v) {
     const char* image = JsonGet(p, "contentImage");
     if (image) {
         const char* end = JsonSkip(image);
-        v->length = Find(image, end, "\"text\":");
+        // The whole answer has other texts there as well, and none of them is the length.
+        const char* badge = strstr(image, "\"thumbnailBadgeViewModel\":");
+        if (badge && badge < end) v->length = Find(badge, end, "\"text\":");
+        const char* bar = strstr(image, "\"startPercent\":");
+        if (bar && bar < end) v->watched = atoi(bar + 15);
         if (v->kind == WebItem::PLAYLIST) v->photo = Address(Find(image, end, "\"url\":"));
     }
     if (v->kind == WebItem::VIDEO) {
         if (v->length == "LIVE") v->length = "Live";
         else if (!v->length.empty() && (v->length[0] < '0' || v->length[0] > '9')) return false;     // has not started yet
     }
+    const char* at = JsonGet(JsonGet(JsonGet(JsonGet(JsonGet(JsonGet(p, "rendererContext"), "commandContext"), "onTap"),
+                             "innertubeCommand"), "watchEndpoint"), "startTimeSeconds");
+    if (at) v->startAt = atoi(*at == '"' ? at + 1 : at);
     const char* m = JsonGet(JsonGet(p, "metadata"), "lockupMetadataViewModel");
     v->title = Content(m, "title");
     const char* r = JsonFirst(JsonGet(JsonGet(JsonGet(m, "metadata"), "contentMetadataViewModel"), "metadataRows"));
@@ -361,7 +368,7 @@ static bool ReadLockup(const char* p, WebItem* v) {
 
 bool ReadItems(const std::string& json, std::vector<WebItem>* all, std::string* more) {
     static const char big[] = "\"lockupViewModel\":", small[] = "\"shortsLockupViewModel\":",
-        course[] = "\"playlistRenderer\":", next[] = "\"continuationItemRenderer\":";
+        course[] = "\"playlistRenderer\":", old[] = "\"videoRenderer\":", next[] = "\"continuationItemRenderer\":";
     const char* start = JsonGet(json.c_str(), "contents");
     if (!start) start = JsonGet(json.c_str(), "onResponseReceivedActions");
     if (!start) start = JsonGet(json.c_str(), "onResponseReceivedEndpoints");
@@ -372,10 +379,26 @@ bool ReadItems(const std::string& json, std::vector<WebItem>* all, std::string* 
         WebItem v;
         if (ReadLockup(p, &v)) all->push_back(v);
     }
+    for (const char* p = start; (p = strstr(p, old)) != NULL && p < end; ) {      // what lockups were before
+        p += sizeof old - 1;
+        WebItem v;
+        v.kind = WebItem::VIDEO;
+        v.id = JsonString(JsonGet(p, "videoId"));
+        v.title = JsonText(JsonGet(p, "title"));
+        v.length = JsonText(JsonGet(p, "lengthText"));
+        v.views = JsonText(JsonGet(p, "shortViewCountText"));
+        v.channel = JsonText(JsonGet(p, "longBylineText"));
+        const char *by = JsonGet(p, "longBylineText"), *over = JsonGet(p, "thumbnailOverlays");
+        if (by) v.channelId = Find(by, JsonSkip(by), "\"browseId\":");
+        const char* bar = over ? strstr(over, "\"percentDurationWatched\":") : NULL;
+        if (bar && bar < JsonSkip(over)) v.watched = atoi(bar + 25);
+        if (!v.id.empty() && !v.title.empty()) all->push_back(v);
+    }
     for (const char* p = start; (p = strstr(p, small)) != NULL && p < end; ) {
         p += sizeof small - 1;
         WebItem v;
         v.kind = WebItem::VIDEO;
+        v.isShort = true;
         v.id = JsonString(JsonGet(JsonGet(JsonGet(JsonGet(p, "onTap"), "innertubeCommand"), "reelWatchEndpoint"), "videoId"));
         v.title = Content(JsonGet(p, "overlayMetadata"), "primaryText");
         v.views = Content(JsonGet(p, "overlayMetadata"), "secondaryText");
