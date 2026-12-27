@@ -46,7 +46,7 @@ static const Option OPTIONS[] = {
     { NULL, NULL, NULL, L"Video and sound", NULL },
     { L"Playback", L"Resolution", L"480p", L"Default resolution:", RESOLUTIONS },
     { L"Playback", L"RememberResolution", L"1", L"Make the resolution I pick during a video the default", NULL },
-    { L"Playback", L"PlayOn", L"1", L"Go on with the next video of a playlist", NULL },
+    { L"Playback", L"PlayOn", L"1", L"Play the next video automatically", NULL },
     { L"Playback", L"Codec", L"h264", L"Video codec:", CODECS },
     { L"Playback", L"Audio", L"251,234,233", L"Sound codec:", SOUNDS },
     { L"Playback", L"Avoid60fps", L"1", L"Avoid 60 fps, for slow PCs", NULL },
@@ -168,6 +168,7 @@ static bool WarmYtDlp(bool ask);
 static void DropYtDlp();
 static void ApplyTheme();
 static void DressButtons(HWND window);
+static void ShowPlayOn();
 static LRESULT DrawButton(const DRAWITEMSTRUCT* d);
 static void ExtrasChanged();
 static void SubsChanged();             // see subtitles.h
@@ -203,6 +204,7 @@ static void ApplyOptions(const std::vector<Str>& changed) {
         if (changed[i] == L"SkipSponsors" || changed[i] == L"DislikeEstimate") { ExtrasChanged(); break; }
     for (size_t i = 0; i < changed.size(); i++)
         if (changed[i] == L"Show" || changed[i] == L"Language" || changed[i] == L"Size") { SubsChanged(); break; }
+    for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"PlayOn") ShowPlayOn();
     for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"Theme") g_themeDue = true;       // once this window is closed
     for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"GraphicsCard" || changed[i] == L"Codec") { OfferMpv(); break; }
 }

@@ -45,11 +45,11 @@ template class basic_string<wchar_t>;
 
 enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_SEEK, IDC_TIME, IDC_VOLUME, IDC_FULL, IDC_QUALITY, IDC_HOME,
-       IDC_ACCOUNT, IDC_SIGNIN, IDC_CODE, IDC_LIKE, IDC_DISLIKE, IDC_SIMILAR, IDC_COMMENTS,
+       IDC_ACCOUNT, IDC_SIGNIN, IDC_CODE, IDC_LIKE, IDC_DISLIKE, IDC_COMMENTS,
        IDC_SIDECLOSE, IDC_SORT, IDC_WRITE, IDC_SEND, IDC_NOREPLY,
        IDC_CHAT_WRITE, IDC_CHAT_SEND, IDC_CHAT_ALL, IDC_CHAT_NEW,
        IDC_INFO_SUBSCRIBE, IDC_INFO_COPY, IDC_INFO_SAVE,
-       IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS, IDC_DOWNLOAD, IDC_NEXT, IDC_PLAY_NEXT,
+       IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS, IDC_DOWNLOAD, IDC_NEXT, IDC_PLAY_NEXT, IDC_PLAY_ON,
        IDC_SUBTITLES };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
        WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED,
@@ -106,7 +106,7 @@ static const Px BAR_HEIGHT = { 66 }, SIDE_WIDTH = { 360 }, PHOTO = { 28 };      
 static HWND g_main, g_home, g_query, g_search, g_list, g_video, g_status;
 static HWND g_account, g_signButton, g_codeView;
 static HWND g_quality, g_bar, g_back, g_pause, g_seek, g_time, g_volume, g_full;
-static HWND g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton, g_nextButton;      // see side.h for all of these
+static HWND g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_nextButton;      // see side.h for all of these
 static HWND g_side, g_sideTitle, g_sideClose, g_sort, g_writeText, g_write, g_send, g_noReply, g_sideList, g_playNext;
 static HWND g_subButton, g_subs;        // the lines themselves are in a window of their own, see subtitles.h
 static HWND g_chatText, g_chatWrite, g_chatSend, g_chatNew, g_chatAllButton;        // see chat.h
@@ -165,7 +165,7 @@ static double g_speed = 1;            // how fast the video plays, see speed.h. 
 static Str g_playTitle;
 static bool g_goingOn;                 // the next video starts from queue.h, not from a click
 static bool g_noTitle;                 // yt-dlp does not know it, see FillTitle
-static bool g_ended;               // the video is over but stays open, because the panel next to it is in use
+static bool g_ended;               // the video is over but stays open, see OnPlayerExit
 static bool g_noPicture;           // MPlayer could not set up the graphics card for this video
 static int g_filmRefusals;             // how often YouTube has refused the file of this video
 static int g_filmSerial;
@@ -716,6 +716,7 @@ static void SeekBarNewVideo();
 static void QueuePlays(const Str& id);       // see queue.h for these
 static void LeaveList();
 static bool GoOnByItself();
+static bool StaysOpen();
 static bool HasNext();
 static void GiveUp(const Str& why);
 static void SubsNewVideo();            // see subtitles.h for these
@@ -1112,7 +1113,7 @@ static void OnPlayerExit() {
     if (!played && g_mpv && g_attempts > 1) { MpvGaveUp(g_mpvSerial != g_playerSerial); return; }
     if (!played && LookUpAgain(3)) return;
     if (played && GoOnByItself()) return;
-    if (played && g_sideMode && !g_live) {     // someone may still be reading or writing comments
+    if (played && ((g_sideMode && !g_live) || StaysOpen())) {      // someone may still be reading or writing comments
         Str title = g_playTitle;
         HistoryEnd();
         StopPlayer();
@@ -2632,7 +2633,7 @@ static void OnYtDlpExit() {
 // MPlayer paints over anything that shares a window with it.
 static void HoldControls(HWND parent) {
     HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full,
-                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
+                 g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
     if (GetParent(c[0]) == parent) return;
     for (size_t i = 0; i < sizeof c / sizeof *c; i++) SetParent(c[i], parent);
     SetParent(g_speedList, parent);
@@ -2703,15 +2704,14 @@ static void Layout() {
     MoveWindow(g_like, T(8), y + S(31), T(88), S(24), TRUE);
     int more = DislikesOn() ? T(26) : 0;  // room for the number
     MoveWindow(g_dislike, T(98), y + S(31), T(70) + more, S(24), TRUE);
-    MoveWindow(g_similarButton, T(174) + more, y + S(31), T(108), S(24), TRUE);
-    MoveWindow(g_commentsButton, T(284) + more, y + S(31), T(92), S(24), TRUE);
-    MoveWindow(g_downloadButton, T(378) + more, y + S(31), T(92), S(24), TRUE);
-    MoveWindow(g_subButton, T(472) + more, y + S(31), T(88), S(24), TRUE);
-    MoveWindow(g_nextButton, T(562) + more, y + S(31), T(94), S(24), TRUE);
-    LayoutSpeed(T(660) + more, w, y + S(31));
+    MoveWindow(g_nextButton, T(174) + more, y + S(31), T(94), S(24), TRUE);
+    MoveWindow(g_commentsButton, T(270) + more, y + S(31), T(92), S(24), TRUE);
+    MoveWindow(g_downloadButton, T(364) + more, y + S(31), T(92), S(24), TRUE);
+    MoveWindow(g_subButton, T(458) + more, y + S(31), T(88), S(24), TRUE);
+    LayoutSpeed(T(550) + more, w, y + S(31));
     ShowWindow(g_video, play);
     HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full,
-                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
+                 g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
     for (size_t i = 0; i < sizeof c / sizeof *c; i++) ShowWindow(c[i], play);
     ShowWindow(g_side, side ? SW_SHOW : SW_HIDE);
     ShowWindow(g_bar, !bars && (g_barShown || g_barSlide.on) ? SW_SHOWNA : SW_HIDE);
@@ -2900,7 +2900,6 @@ static void ApplyTheme() {
     Log(g_dark ? L"Dark colors" : L"Light colors");
     // The round corners of the pictures have the color of what is behind them.
     FreePictures();
-    for (size_t i = 0; i < g_similar.size(); i++) FreePicture(&g_similar[i].thumb);
     for (size_t i = 0; i < g_next.size(); i++) FreePicture(&g_next[i].thumb);
     for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
     for (size_t i = 0; i < g_chat.size(); i++) FreePicture(&g_chat[i].photo);
@@ -2908,6 +2907,8 @@ static void ApplyTheme() {
     FreeHead();
     FreePicture(&g_photo);
     ThemeWindows(true);
+    MakePlayOn();
+    Layout();                          // puts it in its place
     RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     if (g_playerView) SetTimer(g_main, TIMER_REDRAW, 700, NULL);
