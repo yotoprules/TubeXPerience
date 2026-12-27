@@ -197,6 +197,12 @@ static bool g_described;                       // the log has a line about them
 static std::string g_filmUrl;                  // the video if it is one file
 static bool g_filmMPlayer;                     // and who plays it
 static long long g_filmTotal;                  // its length, 0 if not known yet
+static int g_filmOrder;                        // counts the times that MPlayer asked for it. Only the last one matters
+static long long g_filmFrom, g_filmAt;         // what it has got since then, in bytes
+struct Mark { long long at; double time; };    // a place in the film where a picture begins that needs no other
+static std::string g_filmHead;                 // its beginning, until the marks are found in there
+static std::vector<Mark> g_filmMarks;          // the last one is the end. Empty if there is no list of them
+static bool g_filmRead;                        // we have looked
 static std::string g_liveSoundUrl;             // of a live video in pieces, whose picture is g_filmUrl
 static int g_liveFirst;                        // the piece that both begin with, 0 if not known yet
 static HWND g_filmWindow;
@@ -366,6 +372,10 @@ void RelayStopVideo() {
     g_videoTurn++;
     g_listState = -1;
     g_filmUrl.clear();
+    g_filmHead.clear();
+    g_filmMarks.clear();
+    g_filmRead = false;
+    g_filmFrom = g_filmAt = 0;
     g_liveSoundUrl.clear();
     g_list.clear();
     g_pieces.clear();
@@ -711,13 +721,103 @@ static void Finish(SOCKET s, int turn, Kind kind, bool now) {
 
 void RelaySoundEnds(bool ends) { g_soundEnds = ends; }
 
-struct Passing { SOCKET to; int turn; long long at; bool lost, film; };
+struct Passing { SOCKET to; int turn; long long at; bool lost, film; int order; };
+
+enum { HEAD_MOST = 512 << 10 };
+
+static unsigned Big32(const std::string& d, size_t at) {
+    const BYTE* p = (const BYTE*)d.data() + at;
+    return (unsigned)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+}
+
+// An MP4 file from YouTube has a list, "sidx", of how many bytes and how much time each part of about five seconds
+// takes. It stands before the pictures. Called with the lock held, whenever more of the beginning is there.
+static void ReadMarks() {
+    const std::string& d = g_filmHead;
+    size_t at = 0;
+    while (at + 8 <= d.size()) {
+        size_t size = Big32(d, at);
+        if (size < 8 || size > HEAD_MOST || d.compare(at + 4, 4, "moof") == 0 || d.compare(at + 4, 4, "mdat") == 0) { g_filmRead = true; break; }
+        if (d.compare(at + 4, 4, "sidx") != 0) { at += size; continue; }
+        if (at + size > d.size()) return;
+        g_filmRead = true;
+        size_t p = at + 8, wide = d[p] ? 8 : 4;        // since version 1, two of the numbers have 8 bytes
+        if (size < 24 + 2 * wide) break;
+        double scale = Big32(d, p + 8), time = 0;
+        long long place = (long long)(at + size) + Big32(d, p + 8 + 2 * wide);
+        p += 12 + 2 * wide;
+        size_t count = Big32(d, p) & 0xFFFF;
+        if (scale <= 0 || p + 4 + count * 12 > at + size) break;
+        for (size_t i = 0; i <= count; i++) {
+            Mark m = { place, time / scale };
+            g_filmMarks.push_back(m);
+            if (i == count) break;
+            place += Big32(d, p + 4 + i * 12) & 0x7FFFFFFF;
+            time += Big32(d, p + 8 + i * 12);
+        }
+        break;
+    }
+    if (g_filmRead || d.size() >= HEAD_MOST) { g_filmRead = true; std::string().swap(g_filmHead); }
+}
+
+// MPlayer has got these bytes of the film.
+static void FilmPassed(const Passing& p, const char* data, size_t size) {
+    EnterCriticalSection(&g_lock);
+    if (p.turn == g_videoTurn && p.order == g_filmOrder) {
+        g_filmAt = p.at + size;
+        long long have = g_filmHead.size(), more = g_filmAt - have;
+        if (g_filmMPlayer && !g_filmRead && p.at <= have && more > 0) {
+            g_filmHead.append(data + (size - (size_t)more), (size_t)more);
+            ReadMarks();
+        }
+    }
+    LeaveCriticalSection(&g_lock);
+}
+
+static double FilmTime(long long at, double length) {
+    if (at >= g_filmTotal) return length;
+    if (g_filmMarks.size() < 2) return length * at / g_filmTotal;      // about right
+    size_t low = 0, high = g_filmMarks.size() - 1;
+    if (at <= g_filmMarks[0].at) return 0;
+    if (at >= g_filmMarks[high].at) return length;
+    while (high - low > 1) {
+        size_t mid = (low + high) / 2;
+        if (g_filmMarks[mid].at <= at) low = mid; else high = mid;
+    }
+    const Mark &a = g_filmMarks[low], &b = g_filmMarks[high];
+    return b.at > a.at ? a.time + (b.time - a.time) * (at - a.at) / (b.at - a.at) : a.time;
+}
+
+bool RelayArrived(double length, double* from, double* to) {
+    static const char mark[] = "#EXTINF:";
+    bool known = false;
+    EnterCriticalSection(&g_lock);
+    if (!g_filmUrl.empty()) {
+        known = g_filmTotal > 0 && g_filmAt > g_filmFrom;
+        if (known) { *from = FilmTime(g_filmFrom, length); *to = FilmTime(g_filmAt, length); }
+    } else if (!g_pieces.empty()) {
+        // The one that MPlayer asked for last, and those after it that are here.
+        int first = g_want, end = first;
+        for (Part* p; (p = Held(end)) != NULL && p->done; ) end++;
+        double t = 0;
+        const char* p = g_list.c_str();
+        for (int i = 0; i < end && (p = strstr(p, mark)) != NULL; i++) {
+            if (i == first - 1 || !i) *from = t;       // it is still playing the one before
+            p += sizeof mark - 1;
+            *to = t += strtod(p, NULL);
+        }
+        known = end > first;
+    }
+    LeaveCriticalSection(&g_lock);
+    return known;
+}
 
 // Hands the sound, or a video that is one file, to MPlayer as it arrives. Waits here while MPlayer has enough.
 static bool Pass(void* context, int status, size_t, const char* data, size_t size) {
     Passing* p = (Passing*)context;
     if (status != 206) return false;               // the file from its beginning, which is not what we asked for
     if (!(p->film ? CurrentVideo(p->turn) : Current(p->turn)) || !SendAll(p->to, data, size)) { p->lost = true; return false; }
+    if (p->film) FilmPassed(*p, data, size);
     p->at += size;
     return true;
 }
@@ -757,13 +857,17 @@ static bool ServeFilm(SOCKET s, int turn, bool ranged, long long at) {
         LeaveCriticalSection(&g_lock);
     }
     if (at < 0 || (total && at >= total)) { ReturnNet(n); Refuse(s); return true; }
+    EnterCriticalSection(&g_lock);
+    int order = ++g_filmOrder;
+    if (turn == g_videoTurn) g_filmFrom = g_filmAt = at;
+    LeaveCriticalSection(&g_lock);
     if (at) Note("Video from " + Number((int)(at >> 10)) + " of " + Number((int)(total >> 10)) + " KB");
     int hold = 256 << 10, tries = 0;
     setsockopt(s, SOL_SOCKET, SO_SNDBUF, (char*)&hold, sizeof hold);
     std::string head = std::string("HTTP/1.1 ") + (ranged ? "206 Partial Content" : "200 OK") + "\r\nContent-Type: video/" +
         (url.find("webm") != std::string::npos ? "webm" : "mp4") + "\r\nAccept-Ranges: bytes\r\nContent-Length: " + Big(total - at) +
         (ranged ? "\r\nContent-Range: bytes " + Big(at) + "-" + Big(total - 1) + "/" + Big(total) : std::string()) + "\r\nConnection: close\r\n\r\n";
-    Passing to = { s, turn, at, false, true };
+    Passing to = { s, turn, at, false, true, order };
     if (total) to.lost = !SendAll(s, head.data(), head.size());
     DWORD since = GetTickCount();
     while (total && !to.lost && to.at < total && CurrentVideo(turn) && !HungUp(s)) {
@@ -1031,7 +1135,7 @@ static DWORD WINAPI ServeThread(void* p) {
     // Windows holds about 15 seconds of sound for MPlayer, in case the connection breaks.
     int hold = 256 << 10;
     setsockopt(s, SOL_SOCKET, SO_SNDBUF, (char*)&hold, sizeof hold);
-    Passing to = { s, turn, at + (long long)data.size(), false, false };
+    Passing to = { s, turn, at + (long long)data.size(), false, false, 0 };
     to.lost = !SendAll(s, b, lstrlenA(b)) || !SendAll(s, data.data(), data.size());
     Net* n = to.lost ? NULL : TakeNet();
     int tries = 0, status = 0, link = 0;

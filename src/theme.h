@@ -17,6 +17,7 @@ enum Shade {
     SHADE_SIGNED,                      // "Signed in"
     SHADE_NO_PICTURE,                  // the place of a picture that is not here yet
     SHADE_UNWATCHED,                   // the part of the red line that was not watched
+    SHADE_PLAYED, SHADE_BUFFERED,      // the line under the video, see seekbar.h
     // Only used when it is dark
     SHADE_FIELD, SHADE_LINE,           // inside and around what can be typed or picked in
     SHADE_BUTTON, SHADE_HOT, SHADE_DOWN, SHADE_THUMB, SHADE_MARK,
@@ -33,6 +34,8 @@ static const struct { int system; COLORREF light, dark; } SHADES[SHADE_COUNT] = 
     { -1, RGB(0, 112, 0), RGB(108, 200, 108) },
     { -1, RGB(229, 229, 229), RGB(60, 60, 60) },
     { -1, RGB(190, 190, 190), RGB(110, 110, 110) },
+    { -1, RGB(204, 0, 0), RGB(255, 40, 40) },
+    { -1, RGB(150, 150, 150), RGB(150, 150, 150) },
     { COLOR_WINDOW, 0, RGB(45, 45, 45) },
     { COLOR_BTNSHADOW, 0, RGB(92, 92, 92) },
     { COLOR_BTNFACE, 0, RGB(55, 55, 55) },
@@ -293,6 +296,7 @@ enum ControlKind { CONTROL_NONE, CONTROL_EDIT, CONTROL_COMBO, CONTROL_TRACK, CON
                    CONTROL_STATUS, CONTROL_LIST, CONTROL_OURS };
 
 static ControlKind KindOf(HWND h) {
+    if (h == g_seek) return CONTROL_NONE;        // draws itself, see seekbar.h
     static const struct { const wchar_t* cls; ControlKind kind; } KINDS[] = {
         { L"Edit", CONTROL_EDIT }, { L"ComboBox", CONTROL_COMBO }, { TRACKBAR_CLASSW, CONTROL_TRACK }, { L"Static", CONTROL_STATIC },
         { STATUSCLASSNAMEW, CONTROL_STATUS }, { WC_LISTVIEWW, CONTROL_LIST } };

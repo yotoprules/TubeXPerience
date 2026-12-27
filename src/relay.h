@@ -24,6 +24,9 @@ std::string RelayLiveLists(const std::string& video, const std::string& audio, s
 void RelayStopVideo();
 // The piece of the video that has the second at in it: from when until when. False if that is not known.
 bool RelayPieceAt(double at, double* from, double* to);
+// The part of a normal video that has been handed to MPlayer or is ready for it, in seconds: the piece that it is in now,
+// from where it began to read. length: of the video. False if that is not known.
+bool RelayArrived(double length, double* from, double* to);
 // Changes what the address serves. The first piece is fetched at once, and again every second for
 // as long as YouTube refuses it (up to ten seconds). Then msg is posted with serial as wParam and
 // 0 as lParam, or the server's error number (-1 if there was no answer). Empty url: stop serving.

@@ -14,7 +14,7 @@ static CRITICAL_SECTION g_mpvLock;     // for these two
 static HANDLE g_mpvPipe;
 static int g_mpvSerial;                // the player at the other end
 
-enum { MPV_START_MS = 30000, ASK_TIME = 1, ASK_HARDWARE = 2 };
+enum { MPV_START_MS = 30000, ASK_TIME = 1, ASK_HARDWARE = 2, ASK_BUFFER = 3 };
 
 static bool MpvPossible() { return WindowsVersion() >= 0x0A00 && NativeMachine() == IMAGE_FILE_MACHINE_AMD64; }
 
@@ -79,6 +79,7 @@ static void MpvLine(int serial, const std::string& line, bool* playing) {
     if (!id) return;
     std::string value = data && *data != 'n' ? *data == '"' ? JsonString(data) : std::string(data, JsonSkip(data) - data) : std::string();
     if (atoi(id) == ASK_TIME) MpvPost(serial, value.empty() ? "ANS_ERROR" : "ANS_time_pos=" + value);
+    if (atoi(id) == ASK_BUFFER) MpvPost(serial, "ANS_buffer=" + value);
     if (atoi(id) == ASK_HARDWARE) MpvPost(serial, "ANS_hardware=" + (value == "no" ? std::string() : value));
 }
 
@@ -153,6 +154,7 @@ static void MpvCommand(const Str& s) {
     else if (s == L"quit") MpvSend("{\"command\":[\"quit\"]}");
     else if (s.find(L"get_property time_pos") != Str::npos) MpvSend("{\"command\":[\"get_property\",\"time-pos\"],\"request_id\":" + ToUtf8(Num(ASK_TIME)) + "}");
     else if (s == L"hardware") MpvSend("{\"command\":[\"get_property\",\"hwdec-current\"],\"request_id\":" + ToUtf8(Num(ASK_HARDWARE)) + "}");
+    else if (s == L"buffer") MpvSend("{\"command\":[\"get_property\",\"demuxer-cache-time\"],\"request_id\":" + ToUtf8(Num(ASK_BUFFER)) + "}");
     else if ((at = s.find(L"seek ")) != Str::npos)
         MpvSend("{\"command\":[\"seek\"," + ToUtf8(s.substr(at + 5, s.find(L' ', at + 5) - at - 5)) + ",\"absolute+exact\"]}");
     else if ((at = s.find(L"volume ")) != Str::npos)

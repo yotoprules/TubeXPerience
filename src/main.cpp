@@ -604,6 +604,7 @@ static Str YtDlpOptions() {
         L" --print \"@@%(id)s\t%(duration|0)d\t%(live_status|)s\t%(channel,uploader|)s\t%(title)s\t%(format_id|)s\t%(url|)s\t"
         L"%(vcodec|)s\t%(acodec|)s\t%(width|0)s\t%(height|0)s\t%(fps|0)s\t%(tbr,abr|0)s\t%(asr|0)s\t%(audio_channels|0)s\t"
         L"%(view_count|)s\t%(like_count|)s\t%(protocol|)s\""
+        L" --print \"pre_process:@@C%(chapters|)j\""         // before the others, and only once
         L" --print \"after_video:@@DONE\" --print \"playlist:@@LIST\"";
 }
 
@@ -695,6 +696,10 @@ static void KeepPosition();
 static void HistoryAt(double now);
 static void HistoryPaused();
 static void HistoryEnd();
+static bool BufferAnswered(const std::string& line);       // see seekbar.h for these
+static void ReadChapters(const std::string& json);
+static void SeekBarNewPlayer();
+static void SeekBarNewVideo();
 
 static void MpvGaveUp(bool broken);
 static void PlayerCmd(const Str& s) {
@@ -814,6 +819,7 @@ static void StartPlayer(int from) {
     g_mpv = mpv;
     g_hardware.clear();
     g_pos = from;
+    SeekBarNewPlayer();
     if (!from) SponsorUserSeek(0);
     const Stream& st = g_streams[g_stream];
     Log(L"Playing " + st.name + (from ? L" from " + Clock(from) : Str()));
@@ -976,7 +982,7 @@ static void MpvGaveUp(bool broken) {
 
 static void OnPlayerLine(const std::string& raw) {
     Str s = FromUtf8(raw);
-    if (SeekAnswered(raw)) return;
+    if (SeekAnswered(raw) || BufferAnswered(raw)) return;
     if (raw.compare(0, 4, "ANS_") == 0) g_asked = false;
     if (raw.compare(0, 13, "ANS_time_pos=") == 0) {
         double now = strtod(raw.c_str() + 13, NULL);
@@ -1100,6 +1106,7 @@ static void Play(const Str& id, const Str& title) {
     g_picked.clear();
     ResetSide();
     ExtrasNewVideo();
+    SeekBarNewVideo();
     g_attempts = g_renewals = g_filmRefusals = 0;
     g_via = VIA_NOBODY;
     g_mpvFailed = false;
@@ -2460,6 +2467,7 @@ static void OnYtDlpLine(const std::string& raw) {
         if (l.compare(0, 8, L"WARNING:") && l.compare(0, 11, L"Deprecated ")) g_ytError = l;
         return;
     }
+    if (l.compare(0, 4, L"@@C[") == 0 && g_job == JOB_LINKS) { ReadChapters(raw.substr(3)); return; }
     std::vector<Str> r = Split(l.substr(2), L'\t');
     if (r.size() < 17) return;
     if (g_job == JOB_SEARCH) { AddVideo(r); return; }
@@ -2610,24 +2618,7 @@ static void CheckMouse() {
     }
 }
 
-// Clicking the seek bar jumps to that spot instead of paging.
-static LRESULT CALLBACK SeekProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
-    if (m == WM_LBUTTONDOWN) {
-        RECT ch, th;
-        SendMessageW(h, TBM_GETCHANNELRECT, 0, (LPARAM)&ch);
-        SendMessageW(h, TBM_GETTHUMBRECT, 0, (LPARAM)&th);
-        int x = GET_X_LPARAM(lp), tw = th.right - th.left;
-        int span = ch.right - ch.left - tw;
-        if ((x < th.left || x >= th.right) && span > 0) {
-            int off = x - ch.left - tw / 2;
-            off = off < 0 ? 0 : off > span ? span : off;
-            SeekTo(MulDiv(off, g_length, span));
-            SetFocus(g_video);
-            return 0;
-        }
-    }
-    return CallWindowProcW(g_seekProc, h, m, wp, lp);
-}
+#include "seekbar.h"
 
 static LRESULT CALLBACK VideoProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_LBUTTONDOWN) SetFocus(h);
@@ -2897,6 +2888,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         HistoryTick();
         UpdateTick();
         SoundEndTick();
+        SeekBarTick();
         // Not while a small window is open, because its controls were made for the other theme.
         if (g_themeDue && IsWindowEnabled(h)) ApplyTheme();
         if (!g_busyText.empty())
