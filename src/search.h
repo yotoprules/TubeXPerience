@@ -133,7 +133,7 @@ static std::string Percent(const std::string& s) {
     return r;
 }
 
-// The answer is ["text",["first","second",...],...]. Each one can also be an array that starts with it.
+// The answer is ["text",[["first",0,[...]],["second",0,[...]],...],...]. Plain texts instead of the inner arrays are read too.
 static void ReadSuggestions(const std::string& json, Suggested* s) {
     const char* p = JsonFirst(json.c_str());
     p = p ? JsonNext(p) : NULL;
@@ -159,7 +159,7 @@ static DWORD WINAPI SuggestThread(void*) {
         std::string body, error = "Windows has no network";
         // The one that YouTube's website asks. It does not hear who is asking.
         s->ok = net && NetGet(net, "suggestqueries-clients6.youtube.com",
-                              "/complete/search?client=firefox&ds=yt&ie=utf-8&oe=utf-8" + rest + Percent(s->text), "", "", &body, &error);
+                              "/complete/search?client=youtube&ds=yt&xhr=t&ie=utf-8&oe=utf-8" + rest + Percent(s->text), "", "", &body, &error);
         if (s->ok) ReadSuggestions(body, s); else s->error = FromUtf8(error);
         if (!PostMessageW(g_main, WM_SUGGESTED, 0, (LPARAM)s)) delete s;
     }
