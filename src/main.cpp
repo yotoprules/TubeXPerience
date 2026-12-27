@@ -24,7 +24,7 @@
 #include "channel.h"
 #include "download.h"
 #include "unpack.h"
-#include "mbedtls/sha256.h"
+#include "crypto.h"
 
 typedef std::wstring Str;
 

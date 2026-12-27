@@ -1,9 +1,9 @@
 Parts of TubeXPerience that were made by others
 ===============================================
 
-mbed TLS 2.28.10, in src/mbedtls, unchanged, only the files that are needed
+mbed TLS 4.1.2 with TF-PSA-Crypto, in src/mbedtls, unchanged, only the files that are needed
   Copyright The Mbed TLS Contributors
-  https://github.com/Mbed-TLS/mbedtls
+  https://github.com/Mbed-TLS/mbedtls and https://github.com/Mbed-TLS/TF-PSA-Crypto
   Apache License 2.0 or GPL 2.0 or later. TubeXPerience uses it under the
   Apache License 2.0. Both texts are in src/mbedtls/LICENSE.
 
