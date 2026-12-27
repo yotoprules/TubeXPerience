@@ -397,6 +397,13 @@ std::string RelayLive(const std::string& video, const std::string& audio, std::s
     return g_base + "live/" + Number(turn);
 }
 
+std::string RelayLiveLists(const std::string& video, const std::string& audio, std::string* sound, HWND window, UINT msg, int serial) {
+    std::string at = RelayLive(video, audio, sound, window, msg, serial);
+    if (at.empty()) { *sound = audio; return video; }
+    sound->replace(sound->find("/livesound/"), 11, "/soundlist/");
+    return at.replace(at.find("/live/"), 6, "/livelist/");
+}
+
 bool RelayPieceAt(double at, double* from, double* to) {
     static const char mark[] = "#EXTINF:";
     bool found = false;
@@ -825,6 +832,95 @@ static void ServeLive(SOCKET s, int turn, bool sound) {
     if (over) Note("The live video is over");
 }
 
+// A playlist of a live video as it is now.
+struct LiveList { int first; bool over; std::vector<std::string> pieces; };     // first: the number of the first piece
+
+static bool ReadLiveList(Net* n, const std::string& url, LiveList* list, int* status) {
+    static const char mark[] = "#EXT-X-MEDIA-SEQUENCE:";
+    std::string text;
+    list->pieces.clear();
+    if (!Get(n, url, "", Keep, &text, status)) return false;
+    size_t at = text.find(mark);
+    list->first = at == std::string::npos ? 0 : atoi(text.c_str() + at + sizeof mark - 1);
+    list->over = text.find("#EXT-X-ENDLIST") != std::string::npos;
+    for (at = text.find("\nhttps://"); at != std::string::npos; at = text.find("\nhttps://", at + 1))
+        list->pieces.push_back(text.substr(at + 1, text.find_first_of("\r\n", at + 1) - at - 1));
+    return !list->pieces.empty() || list->over;
+}
+
+// The number of the piece to begin with: one that both lists have, see FirstLivePiece.
+static int FirstListPiece(Net* n, int turn, const std::string& video, const std::string& audio, int* status) {
+    static volatile LONG asking;
+    while (InterlockedExchange(&asking, 1)) Sleep(20);
+    EnterCriticalSection(&g_lock);
+    int first = turn == g_videoTurn ? g_liveFirst : -1;
+    LeaveCriticalSection(&g_lock);
+    for (int i = 0; !first && i < 5 && CurrentVideo(turn); i++) {
+        LiveList v, a;
+        if (i) Sleep(700);
+        if (!ReadLiveList(n, video, &v, status)) continue;
+        if (audio.empty()) a = v; else if (!ReadLiveList(n, audio, &a, status)) continue;
+        int end = v.first + (int)v.pieces.size(), other = a.first + (int)a.pieces.size();
+        first = (other < end ? other : end) - LIVE_BEHIND;
+        if (first < v.first) first = v.first;
+        if (first < a.first) first = a.first;
+        EnterCriticalSection(&g_lock);
+        if (turn == g_videoTurn) g_liveFirst = first;
+        LeaveCriticalSection(&g_lock);
+        Note("Live video from piece " + Number(first) + " on");
+    }
+    InterlockedExchange(&asking, 0);
+    return first;
+}
+
+// Hands on the pieces that a live playlist gets as one endless stream, and asks for the list again and again.
+static void ServeLiveList(SOCKET s, int turn, bool sound) {
+    EnterCriticalSection(&g_lock);
+    std::string video = turn == g_videoTurn ? g_filmUrl : std::string(), audio = g_liveSoundUrl;
+    LeaveCriticalSection(&g_lock);
+    Net* n = video.empty() ? NULL : TakeNet();
+    if (!n) { Refuse(s); return; }
+    const std::string what = sound ? " of the sound" : " of the picture";
+    static const char head[] = "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n";
+    int status = 0, tries = 0, at = FirstListPiece(n, turn, video, audio, &status);
+    bool begun = false, over = false, gap = false;
+    DWORD since = GetTickCount();
+    while (at > 0 && !over && !gap && CurrentVideo(turn) && !HungUp(s) && GetTickCount() - since < LIVE_PATIENCE_MS) {
+        LiveList list;
+        if (!ReadLiveList(n, sound ? audio : video, &list, &status)) {
+            if (!tries++) Note("The list" + what + " did not come (" + Number(status) + "), trying again");
+            Sleep(1000);
+            continue;
+        }
+        tries = 0;
+        int end = list.first + (int)list.pieces.size();
+        if (at >= end) { over = list.over; if (!over) Sleep(1000); continue; }
+        gap = at < list.first;
+        for (; !gap && at < end && CurrentVideo(turn); at++) {
+            std::string piece;
+            bool ok = false;
+            for (int i = 0; i < 5 && !ok && CurrentVideo(turn); i++) {
+                if (i) Sleep(300 * i);
+                piece.clear();
+                ok = Get(n, list.pieces[at - list.first], "", Keep, &piece, &status);
+            }
+            if (!ok) { gap = true; break; }
+            if ((!begun && !SendAll(s, head, sizeof head - 1)) || !SendAll(s, piece.data(), piece.size())) { ReturnNet(n); return; }
+            begun = true;
+            since = GetTickCount();
+        }
+    }
+    ReturnNet(n);
+    if (!begun) { Refuse(s); return; }
+    if (!CurrentVideo(turn) || HungUp(s)) return;
+    if (!gap) { Note(over ? "The live video is over" : "Nothing new" + what + " for 20 seconds"); return; }
+    Note("Piece " + Number(at) + what + " is not there any more");
+    EnterCriticalSection(&g_lock);
+    if (turn == g_videoTurn && g_filmMsg) { PostMessageW(g_filmWindow, g_filmMsg, g_filmSerial, 0); g_filmMsg = 0; }
+    LeaveCriticalSection(&g_lock);
+    while (CurrentVideo(turn) && !HungUp(s)) Sleep(200);               // or MPlayer thinks that it is over
+}
+
 static DWORD WINAPI ServeThread(void* p) {
     SOCKET s = (SOCKET)(UINT_PTR)p;
     std::string in;
@@ -851,6 +947,13 @@ static DWORD WINAPI ServeThread(void* p) {
     if (in.find("get /live/") == 0 || in.find("get /livesound/") == 0) {
         bool sound = in.find("get /livesound/") == 0;
         ServeLive(s, atoi(in.c_str() + (sound ? 15 : 10)), sound);
+        shutdown(s, SD_SEND);
+        closesocket(s);
+        return 0;
+    }
+    if (in.find("get /livelist/") == 0 || in.find("get /soundlist/") == 0) {
+        bool sound = in.find("get /soundlist/") == 0;
+        ServeLiveList(s, atoi(in.c_str() + (sound ? 15 : 14)), sound);
         shutdown(s, SD_SEND);
         closesocket(s);
         return 0;

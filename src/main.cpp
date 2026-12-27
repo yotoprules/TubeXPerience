@@ -115,6 +115,7 @@ static Str g_picked;                    // the resolution picked for this video 
 static int g_stream;                    // the one that is playing
 static std::vector<Sound> g_sounds;     // what it offers for sound
 static int g_sound;                     // the one that is playing, -1 for none
+static bool g_liveGap;                  // MPlayer cannot go on with the live video and has to start again
 static Str g_liveSound;                 // the link to it, if the picture can come in pieces
 static Str g_relay;                     // the address where MPlayer gets sound through us
 static int g_soundSerial;
@@ -767,6 +768,7 @@ static void ShowInfo() {
 
 static void StartPlayer(int from) {
     if (g_live) from = 0;              // it begins where it is now
+    g_liveGap = false;
     // mpv where it can run. MPlayer stands in for it if that is all there is.
     Str exe = MpvToUse();
     bool mpv = !exe.empty() || (MpvPossible() && !g_mpvFailed && ToolHere(L"MPlayer", MPlayerGuesses()).empty());
@@ -805,10 +807,7 @@ static void StartPlayer(int from) {
     if (g_shrink && st.width > 1280) cmd += L" -vf scale=1280:-2";
     if (st.width > screen) cmd += L" -xy " + Num(screen);
     // No -audiofile-cache: with it, MPlayer can hang after the second seek.
-    if (g_sound >= 0 && st.height)
-        cmd += L" -audiofile " + Quote(g_relayed ? g_relay : g_sounds[g_sound].url);
     Str sound = g_relayed ? g_relay : g_sound >= 0 ? g_sounds[g_sound].url : Str();
-    // Of a live video only the next seconds exist, so MPlayer follows that by itself.
     Str video = st.url;
     if (st.codec != L'h' && g_live) {
         std::string pieces;
@@ -816,6 +815,14 @@ static void StartPlayer(int from) {
         sound = FromUtf8(pieces);
     } else if (st.codec != L'h') video = FromUtf8(RelayFilm(ToUtf8(st.url), g_main, WM_FILM_REFUSED, ++g_filmSerial));
     else if (st.height && !g_live && !g_relay.empty()) video = FromUtf8(RelayVideo(ToUtf8(st.url)));
+    else if (g_live && !g_mpv) {               // mpv follows a live playlist by itself
+        std::string pieces;
+        video = FromUtf8(RelayLiveLists(ToUtf8(st.url), ToUtf8(sound), &pieces, g_main, WM_FILM_REFUSED, ++g_filmSerial));
+        if (!sound.empty()) sound = FromUtf8(pieces);
+        // The cache is counted in bytes, and a small picture would take half a minute to fill it.
+        cmd += L" -demuxer lavf -cache 2048 -cache-min 2";
+    }
+    if (!g_mpv && !sound.empty() && st.height) cmd += L" -audiofile " + Quote(sound);
     if (g_mpv) {
         cmd = Quote(exe) + L" " + MpvOptions() + L" --wid=" + Num((int)(INT_PTR)g_video) +
             L" --volume=" + Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0));
@@ -855,7 +862,8 @@ static void ChangeQuality() {
 }
 
 static void TogglePause() {
-    if (g_ended) {                     // from the beginning
+    // From the beginning, or a live video from where it is now.
+    if (g_ended || (g_paused && g_liveGap)) {
         SetWindowTextW(g_pause, L"Pause");
         EnableWindow(g_pause, FALSE);
         g_resume = 0;
@@ -2174,6 +2182,12 @@ static void RenewSound() {
 
 // YouTube refuses the file of a VP9 or AV1 video. New links may help once, after that it has to be H.264.
 static void OnFilmRefused(int status) {
+    if (!status) {                     // MPlayer has missed a part of a live video
+        Log(L"Going on where the live video is now");
+        g_liveGap = true;
+        if (!g_paused && !g_ended) { g_paused = true; TogglePause(); }
+        return;
+    }
     Log(L"YouTube did not give the video: " + Num(status));
     if (g_ended || g_job != JOB_NONE) return;
     if (g_pos) g_resume = g_pos;

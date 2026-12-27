@@ -166,6 +166,8 @@ Keys while playing
   Up, Down     volume
   Home         back to the beginning
   F            full screen (or double-click the video)
+  Live videos play what is happening now and have no seek bar. With MPlayer, one that was paused for
+  long goes on with what is happening then.
   While a video is loading or has to wait for more data, a ring of dots turns in the middle of it.
   Move the mouse near the bottom in full screen to show the controls.
   The list next to the volume sets the resolution, and is remembered (see Options). Only
