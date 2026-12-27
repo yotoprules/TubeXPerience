@@ -82,7 +82,8 @@ static const Format FORMATS[] = {
     { L"271", 1440, 30, L'v' }, { L"308", 1440, 60, L'v' }, { L"313", 2160, 30, L'v' }, { L"315", 2160, 60, L'v' },
     { L"394", 144, 30, L'a' }, { L"395", 240, 30, L'a' }, { L"396", 360, 30, L'a' }, { L"397", 480, 30, L'a' },
     { L"398", 720, 0, L'a' }, { L"399", 1080, 0, L'a' }, { L"400", 1440, 0, L'a' }, { L"401", 2160, 0, L'a' },
-    // H.264 as one large file. Only used where YouTube offers no HLS, see restricted.h.
+    // H.264 as one large file. MPlayer gets these, see FileFirst. For mpv they are only used where YouTube offers no
+    // HLS, see restricted.h.
     { L"160", 144, 30, L'f' }, { L"133", 240, 30, L'f' }, { L"134", 360, 30, L'f' }, { L"135", 480, 30, L'f' },
     { L"136", 720, 30, L'f' }, { L"298", 720, 60, L'f' }, { L"137", 1080, 30, L'f' }, { L"299", 1080, 60, L'f' },
 };
@@ -161,13 +162,14 @@ static Str g_playTitle;
 static bool g_noTitle;                 // yt-dlp does not know it, see FillTitle
 static bool g_ended;               // the video is over but stays open, because the panel next to it is in use
 static bool g_noPicture;           // MPlayer could not set up the graphics card for this video
-static int g_filmRefusals;             // how often YouTube has refused the VP9 or AV1 file of this video
+static int g_filmRefusals;             // how often YouTube has refused the file of this video
 static int g_filmSerial;
 static bool g_shrink;              // so from now on large videos are made smaller first
 static WINDOWPLACEMENT g_place = { sizeof(WINDOWPLACEMENT), 0, 0, {0,0}, {0,0}, {0,0,0,0} };
 static WNDPROC g_seekProc;
 static CRITICAL_SECTION g_startLock;
 static bool g_asked;               // a time_pos question is waiting for its answer
+static DWORD g_askedAt;
 
 // ---------------------------------------------------------------- helpers
 
@@ -518,7 +520,7 @@ static bool FindPatches(const BYTE* d, DWORD n, std::vector<Change>* out) {
 }
 
 static void PrepareOpus() {
-    if (Ini(L"Playback", L"Audio", L"251,234,233").find(L"251") == Str::npos) return;
+    // Not only for Opus: without the other changes, seeking goes wrong with every sound.
     Str src = ToolHere(L"MPlayer", MPlayerGuesses());
     if (src.empty()) return;
     Str dir = src.substr(0, src.find_last_of(L'\\') + 1), dst = dir + L"mplayer-opus4.exe";
@@ -588,14 +590,13 @@ static Str AudioFormats() {
 }
 
 // What yt-dlp is asked for in every case. The same options serve searches and videos.
-static Str YtDlpOptions(bool files) {
+static Str YtDlpOptions() {
     Str f;
     for (int i = 0; i < FORMAT_COUNT; i++) {
         wchar_t c = FORMATS[i].codec;
-        if (c == L'f' && !files) continue;
         f += Str(c == L'b' ? L"b[format_id^=" : L"bv[format_id^=") + FORMATS[i].id + (c == L'h' || c == L'b' ? L"]," : L"][protocol=https],");
     }
-    f += AudioFormats() + L",ba[format_id=140][protocol=https],b[height<=480]";
+    f += AudioFormats() + L",ba[format_id=140][protocol=https],ba[format_id=139][protocol=https],b[height<=480]";
     // Every format of a video is printed on a line of its own, then DONE. A search prints
     // its results the same way, then LIST.
     // Without --simulate, yt-dlp would download it all after answering.
@@ -614,7 +615,7 @@ static bool WarmYtDlp(bool ask) {
     if (exe.empty()) return false;     // the status line says why
     int n = _wtoi(Ini(L"Search", L"Results", L"20").c_str());
     if (n < 1 || n > 100) n = 20;
-    Str cmd = Quote(exe) + YtDlpOptions(false) + L" --extractor-args \"youtube:player_client=visionos;formats=incomplete\" -I 1:" +
+    Str cmd = Quote(exe) + YtDlpOptions() + L" --extractor-args \"youtube:player_client=visionos;formats=incomplete\" -I 1:" +
         Num(n) + L" -a -";
     HANDLE out;
     DWORD err;
@@ -852,7 +853,7 @@ static void StartPlayer(int from) {
         std::string pieces;
         video = FromUtf8(RelayLive(ToUtf8(st.url), ToUtf8(g_liveSound), &pieces, g_main, WM_FILM_REFUSED, ++g_filmSerial));
         sound = FromUtf8(pieces);
-    } else if (st.codec != L'h' || st.file) video = FromUtf8(RelayFilm(ToUtf8(st.url), g_main, WM_FILM_REFUSED, ++g_filmSerial));
+    } else if (st.codec != L'h' || st.file) video = FromUtf8(RelayFilm(ToUtf8(st.url), !g_mpv, g_main, WM_FILM_REFUSED, ++g_filmSerial));
     else if (st.height && !g_live && !g_relay.empty()) video = FromUtf8(RelayVideo(ToUtf8(st.url)));
     else if (g_live && !g_mpv) {               // mpv follows a live playlist by itself
         std::string pieces;
@@ -2163,6 +2164,10 @@ static Str VideoCodec(const Str& c) {
 
 static Str AudioCodec(const Str& c) { return c == L"opus" ? L"Opus" : c.compare(0, 4, L"mp4a") == 0 ? L"AAC" : c; }
 
+// Whether MPlayer gets AAC as one large file too. It reads HLS from YouTube by itself, a piece when it needs one, and
+// the picture stands still meanwhile.
+static bool WholeSound() { return !g_live && !g_relay.empty() && MpvToUse().empty(); }
+
 // The fields are in the order of the --print option in WarmYtDlp.
 static void AddStream(const std::vector<Str>& r) {
     Str n = r[5].substr(0, 3), rate = BitRate(r[12]);
@@ -2171,10 +2176,11 @@ static void AddStream(const std::vector<Str>& r) {
     if (hz) audio += L", " + Num(hz / 1000) + (hz % 1000 ? L"." + Num(hz % 1000 / 100) : Str()) + L" kHz";
     if (channels) audio += channels == 1 ? L" mono" : channels == 2 ? L" stereo" : L", " + Num(channels) + L" channels";
     bool https = r.size() > 17 && r[17] == L"https";
-    if (n == L"140") {            // goes with VP9 and AV1 of a live video, see RelayLive
-        if (g_live && https) g_liveSound = r[6];
+    if (n == L"140" || n == L"139") {
+        // Goes with VP9 and AV1 of a live video, see RelayLive.
+        if (g_live && https && n == L"140") g_liveSound = r[6];
         // Without HLS it is the only AAC.
-        if (!g_live && https && g_via) { Sound s = { 140, r[6], audio + rate }; g_sounds.push_back(s); }
+        if (!g_live && https && (g_via || WholeSound())) { Sound s = { _wtoi(n.c_str()), r[6], audio + rate }; g_sounds.push_back(s); }
         return;
     }
     if (n == L"251" || n == L"234" || n == L"233") {
@@ -2203,6 +2209,7 @@ static void AddStream(const std::vector<Str>& r) {
         if (g_offered[0].height || st.width <= g_offered[0].width || _wtoi(r[10].c_str()) > 480) return;
         g_offered.clear();             // there is only a smaller one so far
     }
+    if (g_live && st.file) return;     // those are pieces, and HLS has the same
     // yt-dlp lists what a live video that is over was made of, but that can no longer be played this way.
     if ((st.codec != L'h' || st.file) && r[2] == L"post_live") return;
     st.info = VideoCodec(r[7]);
@@ -2222,6 +2229,10 @@ static int CodecRank(wchar_t codec) {
     return want == L"av1" ? 3 : 0;
 }
 
+// MPlayer reads far ahead in one large file, but not in HLS: there it opens the next piece at the moment when it needs
+// the next picture. On a Pentium 4 that made every video stutter and fall behind the sound, piece after piece.
+static bool FileFirst() { return !g_live && !g_relay.empty() && g_filmRefusals < 2 && MpvToUse().empty(); }
+
 // Takes the best codec for each resolution. If there is nothing in those that the user wants, any will do.
 static void ChooseStreams() {
     bool films = g_filmRefusals < 2 && !MpvToUse().empty();
@@ -2234,7 +2245,8 @@ static void ChooseStreams() {
         while (at < g_streams.size() && (g_streams[at].height < s.height || (g_streams[at].height == s.height && g_streams[at].fps < s.fps))) at++;
         if (at < g_streams.size() && g_streams[at].name == s.name) { 
             int old = CodecRank(g_streams[at].codec);
-            if (rank > old || (rank == old && !s.sound.empty())) g_streams[at] = s;
+            bool other = s.file != g_streams[at].file;
+            if (rank > old || (rank == old && (other ? s.file == FileFirst() : !s.sound.empty()))) g_streams[at] = s;
         }
         else g_streams.insert(g_streams.begin() + at, s);
     }
@@ -2274,13 +2286,24 @@ static void PickSound() {
     const int none = -1;
     std::vector<Str> order = Split(Ini(L"Playback", L"Audio", L"251,234,233"), L',');
     g_sound = none;
-    for (size_t k = 0; k < order.size() && g_sound == none; k++)
+    for (size_t k = 0; k < order.size() && g_sound == none; k++) {
+        int hls = _wtoi(order[k].c_str()), file = !WholeSound() ? 0 : hls == 234 ? 140 : hls == 233 ? 139 : 0;
         for (size_t i = 0; i < g_sounds.size(); i++)
-            if (g_sounds[i].format == _wtoi(order[k].c_str())) g_sound = (int)i;
+            if (g_sounds[i].format == file || (g_sounds[i].format == hls && g_sound == none)) g_sound = (int)i;
+    }
     if (g_sound == none && !g_sounds.empty()) g_sound = 0;
+    int format = g_sound == none ? 0 : g_sounds[g_sound].format;
+    // MPlayer cannot play sound that comes in pieces with a video that is one file, see StartPlayer.
+    if ((format == 234 || format == 233) && FileFirst()) {
+        g_filmRefusals = 2;
+        ChooseStreams();
+        ListQualities();
+    }
     ShowInfo();
-    // Opus is one large file, AAC comes in pieces already.
-    if (g_sound == none || g_sounds[g_sound].format != 251 || g_relay.empty()) { StartPlayer(g_resume); return; }
+    if (g_sound == none || g_relay.empty() || (format != 251 && (!WholeSound() || format == 234 || format == 233))) {
+        StartPlayer(g_resume);
+        return;
+    }
     g_soundSerial++;
     g_busySince = GetTickCount();
     g_busyText = L"Waiting for YouTube to release the sound";
@@ -2288,10 +2311,14 @@ static void PickSound() {
     RelayOpen(ToUtf8(g_sounds[g_sound].url), g_main, WM_SOUND_READY, g_soundSerial);
 }
 
-// The sound of this video cannot be had as Opus.
+// The sound of this video cannot be had as Opus, or not as one file at all.
 static void UseAac() {
     std::vector<Sound> rest;
-    for (size_t i = 0; i < g_sounds.size(); i++) if (g_sounds[i].format != 251) rest.push_back(g_sounds[i]);
+    bool opus = g_sound >= 0 && g_sounds[g_sound].format == 251;
+    for (size_t i = 0; i < g_sounds.size(); i++) {
+        int format = g_sounds[i].format;
+        if (format != 251 && (opus || format == 234 || format == 233)) rest.push_back(g_sounds[i]);
+    }
     if (rest.empty()) { BackToResults(L"YouTube refuses the sound of this video. Please try again."); return; }
     if (g_relayed) {                     // it was refused in the middle: go on from here
         g_resume = g_pos;
@@ -2328,7 +2355,7 @@ static void RenewSound() {
     else { g_busyText = L"Buffering"; Status(L"Buffering..."); }
 }
 
-// YouTube refuses the file of a VP9 or AV1 video. New links may help once, after that it has to be H.264.
+// YouTube refuses the file of a video. New links may help once, after that it has to be H.264.
 static void OnFilmRefused(int status) {
     if (!status) {                     // MPlayer has missed a part of a live video
         Log(L"Going on where the live video is now");
@@ -2343,6 +2370,11 @@ static void OnFilmRefused(int status) {
     SetWindowTextW(g_pause, L"Pause");
     const wchar_t* why = L"YouTube refuses this video. Please try again.";
     bool last = g_streams[g_stream].codec == L'h';     // there is nothing else to try
+    if (last) for (size_t i = 0; i < g_offered.size(); i++) if (g_offered[i].codec == L'h' && !g_offered[i].file && g_offered[i].height) {
+        g_filmRefusals = 2;                            // but there is: the same in pieces
+        UseH264(why);
+        return;
+    }
     if (++g_filmRefusals == 1) { Log(L"Asking for new links"); LookUp(); return; }
     if (last) BackToResults(why); else UseH264(why);
 }
@@ -2418,7 +2450,7 @@ static void OnYtDlpLine(const std::string& raw) {
     std::vector<Str> r = Split(l.substr(2), L'\t');
     if (r.size() < 17) return;
     if (g_job == JOB_SEARCH) { AddVideo(r); return; }
-    if (g_job == JOB_RENEW && r[5].compare(0, 3, L"251") == 0) g_newSound = r[6];
+    if (g_job == JOB_RENEW && g_sound >= 0 && _wtoi(r[5].c_str()) == g_sounds[g_sound].format) g_newSound = r[6];
     if (g_job != JOB_LINKS) return;
     g_length = _wtoi(r[1].c_str());
     g_live = r[2] == L"is_live";
@@ -2856,7 +2888,12 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (g_themeDue && IsWindowEnabled(h)) ApplyTheme();
         if (!g_busyText.empty())
             Status(g_busyText + L"... " + Num((GetTickCount() - g_busySince) / 1000) + L" s");
-        if (g_started && !g_paused && !g_asked) { g_asked = true; PlayerCmd(L"pausing_keep_force get_property time_pos"); }
+        // An answer can get lost while MPlayer goes to another place.
+        if (g_started && !g_paused && (!g_asked || GetTickCount() - g_askedAt > 5000)) {
+            g_asked = true;
+            g_askedAt = GetTickCount();
+            PlayerCmd(L"pausing_keep_force get_property time_pos");
+        }
         return 0;
     case WM_FETCHED:
         OnFetched((Fetch*)lp);

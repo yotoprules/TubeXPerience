@@ -11,12 +11,14 @@ Videos can be downloaded, live videos get their chat and better picture codecs, 
 - Smooth scrolling follows the refresh rate of the monitor, also in the panels next to the video. It is an option.
 - The full screen controls and the side panel can slide in and out. This is an option too, off at first.
 - A ring of dots in the middle of the video shows that it is loading or has to wait for more data.
+- History, in the row of buttons above the videos, shows the watch history of your account.
 - The video info has Subscribe, Copy link and Add to playlist.
 - The box for writing a comment is at the bottom of the panel.
 - The options window fits on screens of 800x600.
 - Fixed: with MPlayer, live videos stopped after a few seconds, and sound and picture were not together.
 - Fixed: short videos with hardly any sound took 10 seconds longer to start.
-- Fixed: on slow PCs, videos with 30 pictures a second could stutter every 5 seconds and fall behind the sound.
+- Fixed: on slow PCs, videos could stutter every 5 seconds and fall behind the sound. MPlayer now gets the video as one file and reads far ahead.
+- Fixed: with MPlayer and AAC chosen as the sound, seeking could leave a grey picture and start the sound from the beginning.
 
 **To install:** download and run `TubeXPerience-0.18-setup.exe`. It needs no administrator. If you prefer no installer, extract `TubeXPerience-0.18.zip` to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or the player is missing, TubeXPerience offers to download them, 33 to 53 MB together. TubeXPerience 0.14 and newer offer this update themselves.
 

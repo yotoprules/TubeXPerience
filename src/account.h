@@ -73,6 +73,14 @@ Request WebsiteRequest(const std::string& path);       // a public file, without
     "tabs.tabRenderer.content." SURFACE "(sectionListRenderer" TITLED ",gridRenderer" GRID ")," \
     SURFACE "(sectionListRenderer" TITLED ",gridRenderer" GRID "))"
 #define SUBSCRIPTIONS_MORE_MASK "continuationContents(sectionListContinuation" TITLED ",gridContinuation" GRID ")"
+// The watch history. SmartTube looks for it in a grid as well as in rows, so both are asked for.
+#define HISTORY_LIST "(gridRenderer" GRID ",sectionListRenderer(continuations,contents(gridRenderer" GRID \
+    ",shelfRenderer.content(gridRenderer" GRID ",horizontalListRenderer" GRID "))))"
+#define HISTORY_MASK "contents.tvBrowseRenderer.content(" SURFACE HISTORY_LIST \
+    ",tvSecondaryNavRenderer.sections.tvSecondaryNavSectionRenderer.tabs.tabRenderer.content." SURFACE HISTORY_LIST ")"
+#define HISTORY_MORE_MASK "continuationContents(gridContinuation" GRID ",horizontalListContinuation" GRID \
+    ",sectionListContinuation(continuations,contents(gridRenderer" GRID ",shelfRenderer.content(gridRenderer" GRID \
+    ",horizontalListRenderer" GRID "))))"
 
 // The kinds of parts in an answer, for the log. Has no names, titles or keys in it.
 std::string JsonShape(const std::string& json);

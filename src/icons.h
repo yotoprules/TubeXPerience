@@ -9,7 +9,7 @@ enum Icon { ICON_HOME, ICON_SEARCH, ICON_SIGN_IN, ICON_SIGN_OUT, ICON_CANCEL, IC
             ICON_REPLAY, ICON_FULL, ICON_EXIT_FULL, ICON_LIKE, ICON_DISLIKE, ICON_SIMILAR, ICON_COMMENTS,
             ICON_NEWEST, ICON_SEND, ICON_ANSWER, ICON_SUBSCRIBE, ICON_SUBSCRIBED, ICON_CHANNEL, ICON_VIDEOS,
             ICON_OPTIONS, ICON_INFO, ICON_OK, ICON_SKIP, ICON_SHORTS, ICON_PLAYLISTS, ICON_LINK,
-            ICON_LIVE, ICON_PODCASTS, ICON_DOWNLOAD,
+            ICON_LIVE, ICON_PODCASTS, ICON_DOWNLOAD, ICON_HISTORY,
             ICON_COUNT };
 static const Px ICON_SIZE = { 16 };
 
@@ -24,7 +24,7 @@ static const struct { const wchar_t* text; Icon icon; } BUTTON_ICONS[] = {
     { L"Newest messages", ICON_NEWEST }, { L"Newest first", ICON_NEWEST }, { L"Comment", ICON_SEND }, { L"Sending...", ICON_SEND }, { L"Reply", ICON_ANSWER },
     { L"Subscribe", ICON_SUBSCRIBE }, { L"Subscribed", ICON_SUBSCRIBED }, { L"Unsubscribe", ICON_CANCEL },
     { L"Channel", ICON_CHANNEL }, { L"Channels", ICON_CHANNEL }, { L"Videos", ICON_VIDEOS }, { L"Recommended", ICON_VIDEOS },
-    { L"Watch later", ICON_NEWEST },
+    { L"Watch later", ICON_NEWEST }, { L"History", ICON_HISTORY },
     { L"Subscriptions", ICON_SUBSCRIBED }, { L"Options", ICON_OPTIONS }, { L"Settings", ICON_OPTIONS },
     { L"Info", ICON_INFO }, { L"Video info", ICON_INFO }, { L"About", ICON_INFO }, { L"OK", ICON_OK }, { L"Save", ICON_OK },
     { L"Apply", ICON_OK }, { L"Close", ICON_CANCEL }, { L"Skip", ICON_SKIP }, { L"Shorts", ICON_SHORTS },

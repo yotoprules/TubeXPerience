@@ -195,6 +195,7 @@ static int g_want;                             // the last one it asked for
 static bool g_mended;                          // this video's pieces need MendPiece
 static bool g_described;                       // the log has a line about them
 static std::string g_filmUrl;                  // the video if it is one file
+static bool g_filmMPlayer;                     // and who plays it
 static long long g_filmTotal;                  // its length, 0 if not known yet
 static std::string g_liveSoundUrl;             // of a live video in pieces, whose picture is g_filmUrl
 static int g_liveFirst;                        // the piece that both begin with, 0 if not known yet
@@ -388,12 +389,13 @@ std::string RelayVideo(const std::string& url) {
     return g_base + "video/" + Number(turn) + ".m3u8";
 }
 
-std::string RelayFilm(const std::string& url, HWND window, UINT msg, int serial) {
+std::string RelayFilm(const std::string& url, bool mplayer, HWND window, UINT msg, int serial) {
     RelayStopVideo();
     if (g_base.empty()) return url;
     size_t length = url.find("clen=");
     EnterCriticalSection(&g_lock);
     g_filmUrl = url;
+    g_filmMPlayer = mplayer;
     g_filmTotal = length == std::string::npos ? 0 : _atoi64(url.c_str() + length + 5);
     g_filmWindow = window;
     g_filmMsg = msg;
@@ -691,14 +693,17 @@ static volatile LONG g_soundEnds;               // see RelaySoundEnds
 // sound at once, and MPlayer goes on reading it for minutes. If we ended the connection meanwhile, Windows
 // would drop it two minutes later, with everything that had not been read yet.
 // MPlayer only knows that the sound is over when we end the connection, so that is done close to the end.
-// It knows the length of a piece of video. For a video that is one file, the same goes as for the sound.
+// It knows the length of a piece of video.
+// For an MP4 file, it has to be done at once: MPlayer looks at the end of the file before it begins, and while it waits
+// there for more than there is, nothing else gets on. Of a short video it has read everything by then.
 enum Kind { PIECE, SOUND, FILM };
-// little: MPlayer has read all of it at once and waits for the end. It gives up after 10 seconds, which made short
-// videos with hardly any sound start late. This much never lasts the two minutes from above.
+// now: do it at once. That is also done if there was little to send: MPlayer has read all of it and waits for the end.
+// It gives up after 10 seconds, which made short videos with hardly any sound start late. This much never lasts the two
+// minutes from above.
 enum { LITTLE = 64 << 10 };
-static void Finish(SOCKET s, int turn, Kind kind, bool little) {
+static void Finish(SOCKET s, int turn, Kind kind, bool now) {
     bool sound = kind == SOUND;
-    while ((sound ? Current(turn) : CurrentVideo(turn)) && !little && (kind == PIECE || !g_soundEnds) && !HungUp(s)) Sleep(200);
+    while ((sound ? Current(turn) : CurrentVideo(turn)) && !now && (kind == PIECE || !g_soundEnds) && !HungUp(s)) Sleep(200);
     shutdown(s, SD_SEND);
     while (kind != PIECE && (sound ? Current(turn) : CurrentVideo(turn)) && !HungUp(s)) Sleep(200);
     closesocket(s);
@@ -735,7 +740,7 @@ static void ReportRefusal(int turn, int link, int status) {
 }
 
 // YouTube slows down requests for much more than 10 MB of a video, so it is fetched in parts of that size.
-// Returns whether there was only a little to send, or nothing.
+// Returns whether MPlayer has to learn at once that this was all.
 static bool ServeFilm(SOCKET s, int turn, bool ranged, long long at) {
     EnterCriticalSection(&g_lock);
     std::string url = turn == g_videoTurn ? g_filmUrl : std::string();
@@ -773,7 +778,7 @@ static bool ServeFilm(SOCKET s, int turn, bool ranged, long long at) {
         Sleep(400);
     }
     ReturnNet(n);
-    if (to.lost || (total && to.at >= total) || HungUp(s)) return total - at < LITTLE;
+    if (to.lost || (total && to.at >= total) || HungUp(s)) return g_filmMPlayer || total - at < LITTLE;
     EnterCriticalSection(&g_lock);
     if (turn == g_videoTurn && g_filmMsg) { PostMessageW(g_filmWindow, g_filmMsg, g_filmSerial, status ? status : -1); g_filmMsg = 0; }
     LeaveCriticalSection(&g_lock);
@@ -999,8 +1004,8 @@ static DWORD WINAPI ServeThread(void* p) {
     long long at = range == std::string::npos ? 0 : _atoi64(in.c_str() + range + 13);
     if (in.find("get /film/") == 0) {
         int turn = atoi(in.c_str() + 10);
-        bool little = ServeFilm(s, turn, range != std::string::npos, at);
-        Finish(s, turn, FILM, little);
+        bool now = ServeFilm(s, turn, range != std::string::npos, at);
+        Finish(s, turn, FILM, now);
         return 0;
     }
     g_soundEnds = 0;
@@ -1009,6 +1014,7 @@ static DWORD WINAPI ServeThread(void* p) {
     std::string url = g_url, data;
     long long total = g_total;
     int turn = g_turn;
+    bool mp4 = g_first.size() > 8 && g_first.compare(4, 4, "ftyp") == 0;
     if (at < (long long)g_first.size()) data.assign(g_first, (size_t)at, std::string::npos);
     LeaveCriticalSection(&g_lock);
 
@@ -1018,9 +1024,9 @@ static DWORD WINAPI ServeThread(void* p) {
         closesocket(s);
         return 0;
     }
-    wsprintfA(b, "HTTP/1.1 %s\r\nContent-Type: audio/webm\r\nAccept-Ranges: bytes\r\nContent-Length: %d\r\n"
+    wsprintfA(b, "HTTP/1.1 %s\r\nContent-Type: audio/%s\r\nAccept-Ranges: bytes\r\nContent-Length: %d\r\n"
               "Content-Range: bytes %d-%d/%d\r\nConnection: close\r\n\r\n",
-              range == std::string::npos ? "200 OK" : "206 Partial Content",
+              range == std::string::npos ? "200 OK" : "206 Partial Content", mp4 ? "mp4" : "webm",
               (int)(total - at), (int)at, (int)(total - 1), (int)total);
     // Windows holds about 15 seconds of sound for MPlayer, in case the connection breaks.
     int hold = 256 << 10;
@@ -1056,7 +1062,7 @@ static DWORD WINAPI ServeThread(void* p) {
         Sleep(400);
     }
     if (n) ReturnNet(n);
-    Finish(s, turn, SOUND, total - at < LITTLE);
+    Finish(s, turn, SOUND, mp4 || total - at < LITTLE);
     return 0;
 }
 

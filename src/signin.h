@@ -391,7 +391,9 @@ static void ReadMarks(const std::string& json, bool start) {
     if (!mark.empty()) g_more.insert(g_more.begin(), mark);
     if (!start) return;
     for (const char* r = JsonFirst(JsonGet(rows, "contents")); r; r = JsonNext(r)) {
-        const char* row = JsonGet(JsonGet(JsonGet(r, "shelfRenderer"), "content"), "horizontalListRenderer");
+        const char* shelf = JsonGet(JsonGet(r, "shelfRenderer"), "content");
+        const char* row = JsonGet(shelf, "horizontalListRenderer");
+        if (!row) row = JsonGet(shelf ? shelf : r, "gridRenderer");
         if (!row) continue;
         mark = NextMark(row);
         if (!mark.empty()) g_more.push_back(mark);

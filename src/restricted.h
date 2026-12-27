@@ -62,7 +62,7 @@ static bool UserOptions(Via via, const Str& id, Str* cmd, std::string* in) {
 static bool StartAsUser() {
     Str exe = FindYtDlp();
     if (exe.empty()) return false;
-    Str cmd = Quote(exe) + YtDlpOptions(true);
+    Str cmd = Quote(exe) + YtDlpOptions();
     std::string in;
     if (!UserOptions(g_via, g_playId, &cmd, &in)) { Status(L"This video needs qjs.exe, which could not be written to the program's folder."); return false; }
     HANDLE out, to;

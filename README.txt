@@ -16,8 +16,9 @@ TubeXPerience.ini to that folder.
    disk space and takes a few minutes on a slow PC. The player is mpv on 64-bit Windows 10 and
    11, and MPlayer on all others. You can also put them there yourself: yt-dlp\yt-dlp.exe,
    mpv\mpv.exe and mplayer\mplayer.exe. MPlayer is also found in C:\mplayer.
-2. With MPlayer: for Opus sound, TubeXPerience makes a copy of MPlayer on the first start, called
-   mplayer-opus4.exe, with a few bytes changed. Your mplayer.exe is not touched.
+2. With MPlayer: for Opus sound and for seeking, TubeXPerience makes a copy of MPlayer on the
+   first start, called mplayer-opus4.exe, with a few bytes changed. Your mplayer.exe is not
+   touched.
 
 Newer versions of Windows
   TubeXPerience runs on Windows XP SP3 to Windows 11, and the same folder can be used on all of
@@ -41,11 +42,13 @@ The list of videos
   menu: Play, Go to channel, Download, Copy video link, Copy title, Open in web browser. For a video
   of several channels, "Go to channel" opens the first one.
 
-Subscriptions, Watch later and Playlists
+Subscriptions, Watch later, Playlists and History
   When you are signed in, there is a row of buttons above the videos. Recommended is what Home
   opens. Subscriptions shows the newest videos of the channels you follow, from new to old, and
   gets more while you scroll. Playlists shows all of yours. Click one to open it, and Back to
-  return.
+  return. History shows the videos that you watched last with your account, here or on another
+  device, the newest first. A red line shows how far you got. Shorts are left out. Press History
+  again to get the list anew.
   To put a video in a list, click it with the right mouse button. "Add to Watch later" does it
   at once. "Add to playlist..." shows your playlists, to tick the ones it should be in. Unticking
   takes it out. In Watch later and in your own playlists there is also "Remove from ...".
