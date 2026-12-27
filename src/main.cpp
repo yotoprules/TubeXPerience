@@ -49,9 +49,10 @@ enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_SIDECLOSE, IDC_SORT, IDC_WRITE, IDC_SEND, IDC_NOREPLY,
        IDC_CHAT_WRITE, IDC_CHAT_SEND, IDC_CHAT_ALL, IDC_CHAT_NEW,
        IDC_INFO_SUBSCRIBE, IDC_INFO_COPY, IDC_INFO_SAVE,
-       IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS };
+       IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS, IDC_DOWNLOAD };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
-       WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED };
+       WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED,
+       WM_SAVING_LINE, WM_SAVING_EXIT };
 enum { TIMER_TICK = 1, TIMER_MOUSE, TIMER_REDRAW, TIMER_POLL, TIMER_SKIP, TIMER_COPIED };
 enum Job { JOB_NONE, JOB_SEARCH, JOB_LINKS, JOB_RENEW };   // the last gets a new link for the sound
 
@@ -103,7 +104,7 @@ static const Px BAR_HEIGHT = { 66 }, SIDE_WIDTH = { 360 }, PHOTO = { 28 };      
 static HWND g_main, g_home, g_query, g_search, g_list, g_video, g_status, g_info;
 static HWND g_account, g_signButton, g_codeView;
 static HWND g_quality, g_bar, g_back, g_pause, g_seek, g_time, g_volume, g_full;
-static HWND g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton;      // see side.h for all of these
+static HWND g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton;      // see side.h for all of these
 static HWND g_side, g_sideTitle, g_sideClose, g_sort, g_writeText, g_write, g_send, g_noReply, g_sideList;
 static HWND g_chatText, g_chatWrite, g_chatSend, g_chatNew, g_chatAllButton;        // see chat.h
 static bool g_sideStale;           // the account has changed since
@@ -1139,8 +1140,13 @@ static void RedrawItem(int i);
 static void LayoutGrid();
 enum { WAIT_HOME = 1, WAIT_MORE = 2, WAIT_CHANNELS = 4, WAIT_SIDE = 8,
        WAIT_CHANNEL = 16, WAIT_SUBSCRIBE = 32, WAIT_HISTORY = 64,
-       WAIT_EDIT = 256, WAIT_SAVE = 512, WAIT_PLAY = 1024 };
+       WAIT_EDIT = 256, WAIT_SAVE = 512, WAIT_PLAY = 1024, WAIT_SAVING = 2048 };
 static void WhenTokenReady(int what);
+static void SaveVideo(const Str& id, const Str& title);     // see saving.h for these
+static bool SavingUsesYtDlp();
+static int SavingsRunning();
+static void SavingKeyHere();
+static void SavingNoKey(const Str& why);
 static void OnAccountFetched(Fetch* f);
 static void SendSide();
 static void SendHistory();
@@ -2301,6 +2307,7 @@ static void OnSoundReady(int status) {
 }
 
 #include "restricted.h"
+#include "saving.h"
 
 // The answer is complete (or yt-dlp gave up).
 static void FinishYtDlp() {
@@ -2374,9 +2381,9 @@ static void OnYtDlpExit() {
 // MPlayer paints over anything that shares a window with it.
 static void HoldControls(HWND parent) {
     HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full, g_info,
-                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton };
+                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton };
     if (GetParent(c[0]) == parent) return;
-    for (int i = 0; i < 13; i++) SetParent(c[i], parent);
+    for (int i = 0; i < 14; i++) SetParent(c[i], parent);
 }
 
 static void Layout() {
@@ -2444,11 +2451,12 @@ static void Layout() {
     MoveWindow(g_dislike, T(98), y + S(31), T(70) + more, S(24), TRUE);
     MoveWindow(g_similarButton, T(174) + more, y + S(31), T(108), S(24), TRUE);
     MoveWindow(g_commentsButton, T(284) + more, y + S(31), T(92), S(24), TRUE);
-    MoveWindow(g_info, T(386) + more, y + S(36) - (High(16) - S(16)) / 2, w - T(394) - more, High(16), TRUE);
+    MoveWindow(g_downloadButton, T(378) + more, y + S(31), T(92), S(24), TRUE);
+    MoveWindow(g_info, T(480) + more, y + S(36) - (High(16) - S(16)) / 2, w - T(488) - more, High(16), TRUE);
     ShowWindow(g_video, play);
     HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full, g_info,
-                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton };
-    for (int i = 0; i < 13; i++) ShowWindow(c[i], play);
+                 g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton, g_downloadButton };
+    for (int i = 0; i < 14; i++) ShowWindow(c[i], play);
     ShowWindow(g_side, side ? SW_SHOW : SW_HIDE);
     ShowWindow(g_bar, !bars && (g_barShown || g_barSlide.on) ? SW_SHOWNA : SW_HIDE);
     if (!bars && g_barShown) RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
@@ -2636,6 +2644,11 @@ static void ThemeWindows(bool changed) {
     SetClassLongW(g_side, GCL_HBRBACKGROUND, (LONG)(INT_PTR)BrushOf(SHADE_PAGE));
     EnumChildWindows(g_main, ThemeControl, changed);
     EnumChildWindows(g_bar, ThemeControl, changed);
+    for (size_t i = 0; i < g_savings.size(); i++) {
+        EnumChildWindows(g_savings[i]->window, ThemeControl, changed);
+        ThemeTitleBar(g_savings[i]->window);
+        RedrawWindow(g_savings[i]->window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
     ThemeTitleBar(g_main);
 }
 
@@ -2738,6 +2751,10 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             if (HIWORD(wp) == CBN_SELENDOK) ChangeQuality();
             if (HIWORD(wp) == CBN_CLOSEUP) SetFocus(g_video);
             return 0;
+        case IDC_DOWNLOAD:
+            if (g_live) Status(L"This video is live. It can be downloaded once it is over.");
+            else SaveVideo(g_playId, g_playTitle);
+            return 0;
         case IDC_FULL: SetFullscreen(!g_fullscreen); SetFocus(g_video); return 0;
         }
         break;
@@ -2795,6 +2812,13 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_FILM_REFUSED:
         if ((int)wp == g_filmSerial) OnFilmRefused((int)lp);
         return 0;
+    case WM_SAVING_LINE:
+        if (Saving* s = SavingOf((int)wp)) OnSavingLine(s, *(std::string*)lp);
+        delete (std::string*)lp;
+        return 0;
+    case WM_SAVING_EXIT:
+        if (Saving* s = SavingOf((int)wp)) OnSavingExit(s);
+        return 0;
     case WM_YTDLP_LINE:
         if ((int)wp == g_ytSerial) OnYtDlpLine(*(std::string*)lp);
         delete (std::string*)lp;
@@ -2809,7 +2833,11 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_PLAYER_EXIT:
         if ((int)wp == g_playerSerial) OnPlayerExit();
         return 0;
+    case WM_CLOSE:
+        if (!MayEnd()) return 0;
+        break;
     case WM_DESTROY:
+        EndSavings();
         WritePrivateProfileStringW(L"Playback", L"Volume",
             Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)).c_str(), g_ini.c_str());
         SaveFaces();
@@ -2938,7 +2966,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     g_ini = g_dir + L"TubeXPerience.ini";
     StartLog();
 
-    INITCOMMONCONTROLSEX ic = { sizeof ic, ICC_BAR_CLASSES | ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES };
+    INITCOMMONCONTROLSEX ic = { sizeof ic, ICC_BAR_CLASSES | ICC_PROGRESS_CLASS | ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&ic);
     WNDCLASSW wc;
     ZeroMemory(&wc, sizeof wc);
@@ -3015,6 +3043,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (SavingMessage(&msg)) continue;
         if (msg.message == WM_MOUSEWHEEL && !g_playerView) { SendMessageW(g_list, WM_MOUSEWHEEL, msg.wParam, msg.lParam); continue; }
         if (msg.message == WM_MOUSEWHEEL && SideWheel(msg)) continue;
         if (HandleKey(msg)) continue;

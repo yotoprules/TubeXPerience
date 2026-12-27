@@ -30,7 +30,7 @@ static void OpenVideo(const Video& v) {
 
 // at: on the screen. from: the entry, which is copied because the list can change while the menu is open.
 static void VideoMenu(const Video& from, POINT at) {
-    enum { OPEN = 1, RESTART, CHANNEL, LINK, TITLE, WEB };
+    enum { OPEN = 1, RESTART, CHANNEL, LINK, TITLE, WEB, DOWNLOAD };
     Video v = from;
     v.thumb.bitmap = v.avatar.bitmap = NULL;
     const wchar_t* kind = v.isChannel ? L"channel" : v.isPlaylist ? L"playlist" : L"video";
@@ -43,6 +43,7 @@ static void VideoMenu(const Video& from, POINT at) {
     if (start) AppendMenuW(menu, MF_STRING, RESTART, L"Play from the &beginning");
     SetMenuDefaultItem(menu, OPEN, FALSE);
     if (!v.isChannel) AppendMenuW(menu, MF_STRING | (v.isPlaylist && v.channelId.empty() ? MF_GRAYED : 0), CHANNEL, L"&Go to channel");
+    if (!v.isChannel && !v.isPlaylist) AppendMenuW(menu, MF_STRING | (v.duration == L"Live" ? MF_GRAYED : 0), DOWNLOAD, L"&Download...");
     Str shown = ShownList();
     if (!v.isChannel && !v.isPlaylist) AddListMenu(menu);
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
@@ -58,6 +59,7 @@ static void VideoMenu(const Video& from, POINT at) {
         if (v.channelId.empty()) OpenChannelByVideo(v.id, v.channel);
         else OpenChannelById(FromUtf8(v.channelId), v.channel);
         break;
+    case DOWNLOAD: SaveVideo(v.id, v.title); break;
     case LINK: CopyText(link); break;
     case TITLE: CopyText(NoEmoji(v.title)); break;
     case WEB: OpenWeb(link); break;

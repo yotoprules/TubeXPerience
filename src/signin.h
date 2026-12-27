@@ -59,6 +59,7 @@ static void WhenTokenReady(int what) {
     if (what & WAIT_SAVE) AskSaveTo();
     if (what & WAIT_SIDE) SendSide();
     if (what & WAIT_PLAY) KeyIsHere();
+    if (what & WAIT_SAVING) SavingKeyHere();
     if (what & WAIT_CHANNELS) AskAccount(FETCH_CHANNELS, ChannelsRequest(g_channelsAgain));
 }
 
@@ -230,6 +231,7 @@ static void OnToken(Fetch* f) {
     DropSide(why);
     DropSubscribe(why);
     HistoryNoKey();
+    SavingNoKey(a == TOKEN_EXPIRED ? L"YouTube has signed you out, please sign in again." : L"Your account could not be reached. Please try again.");
     NoKeyToPlay(a == TOKEN_EXPIRED ? L"YouTube has signed you out, please sign in again." :
                 L"Your account could not be reached, and this video needs it. Please try again.");
     DropEdits(why);

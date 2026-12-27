@@ -13,10 +13,10 @@ static bool SaysAgeLimit(const Str& l) {
            l.find(L"inappropriate for some users") != Str::npos;
 }
 
-// Puts qjs.exe next to the program, out of the program itself, so that an update brings the right one along.
-static Str QuickJs() {
-    Str path = g_dir + L"qjs.exe", fresh = path + L".new";
-    HRSRC r = FindResourceW(g_inst, MAKEINTRESOURCEW(QUICKJS_DATA), RT_RCDATA);
+// Puts a program that is inside this one next to it, so that an update brings the right one along.
+static Str OwnProgram(int data, const wchar_t* name) {
+    Str path = g_dir + name, fresh = path + L".new";
+    HRSRC r = FindResourceW(g_inst, MAKEINTRESOURCEW(data), RT_RCDATA);
     HGLOBAL h = r ? LoadResource(g_inst, r) : NULL;
     const BYTE* p = h ? (const BYTE*)LockResource(h) : NULL;
     DWORD size = p ? SizeofResource(g_inst, r) : 0, n = 0;
@@ -32,7 +32,7 @@ static Str QuickJs() {
     bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, p, size, &n, NULL) && n == size;
     if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
     if (ok && MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return path;
-    Log(L"qjs.exe could not be written: " + LastErrorText(GetLastError()));
+    Log(Str(name) + L" could not be written: " + LastErrorText(GetLastError()));
     DeleteFileW(fresh.c_str());
     return Str();
 }
@@ -44,17 +44,27 @@ static std::string ShellQuote(const std::string& s) {
     return r + "'";
 }
 
-// The sign-in goes through yt-dlp's standard input, because other programs can read a command line, and our log has it.
-static bool StartAsUser() {
-    Str exe = FindYtDlp(), js = QuickJs();
-    if (exe.empty()) return false;
-    if (js.empty()) { Status(L"This video needs qjs.exe, which could not be written to the program's folder."); return false; }
-    bool code = g_via == VIA_CODE;
+// Adds to a command line for yt-dlp what it takes to ask for a video as the user, and sets what has to go to its
+// standard input. The sign-in is in that, because other programs can read a command line, and our log has it.
+// False without qjs.exe.
+static bool UserOptions(Via via, const Str& id, Str* cmd, std::string* in) {
+    Str js = OwnProgram(QUICKJS_DATA, L"qjs.exe");
+    if (js.empty()) return false;
+    bool code = via == VIA_CODE;
     // With the TV sign-in, YouTube's web pages are of no use: they only know the one of the website.
-    Str cmd = Quote(exe) + YtDlpOptions(true) + L" --extractor-args \"youtube:player_client=tv_downgraded" +
+    *cmd += Str(L" --extractor-args \"youtube:player_client=tv_downgraded") +
         (code ? L";player_skip=webpage,initial_data" : L"") + L"\" --js-runtimes " + Quote(L"quickjs:" + js) + L" --config-locations -";
-    std::string in = "--add-headers " + ShellQuote(code ? AccountKeyHeader() : "Cookie:" + WebsiteCookieLine()) +
-        "\nhttps://www.youtube.com/watch?v=" + ToUtf8(g_playId) + "\n";
+    *in = "--add-headers " + ShellQuote(code ? AccountKeyHeader() : "Cookie:" + WebsiteCookieLine()) +
+        "\nhttps://www.youtube.com/watch?v=" + ToUtf8(id) + "\n";
+    return true;
+}
+
+static bool StartAsUser() {
+    Str exe = FindYtDlp();
+    if (exe.empty()) return false;
+    Str cmd = Quote(exe) + YtDlpOptions(true);
+    std::string in;
+    if (!UserOptions(g_via, g_playId, &cmd, &in)) { Status(L"This video needs qjs.exe, which could not be written to the program's folder."); return false; }
     HANDLE out, to;
     DWORD err, n = 0;
     Log(cmd);
@@ -97,11 +107,17 @@ static void NoKeyToPlay(const Str& why) {
     FinishYtDlp();
 }
 
+// Who to ask as next, after an answer without a video. VIA_NOBODY if there is no other way.
+static Via NextVia(Via via, bool ageLimit) {
+    if (via == VIA_NOBODY && !ageLimit) return VIA_NOBODY;
+    return via == VIA_NOBODY && AccountSignedIn() ? VIA_CODE : via != VIA_WEBSITE && WebsiteSignedIn() ? VIA_WEBSITE : VIA_NOBODY;
+}
+
 // There was no video in the answer. Returns whether it is being asked for in another way. If not, g_ytError says why.
 static bool AskOtherwise() {
     if (g_via == VIA_NOBODY && !g_ageLimit) return false;
     if (g_via == VIA_CODE && g_ytError.find(L"player response") != Str::npos) TokenDrop();      // the key may be too old
-    Via next = g_via == VIA_NOBODY && AccountSignedIn() ? VIA_CODE : g_via != VIA_WEBSITE && WebsiteSignedIn() ? VIA_WEBSITE : VIA_NOBODY;
+    Via next = NextVia(g_via, g_ageLimit);
     if (next) {
         g_via = next;
         return AskAsUser(JOB_LINKS, L"Getting the age-restricted video");
