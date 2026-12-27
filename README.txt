@@ -39,6 +39,12 @@ The list of videos
   At the start, and with the Home button, you get what YouTube recommends to you,
   or to anyone if you are not signed in. Click a video once to play it. The arrow keys,
   Page Up, Page Down and Enter work too.
+  While you type into the search box, YouTube suggests searches. Click one, or go to it with the
+  Down and Up keys and press Enter. Esc closes the list. What you type is sent to YouTube for that,
+  without your account. Options has a switch for it.
+  Above the results of a search are three lists to narrow them down: when a video was uploaded, how
+  long it is or whether it is live now, and whether the most relevant or the most popular come first.
+  They stay as they are for the next search, until you go to Home or another page.
   Lists and pictures come straight from YouTube. If a search fails that way,
   yt-dlp does it instead, which is slower and has no channel pictures.
   The right mouse button on a video, here, in a channel or in Similar videos, opens a
@@ -135,6 +141,7 @@ Options
   - Slide the full screen controls and the side panel in and out, off at first.
   - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
     It is the one set for Windows Explorer in Sounds and Audio Devices.
+  - Suggest searches while you type, on at first.
   - Skip sponsors automatically, off at first: the paid parts of a video are skipped, as
     reported by the users of SponsorBlock (https://sponsor.ajay.app). MPlayer, unlike mpv, can only
     start at certain points about 5 seconds apart, so the last seconds of a sponsor can

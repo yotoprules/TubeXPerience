@@ -52,7 +52,7 @@ enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS, IDC_DOWNLOAD };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
        WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED,
-       WM_SAVING_LINE, WM_SAVING_EXIT };
+       WM_SAVING_LINE, WM_SAVING_EXIT, WM_SUGGESTED };
 enum { TIMER_TICK = 1, TIMER_MOUSE, TIMER_REDRAW, TIMER_POLL, TIMER_SKIP, TIMER_COPIED };
 enum Job { JOB_NONE, JOB_SEARCH, JOB_LINKS, JOB_RENEW };   // the last gets a new link for the sound
 
@@ -1217,6 +1217,12 @@ static void OnSubscribed(Fetch* f);
 static void OnExtra(Fetch* f);
 static void DrawChannel(HDC dc, HDC mem, Video& v, const RECT& r);
 static bool g_channelOpen;             // the list is that of one channel
+static std::string FilterParams();       // see search.h for these
+static bool Filtered();
+static bool IsFilter(HWND h);
+static void ShowFilters();
+static void HideSuggestions();
+static std::string Percent(const std::string& s);
 static int g_homeTries;
 static void OpenCookies();               // see cookies.h for these
 static void OnWebsiteChecked(Fetch* f);
@@ -1233,6 +1239,11 @@ static int g_listSerial;               // grows with every new list, so late ans
 static FetchKind g_feed;               // the list that is being fetched, if any
 static Str g_searchText;
 static bool g_searched;                // the list was searched for, not opened with Home
+enum { FILTER_DATE, FILTER_LENGTH, FILTER_ORDER, FILTER_COUNT };
+struct Filters { int pick[FILTER_COUNT] = {}; };   // lines of FILTERS, see search.h
+static Filters g_filters;              // what the list was searched with
+static bool g_forVideos;               // it was searched for videos, not for channels
+static bool g_typing;                  // the text in the search box is newer than the last search
 static std::vector<std::string> g_more;     // YouTube's marks for what comes after this list
 static bool g_moreAsked, g_moreWeb;    // moreWeb: the mark is the website's, see find.h
 static Str g_listTotal;                // "240 videos", if YouTube said how long the whole list is
@@ -1293,6 +1304,7 @@ static void BeginList(FetchKind kind) {
     if (g_job != JOB_NONE) DropYtDlp();
     ClearVideos();
     CloseChannel();
+    ShowFilters();
     g_more.clear();
     g_moreAsked = g_moreWeb = false;
     g_feed = kind;
@@ -1353,36 +1365,42 @@ static void OpenHome() {
     OpenPage(0);
 }
 
+static void SearchAgain();
 static void Search() {
     Str q = WindowText(g_query);
     size_t a = q.find_first_not_of(L" \t"), b = q.find_last_not_of(L" \t");
     if (a == Str::npos) return;
     q = q.substr(a, b - a + 1);
     Str id = VideoIdFromLink(q);
+    HideSuggestions();
+    g_typing = false;
     if (!id.empty()) { Play(id, q); return; }
+    // They stay for another search from the results, where they are in view.
+    if (!g_searched || !g_forVideos) g_filters = Filters();
+    g_searchText = q;
+    SearchAgain();
+}
+
+// Searches for g_searchText with g_filters.
+static void SearchAgain() {
     NavSound();
     CancelSignIn();
     g_notice.clear();
-    g_searchText = q;
-    g_searched = true;
+    g_searched = g_forVideos = true;
     SetPage(-1);
-    std::string u = ToUtf8(q), e;
+    std::string u = ToUtf8(g_searchText), e;
     for (size_t i = 0; i < u.size(); i++) {
         if (u[i] == '"' || u[i] == '\\') e += '\\';
         e += (BYTE)u[i] < 32 ? ' ' : u[i];
     }
-    // params is YouTube's "videos only" filter, the one yt-dlp's own search uses.
-    AskList(FETCH_SEARCH, "\"query\":\"" + e + "\",\"params\":\"EgIQAfABAQ==\"");
+    AskList(FETCH_SEARCH, "\"query\":\"" + e + "\",\"params\":\"" + FilterParams() + "\"");
 }
 
 // The way without us talking to YouTube: slower, and without channel pictures.
 static void SearchWithYtDlp() {
     // Percent-encoded, so it survives whatever code page yt-dlp reads its input in.
-    static const wchar_t hex[] = L"0123456789ABCDEF";
-    std::string u = ToUtf8(g_searchText);
-    Str e;
-    for (size_t i = 0; i < u.size(); i++) { e += L'%'; e += hex[(BYTE)u[i] >> 4]; e += hex[u[i] & 15]; }
-    RunYtDlp(JOB_SEARCH, L"https://www.youtube.com/results?search_query=" + e + L"&sp=EgIQAfABAQ%3D%3D", L"Searching with yt-dlp");
+    RunYtDlp(JOB_SEARCH, L"https://www.youtube.com/results?search_query=" + FromUtf8(Percent(ToUtf8(g_searchText)) + "&sp=" + FilterParams()),
+             L"Searching with yt-dlp");
 }
 
 // XP's fonts have no emoji and no "fancy" letters, and would show boxes. The letters become plain ones.
@@ -1516,7 +1534,7 @@ static void OnFetched(Fetch* f) {
                 Num((int)f->body.size() / 1024) + L" KB" : L"Failed after " + Since(g_busySince) + L": " + error);
     if (g_videos.empty() && f->kind == FETCH_SEARCH && !f->ok) SearchWithYtDlp();
     else if (g_videos.empty()) {
-        Status(f->kind == FETCH_SEARCH ? Str(L"Nothing found.") :
+        Status(f->kind == FETCH_SEARCH ? Str(Filtered() ? L"Nothing found with these filters." : L"Nothing found.") :
                L"No recommendations" + (error.empty() ? Str() : L": " + error) + L". You can still search.");
     } else {
         Status(g_notice + (f->kind == FETCH_HOME ? Str(L"Recommended videos. ") : Str()) + Num((int)g_videos.size()) +
@@ -1896,8 +1914,9 @@ static void LayoutGrid() {
 static void ShowList() {
     g_scroll = g_selected = 0;
     LayoutGrid();
-    // Recommendations can arrive while something is being typed, which must not lose the keyboard.
-    if (!g_videos.empty() && !g_playerView && !g_signing && (g_searched || GetFocus() != g_query)) SetFocus(g_list);
+    // Lists can arrive while something is being typed, which must not lose the keyboard. Nor must a filter.
+    HWND f = GetFocus();
+    if (!g_videos.empty() && !g_playerView && !g_signing && (f == g_query ? g_searched && !g_typing : !IsFilter(f))) SetFocus(g_list);
 }
 
 static void Select(int i) {
@@ -2134,6 +2153,7 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 #include "icons.h"
 #include "pages.h"
+#include "search.h"
 #include "signin.h"
 #include "cookies.h"
 #include "subscriptions.h"
@@ -2424,7 +2444,7 @@ static void FinishYtDlp() {
     if (job == JOB_RENEW) { RenewSound(); return; }
     if (job == JOB_SEARCH) {
         WarmYtDlp(false);     // the next one loads while the user reads the results
-        if (g_videos.empty()) { Status(g_ytError.empty() ? L"Nothing found." : g_ytError); return; }
+        if (g_videos.empty()) { Status(!g_ytError.empty() ? g_ytError : Filtered() ? Str(L"Nothing found with these filters.") : Str(L"Nothing found.")); return; }
         Status(Num((int)g_videos.size()) + L" videos, found in " + took + L".");
         ShowList();
         return;
@@ -2512,6 +2532,7 @@ static void Layout() {
     MoveWindow(g_search, account - T(10) - T(92) - T(4) - T(74), S(8), T(74), S(24), TRUE);
     MoveWindow(g_find, account - T(10) - T(92), S(8), T(92), S(24), TRUE);
     int head = LayoutChannel(S(40), w) + LayoutPages(S(40));
+    head += LayoutFilters(S(40) + head, w, head);
     MoveWindow(g_account, account, S(4), T(160), S(32), TRUE);
     MoveWindow(g_signButton, w - T(172), S(8), T(78), S(24), TRUE);
     MoveWindow(g_options, w - T(88), S(8), T(80), S(24), TRUE);
@@ -2787,6 +2808,7 @@ static void CreateControls() {
     g_search = Child(L"BUTTON", L"Search", WS_TABSTOP | BS_DEFPUSHBUTTON, IDC_SEARCH);
     CreateFind();
     CreatePages();
+    CreateFilters();
     g_account = Child(L"TxpAccount", L"", 0, IDC_ACCOUNT);
     g_signButton = Child(L"BUTTON", L"Sign in", WS_TABSTOP, IDC_SIGNIN);
     g_options = Child(L"BUTTON", L"Options", WS_TABSTOP, IDC_OPTIONS);
@@ -2826,9 +2848,11 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_SIZE:
         if (wp != SIZE_MINIMIZED) Layout();
+        HideSuggestions();
         if (g_ringShown) RingTick();
         return 0;
     case WM_MOVE:
+        HideSuggestions();
         if (g_ringShown) RingTick();
         return 0;
     case 0x02E0:                       // WM_DPICHANGED, from Windows 10 on
@@ -2844,6 +2868,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_COMMAND:
+        if (lp && SearchCommand(LOWORD(wp), HIWORD(wp))) return 0;
         if (HIWORD(wp) == BN_CLICKED && SideCommand(LOWORD(wp))) return 0;
         if (HIWORD(wp) == BN_CLICKED && FindCommand(LOWORD(wp))) return 0;
         if (HIWORD(wp) == BN_CLICKED && PageCommand(LOWORD(wp))) return 0;
@@ -2889,6 +2914,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == TIMER_POLL) { Poll(); return 0; }
+        if (SearchTimer(wp)) return 0;
         if (wp == TIMER_SKIP) { SkipTimer(); return 0; }
         if (wp == TIMER_MOUSE) { CheckMouse(); AskTime(); RingTick(); return 0; }
         if (g_signing) TickCode();
@@ -2905,6 +2931,9 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_FETCHED:
         OnFetched((Fetch*)lp);
+        return 0;
+    case WM_SUGGESTED:
+        OnSuggested((Suggested*)lp);
         return 0;
     case WM_RELAY_LOG:
         Log(FromUtf8(*(std::string*)lp));
@@ -2960,6 +2989,8 @@ static bool HandleKey(const MSG& msg) {
     if (msg.message != WM_KEYDOWN) return false;
     HWND f = GetFocus();
     if (!g_playerView) {
+        if (FilterOpen()) return false;
+        if (SearchKey(msg.wParam, f)) return true;
         if (msg.wParam == VK_ESCAPE && g_signing) { CancelSignIn(); return true; }
         if (FindKey(msg.wParam, f)) return true;
         if (msg.wParam == VK_ESCAPE && g_feed != FETCH_NONE) { CancelFeed(); Status(L"Cancelled"); return true; }
@@ -3100,6 +3131,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     wc.style = 0;
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     RegisterClassW(&wc);
+    RegisterSuggest();
     wc.lpfnWndProc = MainProc;
     wc.lpszClassName = L"TubeXPerience";
     wc.style = 0;
