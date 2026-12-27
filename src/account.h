@@ -41,7 +41,7 @@ void TokenDrop();                  // YouTube did not accept it
 Request ChannelsRequest(bool second);
 std::vector<Channel> ReadChannels(const std::string& json);
 // A page of the TV app. browse: its name. more: YouTube's mark for the next part of the list, empty for the start.
-Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second);
+Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second, bool simple = false);
 // Something about one video. Also works without a sign-in, for whatever does not need one.
 Request VideoRequest(const std::string& path, const std::string& country, const std::string& what,
                      const std::string& mask, bool second, bool account = true);     // account: say who is asking
@@ -57,7 +57,7 @@ Request WebsiteRequest(const std::string& path);       // a public file, without
 #define TILES "tileRenderer(style,header.tileHeaderRenderer.thumbnailOverlays(thumbnailOverlayTimeStatusRenderer(text,style),"  \
     "thumbnailOverlayResumePlaybackRenderer.percentDurationWatched)," \
     "metadata.tileMetadataRenderer(title,lines.lineRenderer.items.lineItemRenderer.text)," \
-    "onSelectCommand.watchEndpoint(videoId,startTimeSeconds),menu." TILE_MENU ",onLongPressCommand.showMenuCommand.menu." TILE_MENU ")"
+    "onSelectCommand.watchEndpoint(videoId,startTimeSeconds,playlistId),menu." TILE_MENU ",onLongPressCommand.showMenuCommand.menu." TILE_MENU ")"
 #define SHELVES "(continuations,contents.shelfRenderer.content.horizontalListRenderer(continuations,items." TILES "))"
 
 #define SURFACE "tvSurfaceContentRenderer.content"
@@ -73,14 +73,17 @@ Request WebsiteRequest(const std::string& path);       // a public file, without
     "tabs.tabRenderer.content." SURFACE "(sectionListRenderer" TITLED ",gridRenderer" GRID ")," \
     SURFACE "(sectionListRenderer" TITLED ",gridRenderer" GRID "))"
 #define SUBSCRIPTIONS_MORE_MASK "continuationContents(sectionListContinuation" TITLED ",gridContinuation" GRID ")"
-// The watch history. SmartTube looks for it in a grid as well as in rows, so both are asked for.
-#define HISTORY_LIST "(gridRenderer" GRID ",sectionListRenderer(continuations,contents(gridRenderer" GRID \
-    ",shelfRenderer.content(gridRenderer" GRID ",horizontalListRenderer" GRID "))))"
+// The watch history. It comes as a grid or in rows, see watched.h.
+#define GO_ON "continuationItemRenderer.continuationEndpoint.continuationCommand.token"
+#define HISTORY_LINE "(continuations,items." TILES ")"
+#define HISTORY_GRID "(continuations,items(" TILES "," GO_ON "))"
+#define HISTORY_ROWS "(continuations,contents(" GO_ON ",gridRenderer" HISTORY_GRID ",shelfRenderer(endpoint.browseEndpoint.browseId," \
+    "content(gridRenderer" HISTORY_GRID ",horizontalListRenderer" HISTORY_LINE "))))"
+#define HISTORY_LIST "(gridRenderer" HISTORY_GRID ",sectionListRenderer" HISTORY_ROWS ")"
 #define HISTORY_MASK "contents.tvBrowseRenderer.content(" SURFACE HISTORY_LIST \
     ",tvSecondaryNavRenderer.sections.tvSecondaryNavSectionRenderer.tabs.tabRenderer.content." SURFACE HISTORY_LIST ")"
-#define HISTORY_MORE_MASK "continuationContents(gridContinuation" GRID ",horizontalListContinuation" GRID \
-    ",sectionListContinuation(continuations,contents(gridRenderer" GRID ",shelfRenderer.content(gridRenderer" GRID \
-    ",horizontalListRenderer" GRID "))))"
+#define HISTORY_MORE_MASK "continuationContents(gridContinuation" HISTORY_GRID ",horizontalListContinuation" HISTORY_LINE \
+    ",sectionListContinuation" HISTORY_ROWS ")"
 
 // The kinds of parts in an answer, for the log. Has no names, titles or keys in it.
 std::string JsonShape(const std::string& json);

@@ -10,6 +10,8 @@ static void ReadHome(const std::string& json, bool start);
 static void ReadSubscriptions(const std::string& json, bool start);
 static void ReadPlaylistVideos(const std::string& json, bool start);     // see lists.h
 static void ReadPlaylistTiles(const std::string& json, bool start);
+static void ReadHistory(const std::string& json, bool start);           // see watched.h
+static bool HistoryAgain(Fetch* f);
 static void PageEnded(size_t before);   // nothing further comes. before: how many videos there were before the last part
 
 enum PageId { PAGE_NONE = -1, PAGE_RECOMMENDED, PAGE_SUBSCRIPTIONS, PAGE_LATER, PAGE_PLAYLISTS, PAGE_HISTORY, PAGE_COUNT };
@@ -31,7 +33,7 @@ static const Page PAGES[PAGE_COUNT] = {
     { L"Playlists", "FEplaylist_aggregation", PLAYLISTS_MASK, LIST_MORE_MASK, L"Getting your playlists", L"Your playlists. ",
       L"You have no playlists.", ReadPlaylistTiles },
     { L"History", "FEhistory", HISTORY_MASK, HISTORY_MORE_MASK, L"Getting your watch history", L"Your watch history. ",
-      L"Your watch history is empty. YouTube may have it paused for your account.", ReadHome },      // newest first, as YouTube sends it
+      L"Your watch history is empty. YouTube may have it paused for your account.", ReadHistory },
 };
 
 static const Px PAGE_ROW = { 28 };

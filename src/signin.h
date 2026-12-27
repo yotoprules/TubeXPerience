@@ -25,9 +25,10 @@ static void AskAccount(FetchKind kind, const Request& r) {
     Ask(f, true);
 }
 
-static void AskTvList(FetchKind kind, const std::string& more, bool second) {
+// simple: as a TV that says nothing about its abilities. Only the watch history needs that, see watched.h.
+static void AskTvList(FetchKind kind, const std::string& more, bool second, bool simple = false) {
     const Page& p = PageNow();
-    Request r = TvPageRequest(Country(), p.browse, more.empty() ? p.mask : p.more, more, second);
+    Request r = TvPageRequest(Country(), p.browse, more.empty() ? p.mask : p.more, more, second, simple);
     Fetch* f = new Fetch;
     f->kind = kind;
     f->list = g_listSerial;
@@ -391,9 +392,7 @@ static void ReadMarks(const std::string& json, bool start) {
     if (!mark.empty()) g_more.insert(g_more.begin(), mark);
     if (!start) return;
     for (const char* r = JsonFirst(JsonGet(rows, "contents")); r; r = JsonNext(r)) {
-        const char* shelf = JsonGet(JsonGet(r, "shelfRenderer"), "content");
-        const char* row = JsonGet(shelf, "horizontalListRenderer");
-        if (!row) row = JsonGet(shelf ? shelf : r, "gridRenderer");
+        const char* row = JsonGet(JsonGet(JsonGet(r, "shelfRenderer"), "content"), "horizontalListRenderer");
         if (!row) continue;
         mark = NextMark(row);
         if (!mark.empty()) g_more.push_back(mark);
@@ -407,6 +406,7 @@ static void ReadHome(const std::string& json, bool start) {
 }
 
 static void OnTvHome(Fetch* f) {
+    if (HistoryAgain(f)) return;
     if (f->ok) PageNow().read(f->body, true);
     if (g_videos.empty() && g_homeTries++ == 0) {
         Log(L"No videos from the first server: " + FromUtf8(f->ok ? JsonShape(f->body) : f->error));
@@ -437,7 +437,8 @@ static void OnMore(Fetch* f) {
     else { Log(L"No further videos: " + FromUtf8(f->error)); if (f->status == 401) TokenDrop(); g_more.clear(); }
     static int empty;                  // YouTube could go on sending parts without videos
     if (g_videos.size() > before) empty = 0;
-    else if (++empty >= 5) { empty = 0; g_more.clear(); }
+    else if (++empty >= (PageNow().read == ReadHistory ? 40 : 5)) {      // a history can have many Shorts in a row
+        empty = 0; g_more.clear(); }
     if (g_more.empty()) PageEnded(before);
     Log(Num((int)(g_videos.size() - before)) + L" more videos");
     g_moreAsked = false;

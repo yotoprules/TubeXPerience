@@ -237,8 +237,10 @@ std::vector<Channel> ReadChannels(const std::string& json) {
     return all;
 }
 
-Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second) {
+Request TvPageRequest(const std::string& country, const std::string& browse, const std::string& mask, const std::string& more, bool second, bool simple) {
     Request r = TvRequest("browse", country, more.empty() ? "\"browseId\":" + Quoted(browse) : "\"continuation\":" + Quoted(more), true, second);
+    size_t from = r.json.find("\"tvAppInfo\""), to = r.json.find("\"hl\"");
+    if (simple && from < to) r.json.erase(from, to - from);
     if (!second) r.headers += "X-Goog-FieldMask: " + mask + "\r\n";
     return r;
 }

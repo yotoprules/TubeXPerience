@@ -2143,6 +2143,7 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 #include "menu.h"
 #include "find.h"
 #include "lists.h"
+#include "watched.h"
 #include "updates.h"
 
 // ---------------------------------------------------------------- yt-dlp's answers
