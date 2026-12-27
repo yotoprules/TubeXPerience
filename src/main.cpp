@@ -826,7 +826,10 @@ static void StartPlayer(int from) {
         if (picky != Str::npos) options.erase(picky, 30);
         options += L" -demuxer lavf";
     }
-    Str cmd = Quote(exe) + L" " + options +
+    // The Intel 845G does not take the picture as it comes, and to convert it in the best way costs a Pentium 4 a third
+    // of all its work. The quick way looks the same, but is worse at making a picture smaller.
+    Str quick = g_shrink && st.width > 1280 ? Str() : Str(L" -sws 0");
+    Str cmd = Quote(exe) + quick + L" " + options +
         L" -slave -quiet -osdlevel 0 -softvol -volume " + Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)) +
         L" -wid " + Num((int)(INT_PTR)g_video);
     if (!g_opusPlayer.empty()) cmd += L" -audio-demuxer lavf";

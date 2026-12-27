@@ -43,6 +43,24 @@ static bool Keep(void* context, int, size_t, const char* data, size_t size) {
     return true;
 }
 
+// To fetch and decrypt a piece of video at full speed takes a Pentium 4 a few tenths of a second. MPlayer then has too
+// little of the processor, leaves out pictures and falls behind, with every piece. So a piece that is not needed yet
+// is spread over a longer time there. at: the part of it that is there. A slow connection is not slowed down further.
+// Returns for how long it has waited.
+static int Spread(DWORD since, double at, int ms) {
+    static int processors;
+    if (!processors) {
+        SYSTEM_INFO si;
+        GetSystemInfo(&si);
+        processors = si.dwNumberOfProcessors;
+    }
+    int early = (int)(at * ms) - (int)(GetTickCount() - since);
+    if (processors > 2 || early < 10) return 0;
+    if (early > 200) early = 200;
+    Sleep(early);
+    return early;
+}
+
 static Net* TakeNet() {
     Net* n = NULL;
     EnterCriticalSection(&g_lock);
@@ -164,7 +182,7 @@ static void Refuse(SOCKET s) {
 
 // ---------------------------------------------------------------- video
 
-enum { AHEAD = 2, FETCHERS = 2, FILM_PART = 10 << 20, LIVE_BEHIND = 3, LIVE_PATIENCE_MS = 20000 };
+enum { AHEAD = 2, FETCHERS = 2, SPREAD_MS = 2000, FILM_PART = 10 << 20, LIVE_BEHIND = 3, LIVE_PATIENCE_MS = 20000 };
 
 struct Part { int index; size_t length /* 0: unknown */; std::string data; bool busy, done, failed; };   // about 5 seconds of video
 static int g_videoTurn;                        // grows with every new video
@@ -206,7 +224,7 @@ static void DropPieces(bool all) {
     }
 }
 
-struct Filling { Part* piece; int turn; size_t have, skip; };
+struct Filling { Part* piece; int turn; size_t have, skip; DWORD since; int waited; };
 
 static bool Fill(void* context, int status, size_t length, const char* data, size_t size) {
     Filling* f = (Filling*)context;
@@ -217,12 +235,16 @@ static bool Fill(void* context, int status, size_t length, const char* data, siz
         size -= n;
     }
     EnterCriticalSection(&g_lock);
-    bool go = f->turn == g_videoTurn && Useful(f->piece->index);
+    bool go = f->turn == g_videoTurn && Useful(f->piece->index), ahead = f->piece->index > g_want && !Waiting(f->piece->index);
+    double at = 0;
     if (go) {
         f->piece->length = !length ? 0 : status == 206 ? f->have + length : length;
+        if (f->piece->length < 16 << 20) f->piece->data.reserve(f->piece->length);
         f->piece->data.append(data, size);
+        at = (double)f->piece->data.size() / (f->piece->length ? f->piece->length : 1 << 20);
     }
     LeaveCriticalSection(&g_lock);
+    if (go && ahead) f->waited += Spread(f->since, at < 1 ? at : 1, SPREAD_MS);
     return go;
 }
 
@@ -237,7 +259,7 @@ static DWORD WINAPI FetchThread(void*) {
             for (int i = g_want; i <= g_want + AHEAD && index < 0; i++)
                 if (i < (int)g_pieces.size() && !Held(i)) index = i;
             std::string url;
-            Filling f = { NULL, turn, 0, 0 };
+            Filling f = { NULL, turn, 0, 0, 0, 0 };
             if (index >= 0 && index < (int)g_pieces.size()) {
                 DropPieces(false);
                 url = g_pieces[index];
@@ -252,7 +274,7 @@ static DWORD WINAPI FetchThread(void*) {
             if (!f.piece) break;
             if (!n) n = NetOpen();
 
-            DWORD since = GetTickCount();
+            DWORD since = f.since = GetTickCount();
             bool ok = false;
             int status = 0;
             for (int tries = 0; n && !ok && tries < 5; tries++) {
@@ -276,7 +298,7 @@ static DWORD WINAPI FetchThread(void*) {
                 delete f.piece;
             }
             LeaveCriticalSection(&g_lock);
-            DWORD ms = GetTickCount() - since;
+            DWORD ms = GetTickCount() - since - f.waited;
             if (current && useful && (!ok || ms > 1500))
                 Note("Video piece " + Number(index) + (ok ? " was slow: " : " failed (" + Number(status) + ") after ") +
                      Number(ms) + " ms, " + Number(kb) + " KB");
@@ -878,6 +900,15 @@ static int FirstListPiece(Net* n, int turn, const std::string& video, const std:
     return first;
 }
 
+struct LivePiece { std::string data; DWORD since; int ms; };
+
+static bool KeepLive(void* context, int status, size_t length, const char* data, size_t size) {
+    LivePiece* p = (LivePiece*)context;
+    if (!Keep(&p->data, status, length, data, size)) return false;
+    if (p->ms && length) Spread(p->since, (double)p->data.size() / length, p->ms);
+    return true;
+}
+
 // Hands on the pieces that a live playlist gets as one endless stream, and asks for the list again and again.
 static void ServeLiveList(SOCKET s, int turn, bool sound) {
     EnterCriticalSection(&g_lock);
@@ -902,15 +933,16 @@ static void ServeLiveList(SOCKET s, int turn, bool sound) {
         if (at >= end) { over = list.over; if (!over) Sleep(1000); continue; }
         gap = at < list.first;
         for (; !gap && at < end && CurrentVideo(turn); at++) {
-            std::string piece;
+            // Not the first ones, and not if there are more to catch up with.
+            LivePiece piece = { std::string(), GetTickCount(), begun && at == end - 1 ? list.seconds * 400 : 0 };
             bool ok = false;
             for (int i = 0; i < 5 && !ok && CurrentVideo(turn); i++) {
                 if (i) Sleep(300 * i);
-                piece.clear();
-                ok = Get(n, list.pieces[at - list.first], "", Keep, &piece, &status);
+                piece.data.clear();
+                ok = Get(n, list.pieces[at - list.first], "", KeepLive, &piece, &status);
             }
             if (!ok) { gap = true; break; }
-            if ((!begun && !SendAll(s, head, sizeof head - 1)) || !SendAll(s, piece.data(), piece.size())) { ReturnNet(n); return; }
+            if ((!begun && !SendAll(s, head, sizeof head - 1)) || !SendAll(s, piece.data.data(), piece.data.size())) { ReturnNet(n); return; }
             begun = true;
             since = GetTickCount();
         }
