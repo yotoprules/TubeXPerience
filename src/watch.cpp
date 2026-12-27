@@ -48,6 +48,17 @@ VideoAsk SimilarAsk(const std::string& more) {
     return a;
 }
 
+VideoAsk EndAsk(const std::string& video) {
+    VideoAsk a;
+    a.path = "next";
+    a.what = "\"videoId\":" + Quoted(video);
+    a.mask = "playerOverlays.playerOverlayRenderer.endScreen.watchNextEndScreenRenderer.results.endScreenVideoRenderer("
+        "videoId,title(simpleText,runs.text),shortBylineText.runs(text,navigationEndpoint.browseEndpoint.browseId),"
+        "lengthText(simpleText,runs.text),shortViewCountText(simpleText,runs.text),publishedTimeText(simpleText,runs.text))";
+    a.web = a.embed = true;
+    return a;
+}
+
 VideoAsk CommentsAsk(const std::string& mark) {
     VideoAsk a;
     a.path = "next";

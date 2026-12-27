@@ -167,8 +167,8 @@ Request WebRequest(const VideoAsk& ask, const std::string& country, bool second)
     Request r;
     r.host = second ? "www.youtube.com" : "youtubei.googleapis.com";
     r.path = "/youtubei/v1/" + ask.path + "?prettyPrint=false";
-    r.json = "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20260708.00.00\",\"hl\":\"en\",\"gl\":\"" +
-             country + "\"}}," + ask.what + "}";
+    r.json = "{\"context\":{\"client\":{\"clientName\":\"" + std::string(ask.embed ? "WEB_EMBEDDED_PLAYER" : "WEB") +
+             "\",\"clientVersion\":\"2.20260708.00.00\",\"hl\":\"en\",\"gl\":\"" + country + "\"}}," + ask.what + "}";
     if (!second) r.headers = "X-Goog-FieldMask: " + ask.mask + "\r\n";
     return r;
 }

@@ -21,14 +21,14 @@ $T-gcc "$JS"/*.o -o "$OBJ/qjs.exe" -municode -static -s -Wl,--gc-sections -Wl,--
   -Wl,--major-os-version,5,--minor-os-version,1 -Wl,--major-subsystem-version,5,--minor-subsystem-version,1)
 rm -rf "$JS"
 # FFmpeg 6.1.1 and LAME 3.100, only the files that are needed and unchanged, become another one, which makes one file
-# out of a downloaded picture and sound. ffmpeg/files.txt names those that are compiled, and ffmpeg/config.h says how
+# out of a downloaded picture and sound. ffmpeg/files.list names those that are compiled, and ffmpeg/config.h says how
 # FFmpeg's configure was called.
 AV=$(mktemp -d)
 xargs -P 4 -I{} sh -c '
   "$0" -std=c11 -O2 -fomit-frame-pointer -fno-math-errno -fno-signed-zeros -fno-tree-vectorize -march=pentium4 -mtune=pentium4 \
     -ffunction-sections -w -Iffmpeg -DHAVE_AV_CONFIG_H -D_ISOC99_SOURCE -D_FILE_OFFSET_BITS=64 -DWIN32_LEAN_AND_MEAN -U__STRICT_ANSI__ \
     -D__USE_MINGW_ANSI_STDIO=1 -D__printf__=__gnu_printf__ -D_POSIX_C_SOURCE=200112 -D_XOPEN_SOURCE=600 -DWC_ERR_INVALID_CHARS=0 -DWINVER=0x0501 -D_WIN32_WINNT=0x0501 \
-    -c ffmpeg/{} -o "'"$AV"'/$(echo {} | tr / - | sed "s/c$/o/")"' $T-gcc < ffmpeg/files.txt
+    -c ffmpeg/{} -o "'"$AV"'/$(echo {} | tr / - | sed "s/c$/o/")"' $T-gcc < ffmpeg/files.list
 ls lame/*.c | xargs -P 4 -I{} sh -c '
   "$0" -O2 "$@" -w -DHAVE_CONFIG_H -Ilame -c {} -o "'"$AV"'/lame-$(basename {} .c).o"' $T-gcc $FLAGS
 $T-gcc -O2 $FLAGS -Wall -Wextra -Iffmpeg -c join.c -o "$AV/join.o"

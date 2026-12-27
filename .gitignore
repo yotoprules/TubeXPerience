@@ -9,5 +9,6 @@ logs/
 account.dat
 qjs.exe
 join.exe
+qjs-*.cache
 channel-pictures.txt
 yt-dlp_x86_winXP/

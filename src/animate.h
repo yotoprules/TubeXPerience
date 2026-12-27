@@ -40,28 +40,47 @@ static bool ErasePanelGap(HDC dc) {
 
 static void StopSlides() { g_barSlide.on = g_panelSlide.on = g_sideLeaving = false; }
 
-// Says in the log how well scrolling goes on this PC, now and then.
-static void LogSteps(LONGLONG took) {
-    static int steps, all, longest;
-    static DWORD said;
-    steps++;
-    all += (int)took;
-    if (took > longest) longest = (int)took;
-    if (g_glide.on || g_sideGlide.on || steps < 20 || (said && GetTickCount() - said < 60000)) return;
-    wchar_t s[160];
-    wsprintfW(s, L"Smooth scrolling: %d steps, %d.%d ms for one, at most %d ms, %d ms apart", steps,
-              all / steps / 1000, all / steps / 100 % 10, longest / 1000, g_stepGap / 1000);
+// Says in the log how well scrolling goes on this PC, now and then, for the videos and for the side panel.
+static void LogSteps(bool side, LONGLONG start) {
+    static struct { int steps, all, longest, late, gap; DWORD said; LONGLONG last; } logs[2];
+    static bool was;
+    auto& l = logs[side];
+    int took = (int)(Micros() - start);
+    if (side != was || !l.steps) {       // what was spent on the other list does not count
+        l.steps = l.all = l.longest = l.late = l.gap = 0;
+        ZeroMemory(&g_spent, sizeof g_spent);
+        was = side;
+    }
+    int gap = l.last ? (int)(start - l.last) : 0;
+    l.last = g_glide.on || g_sideGlide.on ? start : 0;
+    l.steps++;
+    l.all += took;
+    if (took > l.longest) l.longest = took;
+    if (gap > 30000) l.late++;
+    if (gap > l.gap) l.gap = gap;
+    if (l.last || l.steps < 20 || (l.said && GetTickCount() - l.said < 30000)) return;
+    int n = l.steps;
+    wchar_t s[300];
+    wsprintfW(s, L"Smooth scrolling, %s: %d steps, %d us for one (scroll bar %d, move %d, draw %d, copy %d), at most %d ms. "
+              L"%d came late, at most %d ms apart. %d pictures unpacked, %d us for one", side ? L"side panel" : L"videos", n, l.all / n,
+              g_spent.bar / n, g_spent.move / n, g_spent.draw / n, g_spent.copy / n, l.longest / 1000, l.late, l.gap / 1000,
+              g_spent.unpacked, g_spent.unpacked ? g_spent.unpack / g_spent.unpacked : 0);
     Log(s);
-    said = GetTickCount();
-    steps = all = longest = 0;
+    l.said = GetTickCount();
+    l.steps = 0;
 }
 
 static void OnFrame() {
     LONGLONG start = Micros();
-    bool scrolls = g_glide.on || g_sideGlide.on;
+    bool videos = g_glide.on, side = g_sideGlide.on;
+    // XP lets a thread run for up to a tenth of a second before one of the same rank gets its turn, and those
+    // that fetch the pictures have a lot to decrypt. Not next to a video, where the player needs its turn too.
+    static bool first;
+    if (videos && !first) first = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     GlideStep(&g_glide);
     GlideStep(&g_sideGlide);
-    if (scrolls) LogSteps(Micros() - start);
+    if (videos || side) LogSteps(!videos, start);
+    if (first && !g_glide.on) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL); first = false; }
     if (g_barSlide.on) {
         SlideStep(&g_barSlide);
         if (!g_barSlide.on && !g_barShown) ShowWindow(g_bar, SW_HIDE);

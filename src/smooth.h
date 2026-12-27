@@ -93,6 +93,9 @@ struct Glide {
 // Where the list is, or will be in a moment.
 static int GlideEnd(const Glide& g) { return g.on && *g.pos == g.at ? g.to : *g.pos; }
 
+// For the log: where the time of the steps goes, in microseconds, and how often a picture was unpacked.
+static struct { int bar, move, draw, copy, unpack, unpacked; } g_spent;
+
 // Drawing the scroll bar can take longer than all the rest. On the way it is then only drawn now and then.
 static void SetBar(Glide* g, HWND h, const SCROLLINFO& si) {
     static LONGLONG drawn, cost;       // when, and how long it took
@@ -104,6 +107,7 @@ static void SetBar(Glide* g, HWND h, const SCROLLINFO& si) {
     SetBar(h, &si);
     drawn = Micros();
     cost = drawn - start;
+    g_spent.bar += (int)cost;
     g->bar = si.nPos;
 }
 
@@ -133,12 +137,36 @@ static HBITMAP MemoryPicture(HDC dc, int w, int h) {
     return CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
 }
 
+// Like DrawAgain, for a small part that draw can already draw as it is now. What was drawn ahead stays, with
+// this part of it corrected.
+static void RedrawPart(Glide* g, HWND h, const RECT& r, HBRUSH page, void (*draw)(HDC, HDC, const RECT&)) {
+    RECT s = { g->left, g->top - *g->pos, g->left + g->stripW, g->bottom - *g->pos }, x;
+    if (g->strip && IntersectRect(&x, &r, &s)) {
+        HDC back = CreateCompatibleDC(NULL), mem = CreateCompatibleDC(NULL);
+        int state = SaveDC(back);
+        SelectObject(back, g->strip);
+        SetWindowOrgEx(back, s.left, s.top, NULL);
+        IntersectClipRect(back, x.left, x.top, x.right, x.bottom);
+        FillRect(back, &x, page);
+        SetBkMode(back, TRANSPARENT);
+        draw(back, mem, x);
+        RestoreDC(back, state);
+        DeleteDC(mem);
+        DeleteDC(back);
+    }
+    InvalidateRect(h, &r, FALSE);
+}
+
 // WM_PAINT of a list. draw gets a rectangle of the window, which can go on above or below what is visible.
-static void PaintList(HWND h, Glide* g, HBRUSH page, void (*draw)(HDC, HDC, const RECT&)) {
+static void PaintList(HWND h, Glide* list, HBRUSH page, void (*draw)(HDC, HDC, const RECT&)) {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(h, &ps);
     RECT c = ps.rcPaint, rc;
     GetClientRect(h, &rc);
+    // A single picture must not take the place of what was drawn ahead over the whole width.
+    Glide small = *list, *g = list;
+    if (c.left || c.right != rc.right) { g = &small; g->strip = NULL; g->on = false; }
+    LONGLONG start = Micros(), drawn = start;
     int w = c.right - c.left, pos = *g->pos, top = c.top + pos, bottom = c.bottom + pos;
     if (w > 0 && bottom > top) {
         HDC back = CreateCompatibleDC(dc);
@@ -166,12 +194,15 @@ static void PaintList(HWND h, Glide* g, HBRUSH page, void (*draw)(HDC, HDC, cons
             DeleteDC(mem);
             SetWindowOrgEx(back, 0, 0, NULL);
         } else SelectObject(back, g->strip);
+        drawn = Micros();
         BitBlt(dc, c.left, c.top, w, bottom - top, back, 0, top - g->top, SRCCOPY);
         RestoreDC(back, state);
         DeleteDC(back);
     }
     if (!g->on) DropStrip(g);
     EndPaint(h, &ps);
+    g_spent.draw += (int)(drawn - start);
+    g_spent.copy += (int)(Micros() - drawn);
 }
 
 // How hard the target pulls: a larger number is quicker. A PC that only manages a few steps cannot show the
