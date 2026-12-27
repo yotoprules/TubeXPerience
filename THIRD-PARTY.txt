@@ -57,6 +57,25 @@ QuickJS 2026-06-04, in src/quickjs, from version 0.18, as qjs.exe inside TubeXPe
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
   THE SOFTWARE.
 
+FFmpeg 6.1.1, in src/ffmpeg, from version 0.18, as part of join.exe inside TubeXPerience.exe
+  https://ffmpeg.org
+  Only the files that are needed, unchanged. config.h, config_components.h, libavutil/avconfig.h
+  and the files ending in _list.c were made by its configure; config.h says
+  how it was called. HAVE_BCRYPT was set to 0 there by hand, because Windows XP does not have that.
+  src/join.c, which uses it, is part of TubeXPerience.
+
+  Copyright (c) 2000-2023 the FFmpeg developers. The files name their authors.
+  GNU Lesser General Public License 2.1 or later. The text is in src/ffmpeg/LICENSE.
+
+LAME 3.100, in src/lame, from version 0.18, as part of join.exe inside TubeXPerience.exe
+  https://lame.sourceforge.io
+  Only the encoder, unchanged, without its assembler code. config.h was written for TubeXPerience.
+
+  Copyright (c) 1999-2011 The LAME Project. The files name their authors.
+  GNU Library General Public License 2 or later. The text is in src/lame/LICENSE.
+
+  Both can be replaced by changed versions: src/build.sh makes join.exe from these folders.
+
 NSIS 3, in the installer and uninstaller only, not in TubeXPerience.exe
   Copyright (C) 1999-2023 Contributors
   https://nsis.sourceforge.io

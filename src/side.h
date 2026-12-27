@@ -1377,6 +1377,7 @@ static void CreateSide() {
     g_dislike = Child(L"BUTTON", L"Dislike", push, IDC_DISLIKE);
     g_similarButton = Child(L"BUTTON", L"Similar videos", push, IDC_SIMILAR);
     g_commentsButton = Child(L"BUTTON", L"Comments", push, IDC_COMMENTS);
+    g_downloadButton = Child(L"BUTTON", L"Download", WS_TABSTOP, IDC_DOWNLOAD);
     g_infoButton = Child(L"BUTTON", L"Info", push, IDC_ABOUT);
     g_side = Child(L"TxpSide", L"", WS_CLIPCHILDREN, 0, WS_EX_CONTROLPARENT);
     g_sideTitle = SideChild(L"STATIC", L"", WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_NOPREFIX, 0);

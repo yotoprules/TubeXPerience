@@ -21,6 +21,9 @@ static const Choice SOUNDS[] = {
 static const Choice THEMES[] = {
     { L"auto", L"As in Windows" }, { L"light", L"Light" }, { L"dark", L"Dark" }, { NULL, NULL } };
 
+// Stands for a folder, which is typed in or picked.
+static const Choice FOLDER[] = { { NULL, NULL } };
+
 // No key: the title of a group. No section: a line of text.
 static const Option OPTIONS[] = {
     { NULL, NULL, NULL, L"Video and sound", NULL },
@@ -35,6 +38,8 @@ static const Option OPTIONS[] = {
     { NULL, NULL, NULL, L"History", NULL },
     { L"History", L"Resume", L"1", L"Continue long videos where I stopped", NULL },
     { L"History", L"YouTubeHistory", L"1", L"Add videos I play to my YouTube history, when signed in", NULL },
+    { NULL, NULL, NULL, L"Downloads", NULL },
+    { L"Downloads", L"Folder", L"", L"Save in:", FOLDER },
     { NULL, NULL, NULL, L"Window", NULL },
     { L"Window", L"Theme", L"auto", L"Colors:", THEMES },
     { L"Window", L"SmoothScrolling", L"0", L"Smooth scrolling", NULL },
@@ -48,7 +53,7 @@ static const Option OPTIONS[] = {
     { L"Updates", L"CheckYtDlp", L"1", L"Look for a new yt-dlp once a day, and ask first", NULL },
     { L"Updates", L"CheckSelf", L"1", L"Look for a new TubeXPerience once a day, and ask first", NULL },
 };
-enum { OPTION_COUNT = sizeof OPTIONS / sizeof *OPTIONS, IDC_OPTION = 1000, IDC_CHECKNOW = 990 };
+enum { OPTION_COUNT = sizeof OPTIONS / sizeof *OPTIONS, IDC_OPTION = 1000, IDC_CHECKNOW = 990, IDC_BROWSE };
 
 static HWND g_options;                 // the button
 
@@ -58,6 +63,59 @@ static bool OptionOn(const wchar_t* key) {
     for (int i = 0; i < OPTION_COUNT; i++)
         if (OPTIONS[i].section && !lstrcmpW(OPTIONS[i].key, key)) return OptionValue(OPTIONS[i]) != L"0";
     return false;
+}
+
+// ---------------------------------------------------------------- the folder for downloads
+
+// The one from the options, or Windows' own for videos.
+static Str DownloadFolder() {
+    Str p = Ini(L"Downloads", L"Folder", L"");
+    if (!p.empty()) return p;
+    wchar_t b[MAX_PATH] = L"";
+    if (SHGetFolderPathW(NULL, CSIDL_MYVIDEO, NULL, 0, b) != S_OK && SHGetFolderPathW(NULL, CSIDL_PERSONAL, NULL, 0, b) != S_OK) return g_dir + L"downloads";
+    return b;
+}
+
+// What was typed in, without what Windows does not want around it.
+static Str CleanFolder(Str p) {
+    size_t a = p.find_first_not_of(L" \t\""), b = p.find_last_not_of(L" \t\"");
+    p = a == Str::npos ? Str() : p.substr(a, b - a + 1);
+    for (size_t i = 0; i < p.size(); i++) if (p[i] == L'/') p[i] = L'\\';
+    while (p.size() > 3 && p[p.size() - 1] == L'\\') p.resize(p.size() - 1);
+    return p;
+}
+
+// False if it cannot be kept. The file is not in Unicode, so it may not hold letters of other languages.
+static bool SaveFolder(const Str& p) {
+    if (p == DownloadFolder()) return true;
+    if (WritePrivateProfileStringW(L"Downloads", L"Folder", p.c_str(), g_ini.c_str()) && Ini(L"Downloads", L"Folder", L"") == p) return true;
+    WritePrivateProfileStringW(L"Downloads", L"Folder", NULL, g_ini.c_str());
+    return false;
+}
+
+static int CALLBACK BrowseStart(HWND h, UINT m, LPARAM, LPARAM path) {
+    if (m == BFFM_INITIALIZED) SendMessageW(h, BFFM_SETSELECTIONW, TRUE, path);
+    return 0;
+}
+
+// Lets the user pick a folder for the text box with this id.
+static void BrowseFolder(HWND d, int id) {
+    Str now = CleanFolder(WindowText(GetDlgItem(d, id)));
+    BROWSEINFOW b;
+    wchar_t p[MAX_PATH] = L"";
+    ZeroMemory(&b, sizeof b);
+    b.hwndOwner = d;
+    b.lpszTitle = L"Where should the videos be saved?";
+    b.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    b.lpfn = BrowseStart;
+    b.lParam = (LPARAM)now.c_str();
+    bool ole = SUCCEEDED(OleInitialize(NULL));          // the button for a new folder needs it
+    ITEMIDLIST* list = SHBrowseForFolderW(&b);
+    if (list) {
+        if (SHGetPathFromIDListW(list, p)) SetDlgItemTextW(d, id, p);
+        CoTaskMemFree(list);
+    }
+    if (ole) OleUninitialize();
 }
 
 // ---------------------------------------------------------------- the navigation sound
@@ -168,6 +226,7 @@ static void CreateOptionControls(HWND d) {
         GetTextExtentPoint32W(dc, o.text, lstrlenW(o.text), &s);
         if (o.choices && !pass) { if (s.cx + S(10) > pick) pick = s.cx + S(10); }
         else if (!pass) { if (s.cx + S(24) > w) w = s.cx + S(24); }
+        if (o.choices == FOLDER && pick + T(200) > w) w = pick + T(200);
         if (o.choices && pass) for (const Choice* c = o.choices; c->value; c++) {
             GetTextExtentPoint32W(dc, c->text, lstrlenW(c->text), &s);
             if (pick + s.cx + S(36) > w) w = pick + s.cx + S(36);
@@ -208,6 +267,14 @@ static void CreateOptionControls(HWND d) {
             continue;
         }
         OptionControl(d, L"STATIC", o.text, 0, x, y + S(4), pick - S(6), line + 2, -1);
+        if (o.choices == FOLDER) {
+            HWND edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", DownloadFolder().c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                        x + pick, y, w - pick - T(86), line + S(8), d, (HMENU)(INT_PTR)id, g_inst, NULL);
+            SendMessageW(edit, WM_SETFONT, (WPARAM)g_font, FALSE);
+            OptionControl(d, L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, x + w - T(80), y - 1, T(80), line + S(10), IDC_BROWSE);
+            y += row + S(6);
+            continue;
+        }
         HWND c = OptionControl(d, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x + pick, y, w - pick, S(220), id);
         int at = -1, n = 0;
         for (; o.choices[n].value; n++) {
@@ -243,6 +310,12 @@ static bool SaveOptions(HWND d) {
         if (!o.section) continue;
         Str now = OptionValue(o), value = now;
         HWND c = GetDlgItem(d, IDC_OPTION + i);
+        if (o.choices == FOLDER) {
+            Str p = CleanFolder(WindowText(c));
+            if (p.empty()) WritePrivateProfileStringW(o.section, o.key, NULL, g_ini.c_str());      // Windows' own again
+            else if (!SaveFolder(p)) ok = false;
+            continue;
+        }
         if (o.choices) {
             int at = (int)SendMessageW(c, CB_GETCURSEL, 0, 0), n = 0;
             while (o.choices[n].value) n++;
@@ -272,9 +345,13 @@ static INT_PTR CALLBACK OptionsProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
     case WM_DRAWITEM: return DrawButton((const DRAWITEMSTRUCT*)lp);
     case WM_COMMAND:
         if (LOWORD(wp) == IDCANCEL) { EndDialog(d, 0); return TRUE; }
+        if (LOWORD(wp) == IDC_BROWSE) {
+            for (int i = 0; i < OPTION_COUNT; i++) if (OPTIONS[i].choices == FOLDER) BrowseFolder(d, IDC_OPTION + i);
+            return TRUE;
+        }
         if (LOWORD(wp) != IDOK && LOWORD(wp) != IDC_CHECKNOW) break;
         if (!SaveOptions(d)) {
-            MessageBoxW(d, (L"The settings could not be saved in\n" + g_ini + L"\n\nThe file or its folder may be read-only.").c_str(),
+            MessageBoxW(d, (L"The settings could not be saved in\n" + g_ini + L"\n\nThe file or its folder may be read-only, or the name of the download folder has letters of another language.").c_str(),
                         L"TubeXPerience", MB_OK | MB_ICONWARNING);
             return TRUE;
         }

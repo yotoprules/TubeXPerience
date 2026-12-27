@@ -38,7 +38,7 @@ The list of videos
   Lists and pictures come straight from YouTube. If a search fails that way,
   yt-dlp does it instead, which is slower and has no channel pictures.
   The right mouse button on a video, here, in a channel or in Similar videos, opens a
-  menu: Play, Go to channel, Copy video link, Copy title, Open in web browser. For a video
+  menu: Play, Go to channel, Download, Copy video link, Copy title, Open in web browser. For a video
   of several channels, "Go to channel" opens the first one.
 
 Subscriptions, Watch later and Playlists
@@ -50,6 +50,25 @@ Subscriptions, Watch later and Playlists
   at once. "Add to playlist..." shows your playlists, to tick the ones it should be in. Unticking
   takes it out. In Watch later and in your own playlists there is also "Remove from ...".
   These changes are made in your YouTube account. New playlists can't be made here.
+
+Downloading videos
+  Press Download below a video that is playing, or click a video in a list with the right mouse
+  button and pick "Download...". A window opens and asks YouTube what there is, which takes as long
+  as starting a video. Then you can choose:
+  - Video and sound, video only, or sound only.
+  - Resolution, video codec and sound. At first they are what would be played.
+  - The file type: MP4, MKV or WebM for videos, and MP3, OPUS, M4A or AAC for sound. WebM only
+    holds VP9 or AV1 with Opus. The type that you pick is suggested again the next time.
+  - The folder. It is used for this download only, unless you tick "Make this the default folder".
+    Options has the default folder too. At first it is the one that Windows has for videos.
+  YouTube has no MP3. It is made from the Opus sound, at 192 kbit/s, which takes a while on a slow
+  PC. Everything else is only packed differently, so nothing gets worse.
+  Opus in MP4 does not play in some older players. Take AAC for those, or MKV.
+  The window can be minimized, and you can go on watching or start more downloads. Closing it stops
+  the download. Until it is finished, the parts are in a folder that ends in .download. They need
+  about twice the space of the video, for a short time.
+  Live videos can be downloaded once they are over.
+  The program that makes the files, join.exe, appears next to TubeXPerience.exe.
 
 Going on where you stopped
   Videos of 3 minutes and more continue where you stopped. The red line in a picture shows how
@@ -98,6 +117,7 @@ Options
   - Avoid 60 fps, and faster decoding with a slightly less clean picture. Both help slow PCs.
   - Continue long videos where you stopped, and add videos to your YouTube history, both on
     at first.
+  - The folder for downloads.
   - Colors: light, dark, or as in Windows. Windows 10 and 11 have a setting for light or dark
     apps, and "As in Windows" follows it, also while TubeXPerience is open. On older versions of
     Windows it means light, but you can pick dark there too. The title bar, menus and message
