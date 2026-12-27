@@ -14,6 +14,11 @@ struct Channel {
     Channel() : selected(false) {}
 };
 
+// Small files in the Windows user's own folder, encrypted by Windows for this user.
+bool KeepSecret(const wchar_t* file, std::string s);
+std::string ReadSecret(const wchar_t* file);
+void ForgetSecret(const wchar_t* file);
+
 void AccountLoad();                // reads the sign-in that was kept from last time
 bool AccountSignedIn();
 bool AccountKeep(const Channel& c);    // uses this channel from now on. False if it could not be saved

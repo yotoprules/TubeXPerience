@@ -3,7 +3,7 @@
 Live videos get their chat and better picture codecs, and there is a dark mode, smoother scrolling and more to do in the video info.
 
 **What is new**
-- The Comments button of a live video opens the live chat. You can read it in real time. YouTube refuses most messages from this kind of sign-in, so the app then opens the chat in your browser.
+- The Comments button of a live video opens the live chat. You can read it in real time. To write in it, YouTube wants the sign-in of its website: click your name, choose Website sign-in, and open a cookies.txt file from your browser. The cookies are encrypted for your Windows user.
 - Live videos can play in VP9 and AV1 on 64-bit Windows 10 and 11, if YouTube has them for that video. Many live videos only have H.264.
 - Dark mode. On Windows 10 and 11 it follows the setting for apps. Options has light and dark too, on every version of Windows.
 - Smooth scrolling follows the refresh rate of the monitor, also in the panels next to the video. It is an option.
@@ -12,7 +12,7 @@ Live videos get their chat and better picture codecs, and there is a dark mode, 
 - The video info has Subscribe, Copy link and Add to playlist.
 - The box for writing a comment is at the bottom of the panel.
 - The options window fits on screens of 800x600.
-- Fixed: with MPlayer, live videos stopped after a few seconds.
+- Fixed: with MPlayer, live videos stopped after a few seconds, and sound and picture were not together.
 
 **To install:** download and run `TubeXPerience-0.18-setup.exe`. It needs no administrator. If you prefer no installer, extract `TubeXPerience-0.18.zip` to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or the player is missing, TubeXPerience offers to download them, 33 to 53 MB together. TubeXPerience 0.14 and newer offer this update themselves.
 

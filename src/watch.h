@@ -15,6 +15,7 @@ enum Rating { RATE_NONE, RATE_LIKE, RATE_DISLIKE };
 struct VideoAsk {                  // one request, before the account's key is added
     std::string path, what, mask;
     bool web = false;              // as the website and without an account, see WebRequest
+    bool site = false;             // as the website, with its own sign-in, see website.h
 };
 VideoAsk WatchAsk(const std::string& video);
 VideoAsk SimilarAsk(const std::string& more);

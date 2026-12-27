@@ -215,7 +215,23 @@ bool ReadChat(const std::string& json, ChatPart* part) {
 
 // ---------------------------------------------------------------- writing
 
-VideoAsk ChatSendAsk(const std::string& video, const std::string& mark, const std::string& owner, const std::string& text) {
+VideoAsk ChatPassAsk(const std::string& mark) {
+    VideoAsk a;
+    a.path = "live_chat/get_live_chat";
+    a.what = "\"continuation\":" + Quoted(mark);
+    a.site = true;
+    return a;
+}
+
+std::string ReadChatPass(const std::string& json, std::string* why) {
+    static const char pass[] = "\"sendLiveChatMessageEndpoint\":", no[] = "\"liveChatRestrictedParticipationRenderer\":";
+    if (const char* p = strstr(json.c_str(), pass)) return JsonString(JsonGet(p + sizeof pass - 1, "params"));
+    if (const char* p = strstr(json.c_str(), no)) *why = JsonText(JsonGet(p + sizeof no - 1, "message"));
+    return std::string();
+}
+
+// What the website sends along for one message.
+static std::string MadePass(const std::string& video, const std::string& mark, const std::string& owner) {
     std::string channel = ChannelIn(mark), ids, in, m;
     Field(&ids, 1, channel.empty() ? owner : channel);
     Field(&ids, 2, video);
@@ -226,6 +242,11 @@ VideoAsk ChatSendAsk(const std::string& video, const std::string& mark, const st
     std::string twice = Base64(Base64(m));
     for (size_t p; (p = twice.find('%')) != std::string::npos; )
         twice.replace(p, 3, twice[p + 2] == 'D' ? "=" : twice[p + 2] == 'B' ? "+" : "/");
+    return twice;
+}
+
+VideoAsk ChatSendAsk(const std::string& video, const std::string& mark, const std::string& owner, const std::string& text,
+                     bool site, const std::string& pass) {
     VideoAsk a;
     a.path = "live_chat/send_message";
     GUID g = {};
@@ -233,7 +254,8 @@ VideoAsk ChatSendAsk(const std::string& video, const std::string& mark, const st
     char id[40];
     wsprintfA(id, "%08lx-%04x-4%03x-%04x-%08lx%04x", g.Data1, g.Data2, g.Data3 & 0xFFF, (g.Data4[0] & 0x3F) << 8 | 0x8000 | g.Data4[1],
               *(DWORD*)(g.Data4 + 2), *(WORD*)(g.Data4 + 6));
-    a.what = "\"clientMessageId\":" + Quoted(id) + ",\"params\":" + Quoted(twice) + ",\"richMessage\":{\"textSegments\":[{\"text\":" + Quoted(text) + "}]}";
+    a.what = "\"clientMessageId\":" + Quoted(id) + ",\"params\":" + Quoted(pass.empty() ? MadePass(video, mark, owner) : pass) + ",\"richMessage\":{\"textSegments\":[{\"text\":" + Quoted(text) + "}]}";
+    a.site = site;
     return a;
 }
 
@@ -251,6 +273,10 @@ Written ReadChatSent(const std::string& json, int status, ChatText* text, std::s
     if (const char* t = JsonGet(p, "timeoutDurationUsec")) {
         std::string us = *t == '"' ? JsonString(t) : std::string(t, JsonSkip(t) - t);
         *reason = "you cannot write here for another " + (us.size() > 6 ? us.substr(0, us.size() - 6) : "1") + " seconds";
+        return WRITE_REFUSED;
+    }
+    if (strstr(p, "\"runAttestationCommand\":")) {
+        *reason = "YouTube wants to check first that you are no robot. Please write one message on its website";
         return WRITE_REFUSED;
     }
     static const char mark[] = "\"errorText\":";

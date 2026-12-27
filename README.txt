@@ -208,10 +208,25 @@ Live chat
   To write, sign in, type at the bottom and press Enter or Send. Everybody can see it. If YouTube
   does not take a message, the reason is shown above your text. Some chats are only for subscribers
   or members, or let you write only now and then.
-  YouTube refuses most chat messages from a sign-in with a code, which is what TubeXPerience uses.
-  Send then becomes Browser: it copies your text and opens the chat on YouTube's website, where you
-  can paste it. That needs a browser that YouTube still supports and that is signed in there.
+  YouTube refuses most chat messages from a sign-in with a code. Send then becomes Set up, for the
+  sign-in of YouTube's website, see below. There you can also open the chat in your browser instead.
   The chat only uses the internet while it is open. Replays of old chats are not shown.
+
+Website sign-in
+  Some things, such as live chat messages, need the sign-in of YouTube's website. TubeXPerience can
+  use the one of a browser, if you copy its cookies over once. Click your name at the top right and
+  choose Website sign-in, or press Set up in the live chat.
+  1. On any PC with a current browser, install an add-on that saves cookies as a cookies.txt file, and
+     allow it in private windows. Take one that keeps them on your PC: whoever gets them can use your
+     account.
+  2. Open a private window and sign in at youtube.com with the same Google account as here.
+  3. Save the cookies of youtube.com with the add-on. Then close the private window without signing
+     out, because signing out, or going on in it, can end these cookies.
+  4. Press Open file in TubeXPerience, or paste the text of the file, and delete the file afterwards.
+  The cookies are encrypted by Windows for your Windows user on this PC, so each PC needs them once,
+  and they are sent only to YouTube. If YouTube ends them after some time, copy them again.
+  Remove deletes them, and Sign out does too. To end that sign-in at Google as well, open
+  myaccount.google.com/device-activity.
 
 Likes and writing comments
   These need you to be signed in, and use the channel that you picked at the top right.

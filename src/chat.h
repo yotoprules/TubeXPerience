@@ -28,7 +28,8 @@ static int g_chatFails;
 static DWORD g_chatDue;                // when to ask again
 static bool g_chatFollow = true;       // the newest message is in view, and stays so
 static bool g_chatSending;
-static bool g_chatWeb;                 // YouTube takes no messages from the app here, only from its website
+static bool g_chatWeb;                 // YouTube wants its website's sign-in, and there is none that works
+static std::string g_chatPass;         // for writing with that sign-in
 static Str g_chatNote;                 // about what the user wrote
 
 static int SideWidth();
@@ -333,7 +334,7 @@ static void ShowChatWriting() {
     Str s = !g_chatNote.empty() ? g_chatNote : !AccountSignedIn() ? Str(L"To chat, press Back and sign in.") :
             name.empty() ? Str(L"Write in the chat") : L"Write as " + name;
     SetWindowTextW(g_chatText, s.c_str());
-    SetWindowTextW(g_chatSend, g_chatSending ? L"Sending..." : g_chatWeb ? L"Browser" : L"Send");
+    SetWindowTextW(g_chatSend, g_chatSending ? L"Sending..." : g_chatWeb ? L"Set up..." : L"Send");
     bool can = AccountSignedIn() && g_chatHere && !g_chatOver;
     EnableWindow(g_chatSend, can && !g_chatSending);
     EnableWindow(g_chatWrite, can);
@@ -349,24 +350,35 @@ static void ChatScrolled(bool end) {
     PlaceChatNote();
 }
 
-static void SendChat() {
-    if (g_chatSending || !AccountSignedIn() || !g_chatHere || g_chatOver) return;
+static Str ChatDraft() {
     Str text = WindowText(g_chatWrite);
     size_t a = text.find_first_not_of(L" \t"), b = text.find_last_not_of(L" \t");
-    if (g_chatWeb) {
-        // The website's own page for only the chat. The text goes along on the clipboard.
-        if (a != Str::npos) CopyText(text.substr(a, b - a + 1));
-        OpenWeb(L"https://www.youtube.com/live_chat?is_popout=1&v=" + g_sideVideo);
-        return;
-    }
+    return a == Str::npos ? Str() : text.substr(a, b - a + 1);
+}
+
+// The website's own page for only the chat. The text goes along on the clipboard.
+static bool ChatHasPage() { return g_sideMode == SIDE_CHAT && g_chatHere && !g_chatOver; }
+static void ChatInBrowser() {
+    Str text = ChatDraft();
+    if (!text.empty()) CopyText(text);
+    OpenWeb(L"https://www.youtube.com/live_chat?is_popout=1&v=" + g_sideVideo);
+}
+
+static void PostChat() {
+    std::string owner = g_watch.owners.empty() ? std::string() : g_watch.owners[0].id;
+    Log(L"Sending a chat message" + Str(WebsiteSignedIn() ? L" as the website" : L""));    // never what it says
+    QueueSide(NewSide(FETCH_CHAT_SEND, ChatSendAsk(ToUtf8(g_sideVideo), g_chatMark, owner, ToUtf8(ChatDraft()), WebsiteSignedIn(), g_chatPass)));
+}
+
+static void SendChat() {
+    if (g_chatSending || !AccountSignedIn() || !g_chatHere || g_chatOver) return;
+    if (g_chatWeb) { OpenCookies(); return; }
     SetFocus(g_chatWrite);
-    if (a == Str::npos) return;
-    text = text.substr(a, b - a + 1);
+    if (ChatDraft().empty()) return;
     g_chatSending = true;
     g_chatNote.clear();
-    std::string owner = g_watch.owners.empty() ? std::string() : g_watch.owners[0].id;
-    Log(L"Sending a chat message");    // never what it says
-    QueueSide(NewSide(FETCH_CHAT_SEND, ChatSendAsk(ToUtf8(g_sideVideo), g_chatMark, owner, ToUtf8(text))));
+    if (WebsiteSignedIn() && g_chatPass.empty()) QueueSide(NewSide(FETCH_CHAT_PASS, ChatPassAsk(g_chatMark)));
+    else PostChat();
     ShowChatWriting();
 }
 
@@ -378,11 +390,40 @@ static void ChatNotSent(const SideAsk* a, const Str& note) {
     ShowChatWriting();
 }
 
+// The cookies have run out, or the user ended that session.
+static bool WebsiteEnded(const Fetch* f) {
+    if (!f->side->ask.site || (f->status != 401 && !(f->ok && WebsiteLoggedOut(f->body)))) return false;
+    Log(L"The website sign-in no longer works (" + Num(f->status) + L")");
+    if (f->side->serial == g_sideSerial) g_chatWeb = true;
+    ChatNotSent(f->side, L"Not sent: the website sign-in has ended.");
+    return true;
+}
+
+static void OnChatPass(Fetch* f) {
+    SideAsk* a = f->side;
+    if (a->serial != g_sideSerial || WebsiteEnded(f)) return;
+    if (!f->status) { ChatNotSent(a, L"Not sent: " + FromUtf8(f->error)); return; }
+    std::string why;
+    g_chatPass = ReadChatPass(f->body, &why);
+    Log(L"Chat pass (" + Num(f->status) + L"): " + (!g_chatPass.empty() ? L"here" : !why.empty() ? L"YouTube says why not" : L"none, making one"));
+    if (g_chatPass.empty() && !why.empty()) { ChatNotSent(a, L"Not sent: " + FromUtf8(why)); return; }
+    PostChat();
+}
+
+// The sign-in of the website is new, or was removed.
+static void WebsiteChanged() {
+    g_chatWeb = false;
+    g_chatPass.clear();
+    g_chatNote.clear();
+    ShowChatWriting();
+}
+
 static void OnChatSent(Fetch* f) {
     SideAsk* a = f->side;
+    if (WebsiteEnded(f)) return;
     // After a refusal nothing was written, so it can go to the other server, with a new key if that was
     // the reason. Without an answer it may have been written, and is not repeated.
-    if (f->status >= 400 && f->status < 500 && !a->second) {
+    if (f->status >= 400 && f->status < 500 && !a->second && !a->ask.site) {
         if (f->status == 401) TokenDrop();
         Log(L"Not accepted (" + Num(f->status) + L"), asking the other server: " + FromUtf8(AnswerParts(f->body)));
         SideAsk* again = new SideAsk(*a);
@@ -396,10 +437,11 @@ static void OnChatSent(Fetch* f) {
     Written w = ReadChatSent(f->body, f->status, &e.text, &reason);
     Log(Str(w == WRITTEN ? L"Chat message sent" : w == WRITE_REFUSED || w == WRITE_ELSEWHERE ? L"Chat message not sent" : L"No confirmation that the chat message was sent") +
         L" (" + Num(f->status) + L"): " + FromUtf8(AnswerParts(f->body)));
+    if (w == WRITE_ELSEWHERE && a->ask.site) { ChatNotSent(a, L"Not sent: YouTube does not let you chat here."); return; }
     if (w == WRITE_ELSEWHERE) {
         if (a->serial == g_sideSerial) g_chatWeb = true;
-        ChatNotSent(a, L"Not sent: YouTube wants its website for this.");
-        Status(L"Not sent. YouTube refuses chat messages from this kind of sign-in. Press Browser to copy your text and open the chat on its website.");
+        ChatNotSent(a, L"Not sent: this needs the website sign-in.");
+        Status(L"Not sent. YouTube refuses chat messages from a sign-in with a code. Press Set up to use the sign-in of its website.");
         return;
     }
     if (w == WRITE_REFUSED) { ChatNotSent(a, L"Not sent: " + (reason.empty() ? Str(L"YouTube refused it") : FromUtf8(reason))); return; }
@@ -420,6 +462,7 @@ static void OnChatSent(Fetch* f) {
 static void ResetChat() {
     StopChat();
     g_chatAsked = g_chatSending = g_chatWeb = false;
+    g_chatPass.clear();
     g_chatMark.clear();
     g_chatWhy.clear();
     g_chatNote.clear();
