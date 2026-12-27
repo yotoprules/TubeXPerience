@@ -59,6 +59,19 @@ VideoAsk EndAsk(const std::string& video) {
     return a;
 }
 
+VideoAsk DescriptionAsk(const std::string& video) {
+    VideoAsk a;
+    a.path = "player";
+    a.what = "\"videoId\":" + Quoted(video);
+    a.mask = "videoDetails.shortDescription";      // the whole one, in spite of its name
+    a.web = true;
+    return a;
+}
+
+std::string ReadDescriptionText(const std::string& json) {
+    return JsonString(JsonGet(JsonGet(json.c_str(), "videoDetails"), "shortDescription"), true);
+}
+
 VideoAsk CommentsAsk(const std::string& mark) {
     VideoAsk a;
     a.path = "next";
@@ -142,6 +155,8 @@ static void ReadDescription(const char* panel, WatchInfo* w) {
         }
         const char* b = JsonGet(JsonGet(i, "expandableVideoDescriptionBodyRenderer"), "descriptionBodyText");
         if (b) w->description = JsonText(b, true);
+        // YouTube says this of age-restricted videos, but see DescriptionAsk.
+        if (w->description.find("description isn't available") < 3 && w->description.size() < 60) w->description.clear();
     }
 }
 
