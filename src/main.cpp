@@ -9,6 +9,7 @@
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string>
 #include <vector>
 #include "json.h"
@@ -47,7 +48,7 @@ enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_INFO_SUBSCRIBE, IDC_INFO_COPY, IDC_INFO_SAVE,
        IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
-       WM_UPDATE, WM_FILM_REFUSED };
+       WM_UPDATE, WM_FILM_REFUSED, WM_FRAME };
 enum { TIMER_TICK = 1, TIMER_MOUSE, TIMER_REDRAW, TIMER_POLL, TIMER_SKIP, TIMER_COPIED };
 enum Job { JOB_NONE, JOB_SEARCH, JOB_LINKS, JOB_RENEW };   // the last gets a new link for the sound
 
@@ -126,6 +127,7 @@ static Str g_ytError;
 static Str g_busyText;
 
 static bool g_barShown;            // full screen only: the controls are over the video
+static bool g_sideLeaving;         // the panel is closed, but still sliding out of sight
 static int g_barWidth;
 static DWORD g_barSeen, g_mouseMoved;
 static POINT g_mouse;
@@ -631,6 +633,8 @@ static bool RunYtDlp(Job job, const Str& address, const Str& busy) {
 // ---------------------------------------------------------------- player
 
 static void Layout();
+static void StopSlides();              // see animate.h
+static Slide g_barSlide = { 160 }, g_panelSlide = { 200 };
 static void WantPictures();
 static void FreePictures();
 static void CancelFeed();
@@ -694,7 +698,7 @@ static void SoundEndTick() {
 static void SetFullscreen(bool on) {
     if (on == g_fullscreen) return;
     g_fullscreen = on;
-    g_barShown = false;
+    g_barShown = g_barSlide.on = false;
     SetWindowTextW(g_full, on ? L"Exit" : L"Full screen");
     LONG style = GetWindowLongW(g_main, GWL_STYLE);
     if (on) {
@@ -717,6 +721,7 @@ static void SetFullscreen(bool on) {
 static void ShowPlayerView(bool on) {
     if (!on) SetFullscreen(false);
     g_playerView = on;
+    if (!on) StopSlides();
     if (on) SetTimer(g_main, TIMER_MOUSE, 100, NULL); else KillTimer(g_main, TIMER_MOUSE);
     g_hideCursor = false;
     if (on) {                          // MPlayer needs the memory more
@@ -1573,7 +1578,7 @@ static void FreePictures() {
 }
 
 static void ScrollTo(int y);
-static Glide g_glide = { ScrollTo, &g_scroll, false, 0, 0, 0, 0, 0 };
+static Glide g_glide = { ScrollTo, &g_scroll };
 
 // Unpacking a row of pictures takes long enough on an old PC to be seen as a stop in the middle of smooth
 // scrolling. So the rows above and below are unpacked in advance, one picture at a time, when it is quiet.
@@ -1676,7 +1681,7 @@ static void ScrollTo(int y) {
     si.nMax = all - 1;
     si.nPage = rc.bottom;
     si.nPos = y;
-    if (BarDue(&g_glide, y, all, rc.bottom)) SetScrollInfo(g_list, SB_VERT, &si, TRUE);
+    SetBar(&g_glide, g_list, si);
     if (y == g_scroll) return;
     int d = g_scroll - y;
     g_scroll = y;
@@ -1687,7 +1692,7 @@ static void ScrollTo(int y) {
 }
 
 // Moves the grid from where it is, or is on its way to.
-static void ScrollBy(int d) { GlideTo(g_list, &g_glide, GlideEnd(g_glide) + d, LastScroll(), USER_TIMER_MINIMUM); }
+static void ScrollBy(int d) { GlideTo(&g_glide, GlideEnd(g_glide) + d, LastScroll()); }
 
 static void LayoutGrid() {
     RECT rc;
@@ -1885,7 +1890,6 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND: return 1;
     case WM_SIZE: LayoutGrid(); return 0;
     case WM_TIMER:
-        if (wp == TIMER_GLIDE) GlideStep(h, &g_glide);
         if (wp == TIMER_AHEAD) UnpackAhead();
         return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS:
@@ -1907,9 +1911,7 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         return 0; }
     case WM_MOUSEWHEEL:
-        g_wheel += GET_WHEEL_DELTA_WPARAM(wp);
-        ScrollBy(-(g_wheel / WHEEL_DELTA * S(120)));
-        g_wheel %= WHEEL_DELTA;
+        ScrollBy(WheelWay(&g_wheel, wp, S(120)));
         return 0;
     case WM_KEYDOWN: {
         int page = rc.bottom / g_itemH * g_columns;
@@ -2259,6 +2261,8 @@ static void OnYtDlpExit() {
     DropYtDlp();
 }
 
+#include "animate.h"
+
 // ---------------------------------------------------------------- window
 
 // In full screen the controls sit in g_bar, a window of its own above the video, because
@@ -2307,17 +2311,17 @@ static void Layout() {
     int y = bars ? h - BAR_HEIGHT + S(6) : S(6), vh = bars ? h - BAR_HEIGHT : h;
     // What stands next to the video takes its room from it. In full screen it reaches down to the
     // bottom, and the controls only cover the video, unless that would be too narrow for them.
-    int side = g_playerView && g_sideMode ? (w / 2 < SIDE_WIDTH ? w / 2 : SIDE_WIDTH) : 0, vw = w - side;
+    int side = g_playerView && (g_sideMode || g_sideLeaving) ? (w / 2 < SIDE_WIDTH ? w / 2 : SIDE_WIDTH) : 0, vw = w - side;
     HoldControls(bars ? g_main : g_bar);
     if (!bars) {
-        POINT p = { 0, h - BAR_HEIGHT };
-        ClientToScreen(g_main, &p);
         g_barWidth = vw < T(640) ? w : vw;
-        MoveWindow(g_bar, p.x, p.y, g_barWidth, BAR_HEIGHT, TRUE);
+        PlaceBar();
     }
     MoveWindow(g_video, 0, 0, vw, vh, TRUE);
     MpvFit();
-    if (side) LayoutSide(vw, 0, side, !bars && vw < T(640) ? vh - BAR_HEIGHT : vh);
+    int sideH = !bars && vw < T(640) ? vh - BAR_HEIGHT : vh;
+    if (side && g_sideLeaving) MoveWindow(g_side, PanelAt(vw, side), 0, side, sideH, TRUE);
+    else if (side) LayoutSide(PanelAt(vw, side), 0, side, sideH);
     if (!bars) w = g_barWidth;
     MoveWindow(g_back, T(8), y, T(70), S(26), TRUE);
     MoveWindow(g_pause, T(82), y, T(72), S(26), TRUE);
@@ -2341,7 +2345,7 @@ static void Layout() {
                  g_like, g_dislike, g_similarButton, g_commentsButton, g_infoButton };
     for (int i = 0; i < 13; i++) ShowWindow(c[i], play);
     ShowWindow(g_side, side ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_bar, !bars && g_barShown ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(g_bar, !bars && (g_barShown || g_barSlide.on) ? SW_SHOWNA : SW_HIDE);
     if (!bars && g_barShown) RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
@@ -2379,11 +2383,10 @@ static void CheckMouse() {
     bool busy = g_barShown && (GetCapture() || SendMessageW(g_quality, CB_GETDROPPEDSTATE, 0, 0));
     if (onBar || coming || busy) {
         g_barSeen = now;
-        if (!g_barShown) { g_barShown = true; ShowWindow(g_bar, SW_SHOWNA); }
+        if (!g_barShown) ShowBar(true);
     } else if (g_barShown && now - g_barSeen > 1200) {
-        g_barShown = false;
         SetFocus(g_video);
-        ShowWindow(g_bar, SW_HIDE);
+        ShowBar(false);
     }
 }
 
@@ -2606,6 +2609,10 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_DRAWITEM: return DrawButton((const DRAWITEMSTRUCT*)lp);
+    case WM_FRAME: OnFrame(); return 0;
+    case WM_ERASEBKGND:
+        if (ErasePanelGap((HDC)wp)) return 1;
+        break;
     case WM_TIMER:
         if (wp == TIMER_REDRAW) {
             KillTimer(h, TIMER_REDRAW);

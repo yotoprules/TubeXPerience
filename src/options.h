@@ -35,6 +35,7 @@ static const Option OPTIONS[] = {
     { L"History", L"YouTubeHistory", L"1", L"Add videos I play to my YouTube history, when signed in", NULL },
     { NULL, NULL, NULL, L"Window", NULL },
     { L"Window", L"SmoothScrolling", L"0", L"Smooth scrolling", NULL },
+    { L"Window", L"Animations", L"0", L"Slide the full screen controls and the side panel in and out", NULL },
     { L"Window", L"NavigationSound", L"1", L"Play the Windows \"Start Navigation\" sound", NULL },
     { NULL, NULL, NULL, L"Extras", NULL },
     { L"Extras", L"SkipSponsors", L"0", L"Skip sponsors automatically (SponsorBlock)", NULL },
@@ -94,6 +95,7 @@ static void ReadOptions() {
     g_resumeOn = OptionOn(L"Resume");
     g_historyOn = OptionOn(L"YouTubeHistory");
     g_smooth = OptionOn(L"SmoothScrolling");
+    g_animate = OptionOn(L"Animations");
     g_navSound = OptionOn(L"NavigationSound");
 }
 

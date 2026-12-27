@@ -786,12 +786,13 @@ static void WantSide() {
     DropSidePictures();
     RECT rc;
     GetClientRect(g_sideList, &rc);
-    int top = g_sideScroll, bottom = g_sideScroll + rc.bottom;
+    int top = g_sideScroll, bottom = g_sideScroll + rc.bottom, soon = bottom + (g_smooth ? S(360) : S(120));
+    if (g_smooth) SetTimer(g_sideList, TIMER_AHEAD, 30, NULL);
     if (g_sideMode == SIDE_SIMILAR) {
         for (size_t i = 0; i < g_similar.size(); i++) {
             int y = S(8) + (int)i * SimilarRow();
             if (y + SIDE_THUMB_H < top - rc.bottom || y > bottom + rc.bottom) FreePicture(&g_similar[i].thumb);
-            if (y + SIDE_THUMB_H >= top && y < bottom + S(120)) WantSidePicture(&g_similar[i].thumb);
+            if (y + SIDE_THUMB_H >= top && y < soon) WantSidePicture(&g_similar[i].thumb);
         }
         if (bottom + S(200) > g_sideAll && !g_similarMore.empty() && !g_similarAsked && g_similar.size() < MOST_SIMILAR) {
             g_similarAsked = true;
@@ -806,13 +807,35 @@ static void WantSide() {
     for (size_t i = 0; i < g_comments.size(); i++) {
         Comment& c = g_comments[i];
         if (c.y + c.h < top - rc.bottom || c.y > bottom + rc.bottom) FreePicture(&c.photo);
-        if (c.y + c.h >= top && c.y < bottom + S(120) && !c.id.empty()) WantSidePicture(&c.photo);
+        if (c.y + c.h >= top && c.y < soon && !c.id.empty()) WantSidePicture(&c.photo);
     }
     if (bottom + S(200) > g_sideAll && !g_commentsMore.empty() && g_comments.size() < MOST_COMMENTS) AskComments(g_commentsMore);
 }
 
 static void ScrollSide(int y);
-static Glide g_sideGlide = { ScrollSide, &g_sideScroll, false, 0, 0, 0, 0, 0 };
+static Glide g_sideGlide = { ScrollSide, &g_sideScroll };
+
+// Unpacks the next picture that is about to come into view, see UnpackAhead.
+static void SideAhead() {
+    RECT rc;
+    GetClientRect(g_sideList, &rc);
+    int top = g_sideScroll - S(300), bottom = g_sideScroll + rc.bottom + S(400);
+    if (g_smooth && g_sideMode == SIDE_SIMILAR) for (size_t i = 0; i < g_similar.size(); i++) {
+        Picture* p = &g_similar[i].thumb;
+        int y = S(8) + (int)i * SimilarRow();
+        if (y + SIDE_THUMB_H < top || y > bottom || p->state != PIC_HERE || p->bitmap) continue;
+        UnpackPicture(p, SIDE_THUMB_W, SIDE_THUMB_H, S(6), RGB(255, 255, 255));
+        return;
+    }
+    if (g_smooth && g_sideMode == SIDE_COMMENTS) for (size_t i = 0; i < g_comments.size(); i++) {
+        Comment& c = g_comments[i];
+        if (c.y + c.h < top || c.y > bottom || c.photo.state != PIC_HERE || c.photo.bitmap) continue;
+        int a = c.depth ? (int)SMALL_AVATAR : (int)AVATAR;
+        UnpackPicture(&c.photo, a, a, a / 2, RGB(255, 255, 255));
+        return;
+    }
+    KillTimer(g_sideList, TIMER_AHEAD);
+}
 
 static void ScrollSide(int y) {
     RECT rc;
@@ -827,7 +850,7 @@ static void ScrollSide(int y) {
     si.nMax = all - 1;
     si.nPage = rc.bottom;
     si.nPos = y;
-    if (BarDue(&g_sideGlide, y, all, rc.bottom)) SetScrollInfo(g_sideList, SB_VERT, &si, TRUE);
+    SetBar(&g_sideGlide, g_sideList, si);
     int d = g_sideScroll - y;
     g_sideScroll = y;
     if (d) ScrollWindowEx(g_sideList, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
@@ -836,12 +859,11 @@ static void ScrollSide(int y) {
     if (d) UpdateWindow(g_sideList);
 }
 
-// Moves the panel from where it is, or is on its way to. Half as many steps as the start page makes,
-// because the video needs the processor too.
+// Moves the panel from where it is, or is on its way to.
 static void SideBy(int d) {
     RECT rc;
     GetClientRect(g_sideList, &rc);
-    GlideTo(g_sideList, &g_sideGlide, GlideEnd(g_sideGlide) + d, g_sideAll + S(44) - rc.bottom, 30);
+    GlideTo(&g_sideGlide, GlideEnd(g_sideGlide) + d, g_sideAll + S(44) - rc.bottom);
 }
 
 // The contents, the width or the kind of the panel are new.
@@ -886,6 +908,8 @@ static void LayoutSide(int x, int y, int w, int h) {
 
 static void OpenSide(int mode) {
     if (g_sideMode == mode) mode = SIDE_NONE;
+    if (!g_animate || !g_playerView) g_panelSlide.on = g_sideLeaving = false;
+    else if (!g_sideMode != !mode) { g_sideLeaving = !mode; SlideTo(&g_panelSlide, mode != SIDE_NONE); }
     g_sideMode = mode;
     SendMessageW(g_similarButton, BM_SETCHECK, mode == SIDE_SIMILAR ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_commentsButton, BM_SETCHECK, mode == SIDE_COMMENTS ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -1006,6 +1030,7 @@ static void PaintSide() {
     HDC dc = BeginPaint(g_sideList, &ps);
     RECT& c = ps.rcPaint;
     int w = c.right - c.left, h = c.bottom - c.top, width = SideWidth();
+    if (g_sideMode == SIDE_NONE) w = 0;            // it is sliding out, with what was in it
     if (w > 0 && h > 0) {
         HDC back = CreateCompatibleDC(dc), mem = CreateCompatibleDC(dc);
         HBITMAP bmp = CreateCompatibleBitmap(dc, w, h);
@@ -1107,7 +1132,7 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND: return 1;
     case WM_SIZE: SideChanged(); return 0;
     case WM_TIMER:
-        if (wp == TIMER_GLIDE) GlideStep(h, &g_sideGlide);
+        if (wp == TIMER_AHEAD) SideAhead();
         return 0;
     case WM_VSCROLL: {
         SCROLLINFO si;
@@ -1124,9 +1149,7 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         return 0; }
     case WM_MOUSEWHEEL:
-        g_sideWheel += GET_WHEEL_DELTA_WPARAM(wp);
-        SideBy(-(g_sideWheel / WHEEL_DELTA * S(90)));
-        g_sideWheel %= WHEEL_DELTA;
+        SideBy(WheelWay(&g_sideWheel, wp, S(90)));
         return 0;
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) {
