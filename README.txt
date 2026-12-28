@@ -237,6 +237,11 @@ Keys while playing
   F            full screen (or double-click the video)
   N            next video, from the queue or the playlist
   C            subtitles on / off
+  The keyboard's media keys play, pause and stop, and go to the next and the previous video, also
+  while you use another program. Previous goes back to the beginning first, and within the first 5
+  seconds to the video you watched before. Windows 8.1 and newer show the video in their media box,
+  as with a browser. On older versions of Windows, TubeXPerience takes these keys while a video is
+  open, so other players don't get them until you press Back.
   Live videos play what is happening now and have no seek bar. With MPlayer, one that was paused for
   long goes on with what is happening then.
   While a video is loading or has to wait for more data, a ring of dots turns in the middle of it.
