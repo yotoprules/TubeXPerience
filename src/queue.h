@@ -14,9 +14,13 @@ static bool g_skipBad;                 // this video was not picked itself, so i
 static int g_misses;                   // videos in a row that did not play
 static std::vector<Str> g_played;      // since the program started, the latest at the end
 static std::vector<Video> g_spare;     // more similar videos, in case the one that was picked can't be played
+static Video g_now;                    // the one that is playing, as its list has it
+static std::vector<Video> g_before;    // those that were played before it, the latest at the end
+static std::vector<Str> g_returned;    // videos that are in the queue only because the user went back from them
 static bool g_nextAwaited;             // the video is over, and what comes next is still being fetched
 static HWND g_playOn;                  // the check box in the panel
-enum { MOST_NEXT = 50, MOST_MISSES = 3, LIST_AHEAD = 5, MOST_PLAYED = 500, MOST_SPARE = 10 };
+enum { MOST_NEXT = 50, MOST_MISSES = 3, LIST_AHEAD = 5, MOST_PLAYED = 500, MOST_SPARE = 10, MOST_BEFORE = 50,
+       GOES_BACK = 5 };                // so many seconds into a video, the previous one is meant and not its beginning
 
 static Str ShownPlaylist();            // the name of the one in the grid, or empty. See lists.h
 static bool NearEnd(int pos, int length);      // see history.h
@@ -112,8 +116,13 @@ static bool IsQueued(const Str& id) {
     return false;
 }
 
+static void Forget(std::vector<Str>* ids, const Str& id) {
+    for (size_t i = ids->size(); i-- > 0; ) if ((*ids)[i] == id) ids->erase(ids->begin() + i);
+}
+
 static void AddToQueue(const Video& v, bool first) {
     DropQueued(v.id);
+    Forget(&g_returned, v.id);
     g_queue.insert(first ? g_queue.begin() : g_queue.end(), Kept(v));
     Log(first ? L"Queued as the next video" : L"Added to the queue");
     NextChanged();
@@ -122,14 +131,42 @@ static void AddToQueue(const Video& v, bool first) {
            L"The queue has " + n + L". To play it, right-click any video and choose Start the queue.");
 }
 
+// Going back puts the video that is left into the queue, as the next one. That ends when the user picks another.
+static void DropReturned() {
+    if (g_returned.empty()) return;
+    for (size_t i = 0; i < g_returned.size(); i++) DropQueued(g_returned[i]);
+    g_returned.clear();
+    NextChanged();
+}
+
+// A video that is about to be played, with all that is known about it.
+static Video Known(const Str& id, const Str& title) {
+    const std::vector<Video>* const lists[] = { &g_queue, &g_next, &g_similar, &g_spare, &g_before, &g_videos };
+    for (int k = 0; k < 6; k++) for (size_t i = 0; i < lists[k]->size(); i++) if ((*lists[k])[i].id == id) return Kept((*lists[k])[i]);
+    Video v;
+    v.id = id;
+    v.title = title;
+    v.thumb = NewPicture("https://i.ytimg.com/vi/" + ToUtf8(id) + "/mqdefault.jpg");
+    v.avatar = NewPicture("");
+    return v;
+}
+
 // Play calls this for every video, before anything else.
-static void QueuePlays(const Str& id) {
+static void QueuePlays(const Str& id, const Str& title) {
+    Video now = Known(id, title);
+    if (!g_now.id.empty() && g_now.id != id) {
+        if (g_before.size() >= MOST_BEFORE) g_before.erase(g_before.begin());
+        g_before.push_back(g_now);
+    }
+    g_now = now;
     DropQueued(id);
+    Forget(&g_returned, id);
     g_nextAwaited = false;
     for (size_t i = 0; i < g_played.size(); i++) if (g_played[i] == id) { g_played.erase(g_played.begin() + i); break; }
     if (g_played.size() >= MOST_PLAYED) g_played.erase(g_played.begin());
     g_played.push_back(id);
     if (!g_goingOn) {                  // the user has picked it. A playlist goes on from there
+        DropReturned();
         g_misses = 0;
         g_skipBad = false;
         g_spare.clear();
@@ -140,7 +177,7 @@ static void QueuePlays(const Str& id) {
 }
 
 // The list behind the video goes away, or can.
-static void LeaveList() { g_listAt.clear(); g_skipBad = g_nextAwaited = false; }
+static void LeaveList() { g_listAt.clear(); g_skipBad = g_nextAwaited = false; DropReturned(); }
 
 static void PlayListed(const Video& from, bool skipBad = true) {
     Video v = from;                    // the place that it is in can go away
@@ -180,6 +217,32 @@ static void PressNext() {
     NavSound();
     g_misses = 0;
     PlayNext();
+}
+
+static bool HasPrevious() { return !g_before.empty() || (!g_live && g_length > 0); }
+
+// Back to the beginning, as other players do it, and from there to the video that was played before.
+static void PressPrevious() {
+    if (g_before.empty() && g_ended) { TogglePause(); return; }        // from the beginning
+    if (g_before.empty() || (g_started && !g_live && g_length > 0 && g_pos >= GOES_BACK)) { SeekTo(0); return; }
+    Log(L"Going back to the video before");
+    NavSound();
+    g_misses = 0;
+    Video v = g_before.back(), left = g_now;
+    g_before.pop_back();
+    g_now.id.clear();                  // it comes after this one, not before
+    // The next one must be the one that is left. A playlist does that by itself if the two follow each other there.
+    int at = -1;
+    if (InList() && g_listAt == left.id)
+        for (size_t i = 0; i < g_videos.size() && at < 0; i++) if (g_videos[i].id == v.id) at = (int)i;
+    int next = at < 0 ? -1 : NextInList(at);
+    if (next >= 0 && g_videos[next].id == left.id) g_listAt = v.id;
+    else if (!left.id.empty()) {
+        DropQueued(left.id);
+        g_queue.insert(g_queue.begin(), left);
+        g_returned.push_back(left.id);
+    }
+    PlayListed(v, false);
 }
 
 // Plays one that the panel shows. The playlist goes on after it, and the rest of the queue stays. If a
@@ -236,6 +299,7 @@ static bool StaysOpen() { return g_nextAwaited || !OptionOn(L"PlayOn"); }
 
 // This video can't be played. One that was not picked by itself is passed over, as in a playlist with deleted videos.
 static void GiveUp(const Str& why) {
+    g_now.id.clear();                  // nothing to go back to
     if (g_skipBad) UseSpare();
     if (g_skipBad && ++g_misses < MOST_MISSES && HasNext()) {
         Log(L"Passing over this video: " + why);
