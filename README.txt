@@ -338,6 +338,9 @@ If something goes wrong
   starts with the PC's name, Windows version, processor, memory, graphics card,
   screen and BIOS. Stream links are left out, but your search words are in it.
   No sound: set Audio=234,233 in TubeXPerience.ini to use AAC.
+  Sound but no picture on Windows XP to 8: some old graphics cards refuse Direct3D.
+  TubeXPerience notices that, plays on with DirectDraw or OpenGL, and keeps what worked
+  as PictureOutput in TubeXPerience.ini. Delete that line to have it try again.
   Boxes instead of Japanese, Chinese or Korean titles: install the East Asian
   language files in Control Panel > Regional and Language Options > Languages.
 

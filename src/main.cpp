@@ -167,9 +167,16 @@ static bool g_goingOn;                 // the next video starts from queue.h, no
 static bool g_noTitle;                 // yt-dlp does not know it, see FillTitle
 static bool g_ended;               // the video is over but stays open, see OnPlayerExit
 static bool g_noPicture;           // MPlayer could not set up the graphics card for this video
+static bool g_noTexture;           // and not because of the video's size
+struct LineKind { std::string text; int count; };
+static std::vector<LineKind> g_lineKinds;      // how often the player has said what, see WorthLogging
 static int g_filmRefusals;             // how often YouTube has refused the file of this video
 static int g_filmSerial;
 static bool g_shrink;              // so from now on large videos are made smaller first
+static int g_picture;              // how MPlayer shows the picture, see PICTURES
+static int g_pictureFrom;          // where in the video it was tried
+static bool g_pictureKept;         // it works and is in the ini
+static Str g_card;                 // the name of the graphics card
 static WINDOWPLACEMENT g_place = { sizeof(WINDOWPLACEMENT), 0, 0, {0,0}, {0,0}, {0,0,0,0} };
 static WNDPROC g_seekProc;
 static CRITICAL_SECTION g_startLock;
@@ -251,6 +258,8 @@ static std::vector<Str> Split(const Str& s, wchar_t sep) {
 
 // Stream links carry the user's IP address, so they never reach the log.
 static void Log(Str s) {
+    static bool full;
+    if (full) return;
     size_t p = 0;
     while ((p = s.find(L"http", p)) != Str::npos) {
         size_t e = s.find_first_of(L" \"'\r\n", p);
@@ -264,7 +273,9 @@ static void Log(Str s) {
     std::string line = ToUtf8(b + s + L"\r\n");
     HANDLE f = CreateFileW(g_log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return;
-    SetFilePointer(f, 0, NULL, FILE_END);
+    DWORD size = SetFilePointer(f, 0, NULL, FILE_END);
+    full = size != INVALID_SET_FILE_POINTER && size > 4 << 20;
+    if (full) line = ToUtf8(Str(b) + L"This log is full, nothing more is written until the next start\r\n");
     DWORD n;
     WriteFile(f, line.data(), (DWORD)line.size(), &n, NULL);
     CloseHandle(f);
@@ -859,6 +870,25 @@ static void ShowInfo() {
     SplitStatus();
 }
 
+// How MPlayer can show the picture. Its own config file asks for Direct3D. Some old graphics cards, such as the SiS M650,
+// say that they can do it and then refuse, and MPlayer tries again at every picture and never gives up. DirectDraw comes
+// next: it lets the graphics card enlarge the picture, as Direct3D does. What works is kept together with the name of the
+// graphics card, because the folder may move to another PC.
+static const wchar_t* const PICTURES[] = { L"", L"directx", L"gl", L"directx:noaccel" };
+enum { PICTURE_COUNT = sizeof PICTURES / sizeof *PICTURES };
+
+static void ReadPicture() {
+    Str kept = Ini(L"Playback", L"PictureOutput", L"");
+    for (int i = 1; i < PICTURE_COUNT; i++) if (kept == Str(PICTURES[i]) + L" " + g_card) { g_picture = i; g_pictureKept = true; }
+}
+
+static void KeepPicture() {
+    g_pictureKept = true;
+    Str now = g_picture ? Str(PICTURES[g_picture]) + L" " + g_card : Str();
+    if (Ini(L"Playback", L"PictureOutput", L"") == now) return;
+    WritePrivateProfileStringW(L"Playback", L"PictureOutput", now.empty() ? NULL : now.c_str(), g_ini.c_str());
+}
+
 static void StartPlayer(int from) {
     if (g_live) from = 0;              // it begins where it is now
     g_liveGap = false;
@@ -908,6 +938,8 @@ static void StartPlayer(int from) {
     // for 1080p. With -xy the buffer is no wider than the screen. If that is not enough either,
     // the picture is made smaller before it gets to the card.
     int screen = GetSystemMetrics(SM_CXSCREEN);
+    // DirectDraw paints the window in this color, by default bright green, and it can be seen above and below the picture.
+    if (g_picture) cmd += Str(L" -colorkey 0x000010 -vo ") + PICTURES[g_picture];
     if (g_shrink && st.width > 1280) cmd += L" -vf scale=1280:-2";
     if (st.width > screen) cmd += L" -xy " + Num(screen);
     // No -audiofile-cache: with it, MPlayer can hang after the second seek.
@@ -946,7 +978,8 @@ static void StartPlayer(int from) {
     }
     if (g_mpv) MpvConnect();
     StartReader(out, g_playerSerial, WM_PLAYER_LINE, WM_PLAYER_EXIT);
-    g_noPicture = false;
+    g_noPicture = g_noTexture = false;
+    g_lineKinds.clear();
     ShowInfo();
     g_busySince = GetTickCount();
     g_busyText = L"Buffering";
@@ -1040,6 +1073,40 @@ static void MpvGaveUp(bool broken) {
     UseH264(why);
 }
 
+// The player can say the same for every picture. Lines that differ only in their numbers count as the same.
+static bool WorthLogging(const std::string& raw) {
+    if (raw.find("Scanning file ") != std::string::npos) return false;     // hundreds of fonts, at the very first start
+    std::string kind;
+    for (size_t i = 0; i < raw.size() && kind.size() < 60; i++)
+        if (raw[i] < '0' || raw[i] > '9') kind += raw[i];
+    size_t k = 0;
+    while (k < g_lineKinds.size() && g_lineKinds[k].text != kind) k++;
+    if (k == g_lineKinds.size()) {
+        if (k > 200) { g_lineKinds.clear(); k = 0; }
+        LineKind fresh = { kind, 0 };
+        g_lineKinds.push_back(fresh);
+    }
+    int n = ++g_lineKinds[k].count;
+    if (n == 40) Log(L"The next line comes again and again, from here on it is only logged at every 1000th time");
+    return n <= 40 || n % 1000 == 0;
+}
+
+// Direct3D or whatever was asked for does not work here. Tries the next way, and gives up after the last one.
+static void PictureRefused() {
+    if (g_mpv) return;
+    if (g_picture + 1 >= PICTURE_COUNT) {
+        g_picture = 0;                 // so that the next video tries them all again
+        KeepPicture();
+        BackToResults(L"The graphics card cannot show videos. A newer driver for it may help. Details are in the logs folder.");
+        return;
+    }
+    g_picture++;
+    g_pictureKept = false;
+    Log(Str(L"The graphics card refused, trying again with -vo ") + PICTURES[g_picture]);
+    g_pictureFrom = g_pos;
+    StartPlayer(g_pos);
+}
+
 static void OnPlayerLine(const std::string& raw) {
     Str s = FromUtf8(raw);
     if (SeekAnswered(raw) || BufferAnswered(raw) || SpeedAnswered(raw)) return;
@@ -1057,6 +1124,7 @@ static void OnPlayerLine(const std::string& raw) {
         g_pos = (int)now;
         if (!g_dragging) SendMessageW(g_seek, TBM_SETPOS, TRUE, g_pos);
         ShowTime();
+        if (g_picture && !g_pictureKept && !g_mpv && now > g_pictureFrom + 3) KeepPicture();
         HistoryAt(now);
         SponsorAt(now);
         SubsAt(now);
@@ -1074,15 +1142,22 @@ static void OnPlayerLine(const std::string& raw) {
     if (raw == "MPV_IDLE" || raw == "MPV_RUNS") { g_idle = raw == "MPV_IDLE"; g_idleAt = GetTickCount(); if (!g_idle) g_moving = true; return; }
     if (raw == "MPV_SILENT") { Log(L"mpv does not answer"); MpvGaveUp(true); return; }
     if (g_mpv && !MpvNews(s)) return;
-    Log((g_mpv ? L"mpv: " : L"mplayer: ") + s);
-    if (raw.find("Cannot initialize video driver") != std::string::npos) {
+    if (WorthLogging(raw)) Log((g_mpv ? L"mpv: " : L"mplayer: ") + s);
+    if (raw.find("Allocating OSD texture") != std::string::npos) g_noTexture = true;
+    // The first one for when Direct3D or DirectDraw is there but not usable, the second for when it is not there at all.
+    if (raw.find("Cannot initialize video driver") != std::string::npos ||
+        raw.find("Error opening/initializing the selected video_out") != std::string::npos ||
+        raw.find("video_out device is incompatible") != std::string::npos) {
         g_noPicture = true;
-        if (!g_shrink && g_streams[g_stream].width > 1280) {
+        // That texture has the size of the window, so a smaller picture does not help there.
+        if (!g_noTexture && !g_shrink && g_streams[g_stream].width > 1280) {
             g_shrink = true;
             Log(L"The graphics card refused this size, trying again with a smaller picture");
             StartPlayer(g_pos);
             return;
         }
+        PictureRefused();
+        return;
     }
     if (raw.find("Starting playback") != std::string::npos) {
         g_started = true;
@@ -3205,7 +3280,10 @@ static void StartLog() {
         ZeroMemory(&dd, sizeof dd);
         dd.cb = sizeof dd;
         if (!EnumDisplayDevicesW(NULL, i, &dd, 0)) break;
-        if (dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) Log(Str(L"Graphics: ") + dd.DeviceString);
+        if (dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) {
+            Log(Str(L"Graphics: ") + dd.DeviceString);
+            if (g_card.empty()) g_card = dd.DeviceString;
+        }
     }
     HDC dc = GetDC(NULL);
     Log(L"Screen:   " + Num(GetDeviceCaps(dc, HORZRES)) + L"x" + Num(GetDeviceCaps(dc, VERTRES)) + L", " +
@@ -3229,6 +3307,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     g_dir.erase(g_dir.find_last_of(L'\\') + 1);
     g_ini = g_dir + L"TubeXPerience.ini";
     StartLog();
+    ReadPicture();
     WatchForCrashes();
 
     INITCOMMONCONTROLSEX ic = { sizeof ic, ICC_BAR_CLASSES | ICC_PROGRESS_CLASS | ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES };
