@@ -56,14 +56,14 @@ static void LogSteps(bool side, LONGLONG start) {
     l.steps++;
     l.all += took;
     if (took > l.longest) l.longest = took;
-    if (gap > 30000) l.late++;
+    if (gap > 2 * g_frameLong - 2000) l.late++;
     if (gap > l.gap) l.gap = gap;
     if (l.last || l.steps < 20 || (l.said && GetTickCount() - l.said < 30000)) return;
     int n = l.steps;
-    wchar_t s[300];
+    wchar_t s[400];
     wsprintfW(s, L"Smooth scrolling, %s: %d steps, %d us for one (scroll bar %d, move %d, draw %d, copy %d), at most %d ms. "
-              L"%d came late, at most %d ms apart. %d pictures unpacked, %d us for one", side ? L"side panel" : L"videos", n, l.all / n,
-              g_spent.bar / n, g_spent.move / n, g_spent.draw / n, g_spent.copy / n, l.longest / 1000, l.late, l.gap / 1000,
+              L"%d of them after more than one picture of the monitor (%d us, %s), at most %d ms apart. %d pictures unpacked, %d us for one", side ? L"side panel" : L"videos", n, l.all / n,
+              g_spent.bar / n, g_spent.move / n, g_spent.draw / n, g_spent.copy / n, l.longest / 1000, l.late, g_frameLong, g_frameTime ? L"in step" : L"by the clock", l.gap / 1000,
               g_spent.unpacked, g_spent.unpacked ? g_spent.unpack / g_spent.unpacked : 0);
     Log(s);
     l.said = GetTickCount();
@@ -105,6 +105,6 @@ static void OnFrame() {
     if (!g_glide.on && !g_sideGlide.on && !g_barSlide.on && !g_panelSlide.on) ResetEvent(g_frames);
     LONGLONG end = Micros();
     bool busy = g_started && !g_paused && !g_mpv;
-    InterlockedExchange(&g_frameAfter, (LONG)(end + (busy ? end - start : (end - start) / 2)));
+    InterlockedExchange(&g_frameAfter, (LONG)(end + (!OneProcessor() ? 0 : busy ? end - start : (end - start) / 2)));
     InterlockedExchange(&g_frameAsked, 0);
 }

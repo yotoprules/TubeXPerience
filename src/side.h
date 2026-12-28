@@ -1030,6 +1030,8 @@ static void OnUnpacked(Unpacking* u) {
 // Room below the last entry for the line that says what is going on. The chat only has one now and then.
 static int SideRoom() { return g_sideMode == SIDE_CHAT && g_sideError.empty() && ChatPanelNote().empty() ? S(4) : S(44); }
 
+static void DrawSide(HDC dc, HDC mem, const RECT& c);
+
 static void ScrollSide(int y) {
     RECT rc;
     GetClientRect(g_sideList, &rc);
@@ -1046,6 +1048,7 @@ static void ScrollSide(int y) {
     SetBar(&g_sideGlide, g_sideList, si);
     int d = g_sideScroll - y;
     if (d) UpdateWindow(g_sideList);      // what is still to be drawn would not move along
+    DrawAhead(g_sideList, &g_sideGlide, y, BrushOf(SHADE_PAGE), DrawSide);
     g_sideScroll = y;
     ChatScrolled((g_sideGlide.on ? g_sideGlide.to : y) >= all - rc.bottom - S(12));
     LONGLONG start = Micros();
@@ -1376,6 +1379,9 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             POINT p;
             GetCursorPos(&p);
             ScreenToClient(h, &p);
+            // Some touchpad drivers only scroll a window that has the keyboard and a scroll bar. The keys that are
+            // for the video work from here too, see HandleKey.
+            if (GetFocus() == g_video) SetFocus(h);
             SetCursor(LoadCursorW(NULL, (LPCWSTR)(SideAt(p.x, p.y, false) ? IDC_HAND : IDC_ARROW)));
             return TRUE;
         }
@@ -1435,13 +1441,20 @@ static bool SideCommand(int id) {
     return true;
 }
 
-// The wheel scrolls the panel when the pointer is on it.
-static bool SideWheel(const MSG& msg) {
-    if (!g_playerView || g_sideMode == SIDE_NONE) return false;
-    POINT p = { GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) };
+static bool OverSide(POINT p) {
     HWND at = WindowFromPoint(p);
-    if (at == g_write || (at != g_side && !IsChild(g_side, at))) return false;
-    SendMessageW(g_sideList, WM_MOUSEWHEEL, msg.wParam, msg.lParam);
+    return at != g_write && (at == g_side || IsChild(g_side, at));
+}
+
+// The wheel scrolls the panel when the pointer is on it. The drivers of old touchpads do not turn a wheel but send
+// the messages of one, or of a scroll bar, to the window that has the keyboard, and do not always say where the
+// pointer is. So the message loop calls this for the wheel, and the video and the window for whatever reaches them.
+static bool SideScrolls(UINT m, WPARAM wp, LPARAM lp) {
+    if (!g_playerView || g_sideMode == SIDE_NONE) return false;
+    POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }, now;
+    if (m == WM_VSCROLL && lp) return false;           // from a control, not from a driver
+    if (!(m == WM_MOUSEWHEEL && OverSide(p)) && !(GetCursorPos(&now) && OverSide(now))) return false;
+    SendMessageW(g_sideList, m, wp, lp);
     return true;
 }
 

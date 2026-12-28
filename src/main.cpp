@@ -10,6 +10,7 @@
 #include <vssym32.h>
 #include <stdlib.h>
 #include <math.h>
+#include <dwmapi.h>
 #include <string>
 #include <vector>
 #include "json.h"
@@ -707,6 +708,7 @@ static void ResetSide();
 static void ShowRating();
 static Str NoEmoji(const Str& s);
 static void OpenSide(int mode);
+static bool SideScrolls(UINT m, WPARAM wp, LPARAM lp);
 static void ExtrasNewVideo();          // see extras.h for these
 static bool DislikesOn();
 static void SponsorSought();
@@ -2016,6 +2018,9 @@ static void WantPictures() {
     }
     if (g_smooth) SetTimer(g_list, TIMER_AHEAD, 30, NULL);
     // The next part of the start page, when its end comes into view
+    // The start page comes in small parts, and a fast PC with a large monitor would reach the end of the list before
+    // the next one is here. An old PC has enough to do with those that are visible.
+    if (g_smooth && !OneProcessor()) last += 2 * (rc.bottom / g_itemH + 1) * g_columns;
     if (last >= (int)g_videos.size() && !g_videos.empty() && !g_more.empty() && !g_moreAsked && (int)g_videos.size() < MostVideos()) {
         g_moreAsked = true;
         AskMore();
@@ -2045,6 +2050,7 @@ static void ScrollTo(int y) {
     if (y == g_scroll) return;
     int d = g_scroll - y;
     if (g_glide.on) UpdateWindow(g_list);      // what is still to be drawn would not move along
+    DrawAhead(g_list, &g_glide, y, BrushOf(SHADE_PAGE), DrawGrid);
     g_scroll = y;
     LONGLONG start = Micros();
     ScrollWindowEx(g_list, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
@@ -2081,6 +2087,21 @@ static void LayoutGrid() {
     ScrollTo(g_scroll);
     WantPictures();
     DrawAgain(&g_glide, g_list, NULL);
+}
+
+// The list has become longer, from this video on. Drawing all of it again would be seen as a stop on the way.
+static void GridGrows(size_t from) {
+    if (!g_itemH || g_channelOpen || !from) { LayoutGrid(); return; }
+    int was = g_scroll;
+    ScrollTo(g_scroll);
+    WantPictures();
+    if (g_scroll != was) { DrawAgain(&g_glide, g_list, NULL); return; }
+    RECT r;
+    GetClientRect(g_list, &r);
+    int top = ItemRect((int)from).top - S(4);
+    if (g_glide.strip && g_glide.bottom > top + g_scroll) DropStrip(&g_glide);
+    if (top > r.top) r.top = top;
+    if (r.top < r.bottom) InvalidateRect(g_list, &r, FALSE);
 }
 
 // Shows g_videos from the top.
@@ -2839,6 +2860,8 @@ static void CheckMouse() {
 
 static LRESULT CALLBACK VideoProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_LBUTTONDOWN) SetFocus(h);
+    if ((m == WM_MOUSEWHEEL || m == WM_VSCROLL) && SideScrolls(m, wp, lp)) return 0;
+    if (m == WM_SETCURSOR && GetFocus() == g_sideList) SetFocus(h);        // see SideListProc
     if (m == WM_SETCURSOR && g_hideCursor) { SetCursor(NULL); return TRUE; }
     if (m == WM_LBUTTONDBLCLK) SetFullscreen(!g_fullscreen);
     return DefWindowProcW(h, m, wp, lp);
@@ -3098,6 +3121,9 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DRAWITEM: return DrawButton((const DRAWITEMSTRUCT*)lp);
     case WM_FRAME: OnFrame(); return 0;
+    case WM_MOUSEWHEEL: case WM_VSCROLL:
+        if (SideScrolls(m, wp, lp)) return 0;
+        break;
     case WM_UNPACKED: OnUnpacked((Unpacking*)lp); return 0;
     case WM_ERASEBKGND:
         if (ErasePanelGap((HDC)wp)) return 1;
@@ -3218,7 +3244,7 @@ static bool HandleKey(const MSG& msg) {
         else { NavSound(); BackToResults(L""); }
         return true;
     case VK_SPACE:
-        if (f != g_video) return false;   // let a focused button take it
+        if (f != g_video && f != g_sideList) return false;   // let a focused button take it
         TogglePause();
         return true;
     case VK_LEFT:  SeekTo(g_pos - 10); return true;
@@ -3396,7 +3422,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         if (SavingMessage(&msg)) continue;
         if (msg.message == WM_MOUSEWHEEL && !g_playerView) { SendMessageW(g_list, WM_MOUSEWHEEL, msg.wParam, msg.lParam); continue; }
-        if (msg.message == WM_MOUSEWHEEL && SideWheel(msg)) continue;
+        if (msg.message == WM_MOUSEWHEEL && SideScrolls(msg.message, msg.wParam, msg.lParam)) continue;
         if (HandleKey(msg)) continue;
         if (IsDialogMessageW(g_main, &msg)) continue;
         TranslateMessage(&msg);

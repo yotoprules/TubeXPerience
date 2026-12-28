@@ -2,7 +2,8 @@
 //
 // Whatever moves gets one step for each picture that the monitor shows. A small thread waits for the monitor,
 // or for the clock where Windows cannot tell (XP), and posts WM_FRAME. How far a step goes follows from the time
-// that has passed, so an old PC takes fewer steps and is not later at the end. After a step the window rests for
+// that has passed, so an old PC takes fewer steps and is not later at the end. With only one or two processors the
+// window then rests, so that the rest of the PC gets its turn: for
 // half the time that the step took, and for as long as it took while MPlayer needs the processor for a video.
 // What comes into view is drawn once for the whole way and then copied, so most steps only move pixels.
 // When nothing moves, there are no steps and the thread sleeps.
@@ -23,6 +24,24 @@ static LONGLONG Micros() {
 static HANDLE g_frames;                // set while something moves
 static volatile LONG g_frameAsked;     // WM_FRAME is on its way or being worked on
 static volatile LONG g_frameAfter;     // the next one not before this, in Micros()
+static int g_frameLong = 16667;        // time between two pictures of the monitor, in microseconds
+static LONGLONG g_frameTime;           // when the monitor began with the picture before this step, 0 if not known
+
+static bool OneProcessor() {           // or two, which on a Pentium 4 are one that says it is two
+    static int n;
+    if (!n) { SYSTEM_INFO si; GetSystemInfo(&si); n = si.dwNumberOfProcessors; }
+    return n < 3;
+}
+
+// Windows wakes us a little earlier or later each time, and other work can hold up a step, but the monitor shows
+// its pictures evenly. So the steps are measured on the monitor's clock: it goes on by whole pictures, and only
+// follows the time of waking up slowly.
+static LONGLONG MonitorTime(LONGLONG was, LONGLONG now, int frame) {
+    LONGLONG n = was ? (now - was + frame / 2) / frame : 0;
+    if (n < 1 || n > 8) return now;
+    LONGLONG next = was + n * frame;
+    return next + (now - next) / 8;
+}
 
 static int FrameMicros() {
     HDC dc = GetDC(NULL);
@@ -35,11 +54,24 @@ static DWORD WINAPI FrameThread(void*) {
     HMODULE dwm = LoadLibraryW(L"dwmapi.dll");                 // since Vista
     HRESULT (WINAPI *flush)() = dwm ? (HRESULT (WINAPI*)())(void*)GetProcAddress(dwm, "DwmFlush") : NULL;
     HRESULT (WINAPI *enabled)(BOOL*) = dwm ? (HRESULT (WINAPI*)(BOOL*))(void*)GetProcAddress(dwm, "DwmIsCompositionEnabled") : NULL;
+    HRESULT (WINAPI *timing)(HWND, DWM_TIMING_INFO*) =
+        dwm ? (HRESULT (WINAPI*)(HWND, DWM_TIMING_INFO*))(void*)GetProcAddress(dwm, "DwmGetCompositionTimingInfo") : NULL;
     for (;;) {
         WaitForSingleObject(g_frames, INFINITE);
         BOOL on = FALSE;
         bool monitor = flush && enabled && enabled(&on) == S_OK && on;
         int frame = FrameMicros(), quick = 0;
+        DWM_TIMING_INFO info;
+        ZeroMemory(&info, sizeof info);
+        info.cbSize = sizeof info;
+        LARGE_INTEGER f;
+        // With several monitors, this is the one that DwmFlush waits for.
+        if (monitor && timing && timing(NULL, &info) == S_OK && QueryPerformanceFrequency(&f)) {
+            LONGLONG us = (LONGLONG)info.qpcRefreshPeriod * 1000000 / f.QuadPart;
+            if (us >= 2000 && us <= 40000) frame = (int)us;
+        }
+        g_frameLong = frame;
+        LONGLONG clock = 0;
         timeBeginPeriod(1);
         LONGLONG next = Micros();
         while (WaitForSingleObject(g_frames, 0) == WAIT_OBJECT_0) {
@@ -49,13 +81,16 @@ static DWORD WINAPI FrameThread(void*) {
                 quick = Micros() - before < 1000 ? quick + 1 : 0;
                 if (quick > 3) monitor = false;
                 next = Micros();
+                clock = MonitorTime(clock, next, frame);
             } else {
+                clock = 0;
                 next += frame;
                 if (next < before) next = before;
                 if (next - before >= 1000) Sleep((DWORD)((next - before + 500) / 1000));
             }
             // Half a millisecond early is not early: neither clock is that exact.
             if (g_frameAsked || (LONG)((ULONG)Micros() - (ULONG)g_frameAfter) < -500) continue;
+            g_frameTime = clock;       // nobody reads it now, see OnFrame
             InterlockedExchange(&g_frameAsked, 1);
             if (!PostMessageW(g_main, WM_FRAME, 0, 0)) InterlockedExchange(&g_frameAsked, 0);
         }
@@ -157,6 +192,49 @@ static void RedrawPart(Glide* g, HWND h, const RECT& r, HBRUSH page, void (*draw
     InvalidateRect(h, &r, FALSE);
 }
 
+// Draws the rows of a list from one place to another, for a part that begins at left and is w wide.
+static void FillStrip(HDC dc, Glide* g, int left, int w, int from, int to, HBRUSH page, void (*draw)(HDC, HDC, const RECT&)) {
+    int pos = *g->pos;
+    if (g->strip && (g->stripW != w || g->stripH < to - from)) DropStrip(g);
+    if (!g->strip) {
+        g->strip = MemoryPicture(dc, w, to - from);
+        g->stripW = w;
+        g->stripH = to - from;
+    }
+    g->left = left;
+    g->top = from;
+    g->bottom = to;
+    HDC back = CreateCompatibleDC(dc), mem = CreateCompatibleDC(dc);
+    int state = SaveDC(back);
+    SelectObject(back, g->strip);
+    RECT all = { 0, 0, w, to - from }, part = { left, from - pos, left + w, to - pos };
+    FillRect(back, &all, page);
+    SetWindowOrgEx(back, part.left, part.top, NULL);
+    SetBkMode(back, TRANSPARENT);
+    draw(back, mem, part);
+    RestoreDC(back, state);
+    DeleteDC(mem);
+    DeleteDC(back);
+}
+
+// Before a step to y: draws what will come into view, up to where the list is going. If this came after the list
+// has moved, the monitor could show a picture in between, with the old rows twice.
+static void DrawAhead(HWND h, Glide* g, int y, HBRUSH page, void (*draw)(HDC, HDC, const RECT&)) {
+    RECT rc;
+    GetClientRect(h, &rc);
+    int pos = *g->pos, d = y - pos, most = rc.bottom / 2, more = g->to - y;
+    if (!g->on || !d || d >= rc.bottom || -d >= rc.bottom || rc.right <= 0) return;
+    int from = d > 0 ? pos + rc.bottom : y, to = d > 0 ? y + rc.bottom : pos;
+    if (g->strip && !g->left && g->stripW == rc.right && from >= g->top && to <= g->bottom) return;
+    if (d > 0 && more > 0) to += more < most ? more : most;
+    if (d < 0 && more < 0) from -= -more < most ? -more : most;
+    LONGLONG start = Micros();
+    HDC dc = GetDC(h);
+    FillStrip(dc, g, 0, rc.right, from, to, page, draw);
+    ReleaseDC(h, dc);
+    g_spent.draw += (int)(Micros() - start);
+}
+
 // WM_PAINT of a list. draw gets a rectangle of the window, which can go on above or below what is visible.
 static void PaintList(HWND h, Glide* list, HBRUSH page, void (*draw)(HDC, HDC, const RECT&)) {
     PAINTSTRUCT ps;
@@ -169,31 +247,15 @@ static void PaintList(HWND h, Glide* list, HBRUSH page, void (*draw)(HDC, HDC, c
     LONGLONG start = Micros(), drawn = start;
     int w = c.right - c.left, pos = *g->pos, top = c.top + pos, bottom = c.bottom + pos;
     if (w > 0 && bottom > top) {
-        HDC back = CreateCompatibleDC(dc);
-        int state = SaveDC(back);
         if (!g->strip || g->left != c.left || g->stripW != w || top < g->top || bottom > g->bottom) {
             int from = top, to = bottom, more = g->on ? g->to - pos : 0, most = rc.bottom / 2;
             if (more > 0 && c.bottom == rc.bottom) to += more < most ? more : most;
             if (more < 0 && !c.top) from -= -more < most ? -more : most;
-            if (g->strip && (g->stripW != w || g->stripH < to - from)) DropStrip(g);
-            if (!g->strip) {
-                g->strip = MemoryPicture(dc, w, to - from);
-                g->stripW = w;
-                g->stripH = to - from;
-            }
-            g->left = c.left;
-            g->top = from;
-            g->bottom = to;
-            HDC mem = CreateCompatibleDC(dc);
-            SelectObject(back, g->strip);
-            RECT all = { 0, 0, w, to - from }, part = { c.left, from - pos, c.right, to - pos };
-            FillRect(back, &all, page);
-            SetWindowOrgEx(back, part.left, part.top, NULL);
-            SetBkMode(back, TRANSPARENT);
-            draw(back, mem, part);
-            DeleteDC(mem);
-            SetWindowOrgEx(back, 0, 0, NULL);
-        } else SelectObject(back, g->strip);
+            FillStrip(dc, g, c.left, w, from, to, page, draw);
+        }
+        HDC back = CreateCompatibleDC(dc);
+        int state = SaveDC(back);
+        SelectObject(back, g->strip);
         drawn = Micros();
         BitBlt(dc, c.left, c.top, w, bottom - top, back, 0, top - g->top, SRCCOPY);
         RestoreDC(back, state);
@@ -216,6 +278,7 @@ static void GlideStep(Glide* g) {
     if (!g->on) return;
     if (*g->pos != g->at) { g->on = false; g->move(*g->pos); return; }
     LONGLONG now = Micros();
+    if (g_frameTime && now - g_frameTime < 2 * g_frameLong) now = g_frameTime;
     double t = (double)(now - g->when) / 1000000, away = g->x - g->to;
     g->when = now;
     if (t < 0) t = 0;
