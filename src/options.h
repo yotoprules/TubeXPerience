@@ -63,6 +63,7 @@ static const Option OPTIONS[] = {
     { L"Window", L"SmoothScrolling", L"0", L"Smooth scrolling", NULL },
     { L"Window", L"Slide", L"1", L"Slide the full screen controls and the side panel in and out", NULL },
     { L"Window", L"TaskbarToolbar", L"0", L"Toolbar with playback buttons in the taskbar", NULL },
+    { L"Window", L"FadeFullscreen", L"0", L"Fade to black when full screen begins or ends", NULL },
     { L"Window", L"NavigationSound", L"1", L"Play the Windows \"Start Navigation\" sound", NULL },
     { L"Window", L"SearchSuggestions", L"1", L"Suggest searches while I type", NULL },
     { NULL, NULL, NULL, L"Subtitles", NULL },

@@ -103,7 +103,8 @@ static void OnFrame() {
             RedrawWindow(g_main, NULL, NULL, RDW_UPDATENOW | RDW_NOCHILDREN);     // not the player: it may be stuck
         }
     }
-    if (!g_glide.on && !g_sideGlide.on && !g_barSlide.on && !g_panelSlide.on) ResetEvent(g_frames);
+    if (g_fading) FadeStep();
+    if (!g_glide.on && !g_sideGlide.on && !g_barSlide.on && !g_panelSlide.on && !g_fading) ResetEvent(g_frames);
     LONGLONG end = Micros();
     bool busy = g_started && !g_paused && !g_mpv;
     InterlockedExchange(&g_frameAfter, (LONG)(end + (!OneProcessor() ? 0 : busy ? end - start : (end - start) / 2)));

@@ -93,7 +93,7 @@ enum { FORMAT_COUNT = sizeof FORMATS / sizeof FORMATS[0] };
 struct Sound { int format; Str url, info; };
 // codec: h, v or a as in FORMATS, and h for b and f too. sound: what the stream has as sound itself, if it is one of
 // those. file: H.264 as one large file.
-struct Stream { Str name, url, info, sound; int width, height, fps; wchar_t codec; bool file; };
+struct Stream { Str name, url, info, sound; int width, height, fps; wchar_t codec; bool file; int tall = 0; };     // tall: height is the one in the name
 
 // Passes a program's output to the window line by line.
 struct Reader { HANDLE pipe; int serial; UINT lineMsg, exitMsg; };
@@ -795,7 +795,9 @@ static void SoundEndTick() {
     RelaySoundEnds(g_length <= 0 || g_pos >= g_length - 20 || now - moved > 5000);
 }
 
-static void SetFullscreen(bool on) {
+#include "fade.h"
+
+static void SwitchFullscreen(bool on) {
     if (on == g_fullscreen) return;
     g_fullscreen = on;
     g_barShown = g_barSlide.on = false;
@@ -819,7 +821,7 @@ static void SetFullscreen(bool on) {
 }
 
 static void ShowPlayerView(bool on) {
-    if (!on) SetFullscreen(false);
+    if (!on) { SwitchFullscreen(false); EndFade(); }
     g_playerView = on;
     if (!on) StopSlides();
     if (on) SetTimer(g_main, TIMER_MOUSE, 100, NULL); else KillTimer(g_main, TIMER_MOUSE);
@@ -2531,6 +2533,7 @@ static void AddStream(const std::vector<Str>& r) {
     st.codec = L'h';
     st.file = false;
     st.width = _wtoi(r[9].c_str());
+    st.tall = _wtoi(r[10].c_str());
     for (int i = 0; i < FORMAT_COUNT; i++) if (n == FORMATS[i].id) {
         if (FORMATS[i].codec == L'b') {
             if (!g_live) break;        // only as "Auto"
@@ -3354,7 +3357,7 @@ static bool HandleKey(const MSG& msg) {
     int vol = (int)SendMessageW(g_volume, TBM_GETPOS, 0, 0);
     switch (msg.wParam) {
     case VK_ESCAPE:
-        if (g_fullscreen) SetFullscreen(false);
+        if (g_fullscreen || g_fading) SetFullscreen(false);
         else if (g_sideMode) OpenSide(g_sideMode);     // closes it
         else { NavSound(); BackToResults(L""); }
         return true;
@@ -3475,6 +3478,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR said, int show) {
     wc.lpszClassName = L"TxpGrid";
     wc.style = 0;
     wc.hbrBackground = NULL;
+    RegisterClassW(&wc);
+    wc.lpfnWndProc = FadeProc;
+    wc.lpszClassName = L"TxpFade";
     RegisterClassW(&wc);
     wc.lpfnWndProc = AccountProc;
     wc.lpszClassName = L"TxpAccount";
