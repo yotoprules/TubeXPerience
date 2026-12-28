@@ -340,7 +340,7 @@ If something goes wrong
   No sound: set Audio=234,233 in TubeXPerience.ini to use AAC.
   Sound but no picture on Windows XP to 8: some old graphics cards refuse Direct3D.
   TubeXPerience notices that, plays on with DirectDraw or OpenGL, and keeps what worked
-  as PictureOutput in TubeXPerience.ini. Delete that line to have it try again.
+  as VideoOutput in TubeXPerience.ini. Delete that line to have it try again.
   Boxes instead of Japanese, Chinese or Korean titles: install the East Asian
   language files in Control Panel > Regional and Language Options > Languages.
 

@@ -173,6 +173,7 @@ struct LineKind { std::string text; int count; };
 static std::vector<LineKind> g_lineKinds;      // how often the player has said what, see WorthLogging
 static int g_filmRefusals;             // how often YouTube has refused the file of this video
 static int g_filmSerial;
+static bool g_overlayRefused;      // DirectDraw works, but not with an overlay for this video
 static bool g_shrink;              // so from now on large videos are made smaller first
 static int g_picture;              // how MPlayer shows the picture, see PICTURES
 static int g_pictureFrom;          // where in the video it was tried
@@ -748,8 +749,25 @@ static void PlayerCmd(const Str& s) {
     WriteFile(g_playerIn, a.data(), (DWORD)a.size(), &n, NULL);
 }
 
+static Str g_playing;                  // the resolution that the player got
+
+// For the log: how much work the video was. 100% is one whole processor.
+static void LogPlayerWork() {
+    FILETIME made, ended, kernel, user, now;
+    if (!g_started || !g_playerProc || !GetProcessTimes(g_playerProc, &made, &ended, &kernel, &user)) return;
+    GetSystemTimeAsFileTime(&now);
+    LONGLONG t[4];
+    const FILETIME* f[4] = { &made, &kernel, &user, WaitForSingleObject(g_playerProc, 0) == WAIT_OBJECT_0 ? &ended : &now };
+    for (int i = 0; i < 4; i++) t[i] = (LONGLONG)f[i]->dwHighDateTime << 32 | f[i]->dwLowDateTime;
+    int ms = (int)((t[3] - t[0]) / 10000);
+    if (ms < 5000) return;
+    Log(L"The player ran for " + Num(ms / 1000) + L" s and used " + Num((int)((t[1] + t[2]) / 100 / ms)) + L"% of a processor, for " +
+        g_playing + L" up to " + Clock(g_pos));
+}
+
 static void StopPlayer() {
     KeepPosition();
+    LogPlayerWork();
     g_playerSerial++;
     if (g_playerIn) { CloseHandle(g_playerIn); g_playerIn = NULL; }
     if (g_playerJob) { TerminateJobObject(g_playerJob, 0); CloseHandle(g_playerJob); g_playerJob = NULL; }
@@ -876,19 +894,53 @@ static void ShowInfo() {
 // say that they can do it and then refuse, and MPlayer tries again at every picture and never gives up. DirectDraw comes
 // next: it lets the graphics card enlarge the picture, as Direct3D does. What works is kept together with the name of the
 // graphics card, because the folder may move to another PC.
-static const wchar_t* const PICTURES[] = { L"", L"directx", L"gl", L"directx:noaccel" };
-enum { PICTURE_COUNT = sizeof PICTURES / sizeof *PICTURES };
+static const wchar_t* const PICTURES[] = { L"", L"directx", L"directx:noaccel", L"gl" };
+enum { PICTURE_COUNT = sizeof PICTURES / sizeof *PICTURES, OVERLAY = 1 };
+// With an overlay the graphics card also converts the colors, which saves an old processor a lot of work. But the
+// SiS M650 made one 640 pixels wide and refused 854. So wide videos are made to fit first: cut to a width that can be
+// divided by 16, or else made smaller. Only if that does not help either, that video is shown another way.
+enum { FIT_NONE, FIT_CUT, FIT_SMALLER, FIT_NEVER };
+static int g_fit, g_fitWidth;          // for videos that are at least this wide
+enum { FIT_WIDTH = 720 };              // DVDs are as wide, so every overlay should do that
+
+static int FitFor(const Stream& st) { return g_picture == OVERLAY && g_fit && st.width >= g_fitWidth ? g_fit : FIT_NONE; }
+static int PictureFor(const Stream& st) { return FitFor(st) == FIT_NEVER ? OVERLAY + 1 : g_picture; }
+
+// The overlay was refused. Says whether there is something left to try with it.
+static bool FitMore(const Stream& st) {
+    if (g_picture != OVERLAY || FitFor(st) == FIT_NEVER) return false;
+    int next = FitFor(st) + 1;
+    if (next == FIT_CUT && !(st.width & 15)) next++;
+    if (next == FIT_SMALLER && st.width <= FIT_WIDTH) next++;
+    g_fit = next;
+    g_fitWidth = st.width;
+    return true;
+}
+
+// As "way fit width card". 0.21's first test build had another name for it, and could keep a slow way without need.
+static Str PictureText() {
+    if (!g_picture) return Str();
+    bool fit = g_fit && g_fit != FIT_NEVER;       // that could also come from another program that has the overlay now
+    return Str(PICTURES[g_picture]) + L" " + Num(fit ? g_fit : 0) + L" " + Num(fit ? g_fitWidth : 0) + L" " + g_card;
+}
 
 static void ReadPicture() {
-    Str kept = Ini(L"Playback", L"PictureOutput", L"");
-    for (int i = 1; i < PICTURE_COUNT; i++) if (kept == Str(PICTURES[i]) + L" " + g_card) { g_picture = i; g_pictureKept = true; }
+    std::vector<Str> kept = Split(Ini(L"Playback", L"VideoOutput", L""), L' ');
+    if (kept.size() < 4) return;
+    for (int i = 1; i < PICTURE_COUNT; i++) if (kept[0] == PICTURES[i]) g_picture = i;
+    g_fit = _wtoi(kept[1].c_str());
+    g_fitWidth = _wtoi(kept[2].c_str());
+    if (g_fit < 0 || g_fit >= FIT_NEVER) g_fit = 0;
+    if (PictureText() != Ini(L"Playback", L"VideoOutput", L"")) g_picture = g_fit = 0;     // another graphics card
+    g_pictureKept = g_picture != 0;
 }
 
 static void KeepPicture() {
     g_pictureKept = true;
-    Str now = g_picture ? Str(PICTURES[g_picture]) + L" " + g_card : Str();
-    if (Ini(L"Playback", L"PictureOutput", L"") == now) return;
-    WritePrivateProfileStringW(L"Playback", L"PictureOutput", now.empty() ? NULL : now.c_str(), g_ini.c_str());
+    WritePrivateProfileStringW(L"Playback", L"PictureOutput", NULL, g_ini.c_str());
+    Str now = PictureText();
+    if (Ini(L"Playback", L"VideoOutput", L"") == now) return;
+    WritePrivateProfileStringW(L"Playback", L"VideoOutput", now.empty() ? NULL : now.c_str(), g_ini.c_str());
 }
 
 static void StartPlayer(int from) {
@@ -911,6 +963,7 @@ static void StartPlayer(int from) {
     SubsAt(from);
     if (!from) SponsorUserSeek(0);
     const Stream& st = g_streams[g_stream];
+    g_playing = st.name;
     Log(L"Playing " + st.name + (from ? L" from " + Clock(from) : Str()));
     Str options = Ini(L"Playback", L"MPlayerOptions",
         L"-cache 8192 -cache-min 5 -framedrop -lavdopts skiploopfilter=all:fast:threads=2 "
@@ -941,8 +994,11 @@ static void StartPlayer(int from) {
     // the picture is made smaller before it gets to the card.
     int screen = GetSystemMetrics(SM_CXSCREEN);
     // DirectDraw paints the window in this color, by default bright green, and it can be seen above and below the picture.
-    if (g_picture) cmd += Str(L" -colorkey 0x000010 -vo ") + PICTURES[g_picture];
-    if (g_shrink && st.width > 1280) cmd += L" -vf scale=1280:-2";
+    // The message level is for the log: only then it says why the graphics card refused.
+    if (g_picture) cmd += Str(L" -msglevel vo=6 -colorkey 0x000010 -vo ") + PICTURES[PictureFor(st)];
+    if (FitFor(st) == FIT_CUT) cmd += L" -vf crop=" + Num(st.width & ~15) + L":" + Num(st.height);
+    else if (FitFor(st) == FIT_SMALLER) cmd += L" -vf scale=" + Num(FIT_WIDTH) + L":" + Num((st.height * FIT_WIDTH / st.width + 2) & ~3);
+    else if (g_shrink && st.width > 1280) cmd += L" -vf scale=1280:-2";
     if (st.width > screen) cmd += L" -xy " + Num(screen);
     // No -audiofile-cache: with it, MPlayer can hang after the second seek.
     Str sound = !st.sound.empty() ? Str() : g_relayed ? g_relay : g_sound >= 0 ? g_sounds[g_sound].url : Str();
@@ -980,7 +1036,7 @@ static void StartPlayer(int from) {
     }
     if (g_mpv) MpvConnect();
     StartReader(out, g_playerSerial, WM_PLAYER_LINE, WM_PLAYER_EXIT);
-    g_noPicture = g_noTexture = false;
+    g_noPicture = g_noTexture = g_overlayRefused = false;
     g_lineKinds.clear();
     ShowInfo();
     g_busySince = GetTickCount();
@@ -1096,6 +1152,16 @@ static bool WorthLogging(const std::string& raw) {
 // Direct3D or whatever was asked for does not work here. Tries the next way, and gives up after the last one.
 static void PictureRefused() {
     if (g_mpv) return;
+    const Stream& st = g_streams[g_stream];
+    if (g_overlayRefused && FitMore(st)) {
+        g_pictureKept = false;
+        g_pictureFrom = g_pos;
+        Log(L"The graphics card refused an overlay of this size, " + Str(g_fit == FIT_CUT ? L"trying again a little narrower" :
+            g_fit == FIT_SMALLER ? L"trying again with a smaller picture" : L"showing this video without one"));
+        StartPlayer(g_pos);
+        return;
+    }
+    if (g_picture == OVERLAY && FitFor(st) == FIT_NEVER) g_picture++;       // that one was tried just now
     if (g_picture + 1 >= PICTURE_COUNT) {
         g_picture = 0;                 // so that the next video tries them all again
         KeepPicture();
@@ -1146,13 +1212,14 @@ static void OnPlayerLine(const std::string& raw) {
     if (g_mpv && !MpvNews(s)) return;
     if (WorthLogging(raw)) Log((g_mpv ? L"mpv: " : L"mplayer: ") + s);
     if (raw.find("Allocating OSD texture") != std::string::npos) g_noTexture = true;
+    if (raw.find("can't use overlay mode") != std::string::npos) g_overlayRefused = true;
     // The first one for when Direct3D or DirectDraw is there but not usable, the second for when it is not there at all.
     if (raw.find("Cannot initialize video driver") != std::string::npos ||
         raw.find("Error opening/initializing the selected video_out") != std::string::npos ||
         raw.find("video_out device is incompatible") != std::string::npos) {
         g_noPicture = true;
         // That texture has the size of the window, so a smaller picture does not help there.
-        if (!g_noTexture && !g_shrink && g_streams[g_stream].width > 1280) {
+        if (!g_noTexture && !g_overlayRefused && !g_shrink && g_streams[g_stream].width > 1280) {
             g_shrink = true;
             Log(L"The graphics card refused this size, trying again with a smaller picture");
             StartPlayer(g_pos);
@@ -3309,6 +3376,7 @@ static void StartLog() {
         if (dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) {
             Log(Str(L"Graphics: ") + dd.DeviceString);
             if (g_card.empty()) g_card = dd.DeviceString;
+            while (!g_card.empty() && g_card[g_card.size() - 1] == L' ') g_card.erase(g_card.size() - 1);
         }
     }
     HDC dc = GetDC(NULL);

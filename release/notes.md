@@ -3,7 +3,7 @@
 Videos on graphics cards that refuse Direct3D, and better scrolling.
 
 **What is new**
-- On Windows XP to 8, some old graphics cards, such as the SiS M650, said that they can do Direct3D and then refused it: there was sound but no picture, the processor was at its limit, and the log grew without end. TubeXPerience now goes on with DirectDraw or OpenGL by itself, and remembers what worked.
+- On Windows XP to 8, some old graphics cards, such as the SiS M650, said that they can do Direct3D and then refused it: there was sound but no picture, the processor was at its limit, and the log grew without end. TubeXPerience now goes on with DirectDraw or OpenGL by itself, and remembers what worked. Videos that are too wide for the graphics card's overlay are made to fit it, because without the overlay an old processor has far more to do.
 - The log stays short: a line that the player repeats again and again is left out, and a log ends at 4 MB.
 - Touchpads whose driver does not send the wheel to the window under the pointer now also scroll the panels next to a video.
 - Scrolling is more even on fast PCs, above all on the start page while more videos arrive.
