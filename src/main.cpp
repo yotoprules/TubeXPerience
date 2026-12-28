@@ -56,7 +56,7 @@ enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT
        WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED,
        WM_SAVING_LINE, WM_SAVING_EXIT, WM_SUGGESTED, WM_MEDIA };
 enum { TIMER_TICK = 1, TIMER_MOUSE, TIMER_REDRAW, TIMER_POLL, TIMER_SKIP, TIMER_COPIED };
-enum Job { JOB_NONE, JOB_SEARCH, JOB_LINKS, JOB_RENEW };   // the last gets a new link for the sound
+enum Job { JOB_NONE, JOB_SEARCH, JOB_LINKS, JOB_RENEW };   // the last gets new links for what is playing
 
 enum PictureState { PIC_NONE, PIC_ASKED, PIC_HERE, PIC_FAILED };
 // A picture is kept the way it came, as a small JPEG. It is only unpacked while it is on screen.
@@ -141,8 +141,11 @@ static double g_likeCount = -1;         // of the video that is playing, below 0
 static double g_dislikeCount = -1;      // an estimate, see extras.h
 static int g_resume;                    // where to start once we have them
 static int g_attempts;                  // how often we have asked for this video's links
-static int g_renewals;                  // how often we have asked for a new link for its sound
-static Str g_newSound;                  // that link
+static int g_renewals;                  // how often we have asked for a new link for its sound or picture
+static DWORD g_renewedAt;
+static Str g_newSound, g_newFilm;       // those links
+static bool g_soundWaits, g_filmWaits;  // which of them YouTube has refused
+static int g_filmWaiting;               // g_filmSerial of that picture: the user can pick another meanwhile
 static Str g_ytError;
 static bool g_ageLimit;            // yt-dlp says that the video is age-restricted
 // Who the video that is playing was asked for as: nobody, or the user, with one of the two sign-ins.
@@ -2694,9 +2697,50 @@ static Str FileSize(const Str& url) {
     return p == Str::npos ? Str() : url.substr(p + 5, url.find(L'&', p) - p - 5);
 }
 
-// The answer to JOB_RENEW. MPlayer has been playing on with the sound it had.
-static void RenewSound() {
-    if (!g_relayed || g_ended) return;
+static Str FormatOf(const Str& url) {
+    size_t p = url.find(L"itag=");
+    return p == Str::npos ? Str() : url.substr(p + 5, url.find(L'&', p) - p - 5);
+}
+
+// Asks for new links for the sound or the picture, or both, while the player plays on with what it has. They come from
+// the same answer, and YouTube often refuses both at the same time. Returns whether they are on their way.
+static bool Renew(bool sound) {
+    enum { RENEWALS = 4, FORGET_MS = 300000 };         // about one link in two works. Later on, all counts anew
+    bool& waits = sound ? g_soundWaits : g_filmWaits;
+    if (g_job == JOB_RENEW && (!waits || (!sound && g_filmWaiting != g_filmSerial))) {
+        if (!sound) g_filmWaiting = g_filmSerial;
+        return waits = true;
+    }
+    if (g_job != JOB_NONE || g_ended) return false;
+    if (GetTickCount() - g_renewedAt > FORGET_MS) g_renewals = 0;
+    if (g_renewals >= RENEWALS) return false;
+    g_renewals++;
+    g_renewedAt = GetTickCount();
+    g_newSound.clear();
+    g_newFilm.clear();
+    g_soundWaits = sound;
+    g_filmWaits = !sound;
+    g_filmWaiting = g_filmSerial;
+    return RunYtDlp(JOB_RENEW, L"https://www.youtube.com/watch?v=" + g_playId,
+                    sound ? L"Getting a new link for the sound" : L"Getting a new link for the video");
+}
+
+static void FilmFails();
+
+// The answer to JOB_RENEW. The player has been playing on with what it had.
+static void RenewLinks() {
+    if (g_ended) return;
+    if (g_filmWaits && g_filmWaiting == g_filmSerial) {
+        Str& url = g_streams[g_stream].url;
+        if (g_newFilm.empty() || FileSize(url) != FileSize(g_newFilm)) { FilmFails(); return; }
+        for (size_t i = 0; i < g_offered.size(); i++) if (g_offered[i].url == url) g_offered[i].url = g_newFilm;
+        url = g_newFilm;
+        Log(L"The video goes on with the new link");
+        RelayRenewFilm(ToUtf8(url));
+    }
+    if (g_started) Status(g_paused ? L"Paused" : L"Playing");
+    else { g_busyText = L"Buffering"; Status(L"Buffering..."); }
+    if (!g_soundWaits || !g_relayed) return;
     if (g_newSound.empty()) { UseAac(); return; }
     Str& url = g_sounds[g_sound].url;
     bool same = FileSize(url) == FileSize(g_newSound);
@@ -2707,22 +2751,13 @@ static void RenewSound() {
         PickSound();
         return;
     }
-    Log(L"Playing on with the new link");
+    Log(L"The sound goes on with the new link");
     RelayRenew(ToUtf8(url));
-    if (g_started) Status(g_paused ? L"Paused" : L"Playing");
-    else { g_busyText = L"Buffering"; Status(L"Buffering..."); }
 }
 
-// YouTube refuses the file of a video. New links may help once, after that it has to be H.264.
-static void OnFilmRefused(int status) {
-    if (!status) {                     // MPlayer has missed a part of a live video
-        Log(L"Going on where the live video is now");
-        g_liveGap = true;
-        if (!g_paused && !g_ended) { g_paused = true; TogglePause(); }
-        return;
-    }
-    Log(L"YouTube did not give the video: " + Num(status));
-    if (g_ended || g_job != JOB_NONE) return;
+// YouTube refuses the file of a video, and new links have not helped while it was playing. All is started anew once, after
+// that it has to be H.264.
+static void FilmFails() {
     if (g_pos) g_resume = g_pos;
     EnablePlayerControls(false);
     SetWindowTextW(g_pause, L"Pause");
@@ -2737,6 +2772,20 @@ static void OnFilmRefused(int status) {
     if (last) GiveUp(why); else UseH264(why);
 }
 
+static void OnFilmRefused(int status) {
+    if (!status) {                     // MPlayer has missed a part of a live video
+        Log(L"Going on where the live video is now");
+        g_liveGap = true;
+        if (!g_paused && !g_ended) { g_paused = true; TogglePause(); }
+        return;
+    }
+    Log(L"YouTube did not give the video: " + Num(status));
+    if (g_ended || g_job == JOB_LINKS) return;
+    if (!g_live && Renew(false)) return;
+    if (g_job == JOB_RENEW) DropYtDlp();
+    FilmFails();
+}
+
 static void OnSoundReady(int status) {
     if (!g_relayed) g_busyText.clear();
     if (!status) {
@@ -2747,12 +2796,7 @@ static void OnSoundReady(int status) {
     }
     Log(L"YouTube did not give the sound: " + Num(status));
     if (!g_relayed) { if (!LookUpAgain(2)) UseAac(); return; }
-    // The next link is as good as after a new start of the video, about one in two.
-    if (g_job == JOB_NONE && !g_ended && g_renewals < 3) {
-        g_renewals++;
-        g_newSound.clear();
-        if (RunYtDlp(JOB_RENEW, L"https://www.youtube.com/watch?v=" + g_playId, L"Getting a new link for the sound")) return;
-    }
+    if (Renew(true)) return;
     if (g_job == JOB_RENEW) DropYtDlp();
     UseAac();
 }
@@ -2767,7 +2811,7 @@ static void FinishYtDlp() {
     Str took = Since(g_busySince);
     Log(L"yt-dlp answered after " + took);
     DropYtDlp();
-    if (job == JOB_RENEW) { RenewSound(); return; }
+    if (job == JOB_RENEW) { RenewLinks(); return; }
     if (job == JOB_SEARCH) {
         WarmYtDlp(false);     // the next one loads while the user reads the results
         if (g_videos.empty()) { Status(!g_ytError.empty() ? g_ytError : Filtered() ? Str(L"Nothing found with these filters.") : Str(L"Nothing found.")); return; }
@@ -2813,6 +2857,7 @@ static void OnYtDlpLine(const std::string& raw) {
     if (r.size() < 17) return;
     if (g_job == JOB_SEARCH) { AddVideo(r); return; }
     if (g_job == JOB_RENEW && g_sound >= 0 && _wtoi(r[5].c_str()) == g_sounds[g_sound].format) g_newSound = r[6];
+    if (g_job == JOB_RENEW && FormatOf(r[6]) == FormatOf(g_streams[g_stream].url)) g_newFilm = r[6];
     if (g_job != JOB_LINKS) return;
     g_length = _wtoi(r[1].c_str());
     g_live = r[2] == L"is_live";

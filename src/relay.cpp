@@ -206,7 +206,9 @@ static bool g_filmRead;                        // we have looked
 static std::string g_liveSoundUrl;             // of a live video in pieces, whose picture is g_filmUrl
 static int g_liveFirst;                        // the piece that both begin with, 0 if not known yet
 static HWND g_filmWindow;
-static UINT g_filmMsg;                         // 0 after it was posted
+static UINT g_filmMsg;                         // of a live video: 0 after it was posted
+static int g_filmLink;                         // as g_link and g_told, for a video that is one file
+static DWORD g_filmTold;
 static int g_filmSerial;
 static HANDLE g_wake;                          // semaphore
 
@@ -410,6 +412,8 @@ std::string RelayFilm(const std::string& url, bool mplayer, HWND window, UINT ms
     g_filmWindow = window;
     g_filmMsg = msg;
     g_filmSerial = serial;
+    g_filmLink++;
+    g_filmTold = 0;
     int turn = g_videoTurn;
     LeaveCriticalSection(&g_lock);
     return g_base + "film/" + Number(turn) + (url.find("webm") != std::string::npos ? ".webm" : ".mp4");
@@ -828,13 +832,28 @@ void RelayRenew(const std::string& url) {
     LeaveCriticalSection(&g_lock);
 }
 
+void RelayRenewFilm(const std::string& url) {
+    EnterCriticalSection(&g_lock);
+    if (!g_filmUrl.empty()) { g_filmUrl = url; g_filmLink++; g_filmTold = 0; }
+    LeaveCriticalSection(&g_lock);
+}
+
 // The program gets a new link, or restarts MPlayer with other sound. One report for each link is
 // enough, however often MPlayer connects. After half a minute without an answer there is another.
 static void ReportRefusal(int turn, int link, int status) {
     EnterCriticalSection(&g_lock);
     if (turn == g_turn && link == g_link && (!g_told || GetTickCount() - g_told > 30000)) {
         g_told = GetTickCount() | 1;
-        PostMessageW(g_window, g_soundMsg, g_soundSerial, status);
+        PostMessageW(g_window, g_soundMsg, g_soundSerial, status ? status : -1);
+    }
+    LeaveCriticalSection(&g_lock);
+}
+
+static void ReportFilmRefusal(int turn, int link, int status) {
+    EnterCriticalSection(&g_lock);
+    if (turn == g_videoTurn && link == g_filmLink && (!g_filmTold || GetTickCount() - g_filmTold > 30000)) {
+        g_filmTold = GetTickCount() | 1;
+        PostMessageW(g_filmWindow, g_filmMsg, g_filmSerial, status ? status : -1);
     }
     LeaveCriticalSection(&g_lock);
 }
@@ -845,6 +864,7 @@ static bool ServeFilm(SOCKET s, int turn, bool ranged, long long at) {
     EnterCriticalSection(&g_lock);
     std::string url = turn == g_videoTurn ? g_filmUrl : std::string();
     long long total = g_filmTotal;
+    int link = g_filmLink;
     LeaveCriticalSection(&g_lock);
     Net* n = url.empty() ? NULL : TakeNet();
     if (!n) { Refuse(s); return true; }
@@ -869,24 +889,33 @@ static bool ServeFilm(SOCKET s, int turn, bool ranged, long long at) {
         (ranged ? "\r\nContent-Range: bytes " + Big(at) + "-" + Big(total - 1) + "/" + Big(total) : std::string()) + "\r\nConnection: close\r\n\r\n";
     Passing to = { s, turn, at, false, true, order };
     if (total) to.lost = !SendAll(s, head.data(), head.size());
-    DWORD since = GetTickCount();
+    DWORD since = 0;
     while (total && !to.lost && to.at < total && CurrentVideo(turn) && !HungUp(s)) {
+        EnterCriticalSection(&g_lock);
+        if (link != g_filmLink && turn == g_videoTurn) { link = g_filmLink; url = g_filmUrl; tries = 0; }
+        LeaveCriticalSection(&g_lock);
         long long from = to.at, until = from + FILM_PART - 1;
         // If a part is refused, every other try is for all of the rest.
         std::string part = tries % 2 || until >= total ? std::string() : Big(until);
         Get(n, url, "Range: bytes=" + Big(from) + "-" + part + "\r\n", Pass, &to, &status);
         if (to.lost || to.at >= total) break;
-        if (to.at > from) { tries = 0; since = GetTickCount(); continue; }
-        if (!tries++) Note("The video from " + Number((int)(from >> 10)) + " KB was refused (" + Number(status) + "), trying again");
-        if (tries >= 4 && (status > 0 || GetTickCount() - since > 8000)) break;
+        if (to.at > from) {
+            if (tries) Note("The video came after " + Number(tries) + " refusals");
+            tries = 0;
+            continue;
+        }
+        if (!tries++) {
+            since = GetTickCount();
+            Note("The video from " + Number((int)(from >> 10)) + " KB was refused (" + Number(status) + "), trying again");
+        }
+        // As with the sound: a new link usually works, and the player goes on with what it has until that is here.
+        if (tries >= 2 && (status > 0 || GetTickCount() - since > 8000)) ReportFilmRefusal(turn, link, status);
         Sleep(400);
     }
     ReturnNet(n);
-    if (to.lost || (total && to.at >= total) || HungUp(s)) return g_filmMPlayer || total - at < LITTLE;
-    EnterCriticalSection(&g_lock);
-    if (turn == g_videoTurn && g_filmMsg) { PostMessageW(g_filmWindow, g_filmMsg, g_filmSerial, status ? status : -1); g_filmMsg = 0; }
-    LeaveCriticalSection(&g_lock);
-    if (!total) Refuse(s);
+    if (total) return g_filmMPlayer || total - at < LITTLE;
+    ReportFilmRefusal(turn, link, status);
+    Refuse(s);
     return true;
 }
 
