@@ -3373,6 +3373,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (!MayEnd()) return 0;
         break;
     case WM_DESTROY:
+        EndFade();
         CloseBox();
         TellToolbar(true, true);
         EndSavings();
