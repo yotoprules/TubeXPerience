@@ -169,6 +169,7 @@ Options
     video it takes longer steps, to leave the processor to MPlayer.
   - Slide the full screen controls and the side panel in and out, on at first.
   - Toolbar with playback buttons in the taskbar, off at first, see below.
+  - Fade to black when full screen begins or ends, off at first.
   - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
     It is the one set for Windows Explorer in Sounds and Audio Devices.
   - Suggest searches while you type, on at first.

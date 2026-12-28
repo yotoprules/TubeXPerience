@@ -18,7 +18,7 @@ static Slide g_fadeSlide = { FADE_MS };
 static int g_blackSteps;
 static LONGLONG g_blackSince;
 static RECT g_fadeRect;                // the monitor
-static Still g_still, g_shade, g_before;       // of the whole monitor: the picture, how it is shown now, and before full screen
+static Still g_still, g_shade, g_beforeFull;       // of the whole monitor: the picture, how it is shown now, and before full screen
 static RECT g_filmRect;                // the video in the still
 
 static void DropStill(Still* s) {
@@ -101,7 +101,7 @@ static void EndFade() {
     g_fadeSlide.on = false;
     DropStill(&g_still);
     DropStill(&g_shade);
-    if (!g_fullscreen) DropStill(&g_before);
+    if (!g_fullscreen) DropStill(&g_beforeFull);
 }
 
 static bool GlassOn() {
@@ -128,9 +128,9 @@ static void NextStill() {
     RECT was = g_filmRect, now = FilmRect(), all = { 0, 0, w, h };
     Still next;
     // Without the picture from before, there is nothing right to show around the video.
-    if ((!g_fullscreen && (g_before.w != w || g_before.h != h)) || !g_still.picture || !MakeStill(&next, w, h)) { DropStill(&g_still); return; }
+    if ((!g_fullscreen && (g_beforeFull.w != w || g_beforeFull.h != h)) || !g_still.picture || !MakeStill(&next, w, h)) { DropStill(&g_still); return; }
     HDC from = CreateCompatibleDC(NULL), to = CreateCompatibleDC(NULL);
-    HGDIOBJ oldTo = SelectObject(to, next.picture), oldFrom = SelectObject(from, g_fullscreen ? g_still.picture : g_before.picture);
+    HGDIOBJ oldTo = SelectObject(to, next.picture), oldFrom = SelectObject(from, g_fullscreen ? g_still.picture : g_beforeFull.picture);
     if (g_fullscreen) FillRect(to, &all, (HBRUSH)GetStockObject(BLACK_BRUSH));
     else BitBlt(to, 0, 0, w, h, from, 0, 0, SRCCOPY);
     SelectObject(from, g_still.picture);
@@ -143,7 +143,7 @@ static void NextStill() {
     SelectObject(from, oldFrom);
     DeleteDC(from);
     DeleteDC(to);
-    if (g_fullscreen) { DropStill(&g_before); g_before = g_still; g_still = Still(); }
+    if (g_fullscreen) { DropStill(&g_beforeFull); g_beforeFull = g_still; g_still = Still(); }
     DropStill(&g_still);
     g_still = next;
 }
