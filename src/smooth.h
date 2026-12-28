@@ -114,6 +114,7 @@ static void StartFrames() {
 struct Glide {
     void (*move)(int);                 // scrolls the list to a place, and corrects it if there is none
     const int* pos;                    // where the list is
+    void (*changed)(const RECT*) = NULL;       // is told of what looks different, see DrawAgain
     bool on = false;
     int to = 0, at = 0;                // at: where we left it, to notice if someone else has moved it
     double x = 0, speed = 0;           // the exact place, and pixels for each second
@@ -129,20 +130,24 @@ struct Glide {
 static int GlideEnd(const Glide& g) { return g.on && *g.pos == g.at ? g.to : *g.pos; }
 
 // For the log: where the time of the steps goes, in microseconds, and how often a picture was unpacked.
-static struct { int bar, move, draw, copy, unpack, unpacked; } g_spent;
+// ahead: next to the steps, for later ones. parts: what a step had to draw itself, see bands.h.
+static struct { int bar, barMost, move, draw, copy, unpack, unpacked, ahead, parts; } g_spent;
 
 // Drawing the scroll bar can take longer than all the rest. On the way it is then only drawn now and then.
 static void SetBar(Glide* g, HWND h, const SCROLLINFO& si) {
     static LONGLONG drawn, cost;       // when, and how long it took
     if (g->on) {
         int moved = si.nPos > g->bar ? si.nPos - g->bar : g->bar - si.nPos;
-        if (MulDiv(moved, si.nPage, si.nMax + 1) < 1 || (cost > 1000 && Micros() - drawn < 100000)) return;
+        // Where a step must be done sooner than that, each time would be seen.
+        int rare = !OneProcessor() && cost > g_frameLong / 2 ? 300000 : 100000;
+        if (MulDiv(moved, si.nPage, si.nMax + 1) < 1 || (cost > 1000 && Micros() - drawn < rare)) return;
     }
     LONGLONG start = Micros();
     SetBar(h, &si);
     drawn = Micros();
     cost = drawn - start;
     g_spent.bar += (int)cost;
+    if (cost > g_spent.barMost) g_spent.barMost = (int)cost;
     g->bar = si.nPos;
 }
 
@@ -154,6 +159,7 @@ static void DropStrip(Glide* g) {
 // Instead of InvalidateRect: something in the list looks different now, maybe also below what is visible.
 static void DrawAgain(Glide* g, HWND h, const RECT* r) {
     DropStrip(g);
+    if (g->changed) g->changed(r);
     InvalidateRect(h, r, FALSE);
 }
 

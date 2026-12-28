@@ -1813,7 +1813,8 @@ static void ItemsBetween(int top, int bottom, int* first, int* last) {
 }
 
 static void ScrollTo(int y);
-static Glide g_glide = { ScrollTo, &g_scroll };
+static void BandsChanged(const RECT* r);
+static Glide g_glide = { ScrollTo, &g_scroll, BandsChanged };
 
 static void RedrawItem(int i) {
     RECT r = ItemRect(i);
@@ -2008,12 +2009,14 @@ static bool Unpacked(Picture* p, int w, int h, int round, COLORREF back) {
 
 static void DrawGrid(HDC dc, HDC mem, const RECT& c);
 
+#include "bands.h"
+
 static void RedrawPicture(int i, bool thumb) {
     RECT r = ItemRect(i);
     if (!thumb) r.top += THUMB_H + S(8);
     r.right = r.left + (thumb ? THUMB_W : AVATAR);
     r.bottom = r.top + (thumb ? THUMB_H : AVATAR);
-    RedrawPart(&g_glide, g_list, r, BrushOf(SHADE_PAGE), DrawGrid);
+    if (UseBands()) BandsPicture(r); else RedrawPart(&g_glide, g_list, r, BrushOf(SHADE_PAGE), DrawGrid);
 }
 
 static void UnpackAhead() {
@@ -2022,7 +2025,14 @@ static void UnpackAhead() {
     RECT rc;
     GetClientRect(g_list, &rc);
     int first = ((g_scroll - g_headH - GAP) / g_itemH - 1) * g_columns, last = ((g_scroll - g_headH + rc.bottom) / g_itemH + 2) * g_columns;
-    for (int i = first < 0 ? 0 : first; i < last && i < (int)g_videos.size(); i++) {
+    // With bands, also those of the next window, and only then those above.
+    int begin = first, more = UseBands() ? (rc.bottom / g_itemH + 1) * g_columns : 0;
+    if (more) { last += more; begin += g_columns; first -= g_columns; }
+    if (last > (int)g_videos.size()) last = (int)g_videos.size();
+    if (first < 0) first = 0;
+    if (begin < first) begin = first;
+    for (int n = 0; n < last - first; n++) {
+        int i = begin + n < last ? begin + n : first + begin + n - last;
         Video& v = g_videos[i];
         if (v.isChannel) continue;
         bool thumb = v.thumb.state == PIC_HERE && !v.thumb.bitmap;
@@ -2031,7 +2041,7 @@ static void UnpackAhead() {
         bool here = thumb ? Unpacked(p, THUMB_W, THUMB_H, S(8), ColorOf(SHADE_PAGE))
                           : Unpacked(p, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE));
         if (here && p->grey) { p->grey = false; RedrawPicture(i, thumb); }
-        if (here) i--;                 // its other picture
+        if (here) n--;                 // its other picture
         else if (!g_unpacked) return;  // the thread has something to do, and says when it is done
     }
 }
@@ -2058,11 +2068,12 @@ static void WantPictures() {
     int first = (g_scroll - g_headH - GAP) / g_itemH * g_columns, last = ((g_scroll - g_headH + rc.bottom) / g_itemH + 2) * g_columns;
     // While scrolling smoothly, more of them stay unpacked, about 12 MB at 100%, for the way back.
     int page = (rc.bottom / g_itemH + 1) * g_columns * (g_smooth ? 3 : 1);
+    int asked = last + (UseBands() ? (rc.bottom / g_itemH + 1) * g_columns : 0);       // see bands.h
     for (int i = 0; i < (int)g_videos.size(); i++) {
         Video& v = g_videos[i];
         if (i < first - page || i >= last + page) { FreePicture(&v.thumb); FreePicture(&v.avatar); }
         if (i < first - KEEP_AROUND - page || i >= last + KEEP_AROUND + page) { ForgetPicture(&v.thumb); ForgetPicture(&v.avatar); }
-        if (i < first || i >= last) continue;
+        if (i < first || i >= asked) continue;
         for (int k = 0; k < 2; k++) {
             Picture& p = k ? v.avatar : v.thumb;
             if (p.state != PIC_NONE || (k && v.face)) continue;
@@ -2123,18 +2134,22 @@ static void ScrollTo(int y) {
     si.nMax = all - 1;
     si.nPage = rc.bottom;
     si.nPos = y;
-    SetBar(&g_glide, g_list, si);
+    // The scroll bar can wait until the step is done, see AfterStep.
+    g_barDue = UseBands() && g_glide.on;
+    if (g_barDue) g_barNext = si; else SetBar(&g_glide, g_list, si);
     if (y == g_scroll) return;
     int d = g_scroll - y;
     if (g_glide.on) UpdateWindow(g_list);      // what is still to be drawn would not move along
-    DrawAhead(g_list, &g_glide, y, BrushOf(SHADE_PAGE), DrawGrid);
+    if (UseBands()) BandsBefore(y, rc); else DrawAhead(g_list, &g_glide, y, BrushOf(SHADE_PAGE), DrawGrid);
     g_scroll = y;
     LONGLONG start = Micros();
     ScrollWindowEx(g_list, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
     g_spent.move += (int)(Micros() - start);
     // On the way it is enough to ask for pictures when another row comes into view.
     if (!g_glide.on || y / g_itemH != (y + d) / g_itemH) WantPictures();
+    g_stepping = true;
     UpdateWindow(g_list);
+    g_stepping = false;
 }
 
 // Moves the grid from where it is, or is on its way to.
@@ -2177,6 +2192,8 @@ static void GridGrows(size_t from) {
     GetClientRect(g_list, &r);
     int top = ItemRect((int)from).top - S(4);
     if (g_glide.strip && g_glide.bottom > top + g_scroll) DropStrip(&g_glide);
+    RECT news = { 0, top, r.right, 1 << 29 };
+    BandsChanged(&news);
     if (top > r.top) r.top = top;
     if (r.top < r.bottom) InvalidateRect(g_list, &r, FALSE);
 }
@@ -2231,10 +2248,13 @@ static void DrawPicture(HDC dc, HDC mem, Picture* p, int x, int y, int w, int h,
         SelectObject(mem, old);
         return;
     }
+    int state = SaveDC(dc);            // nothing of it may be left around the picture that comes later
+    IntersectClipRect(dc, x, y, x + w, y + h);
     SelectObject(dc, GetStockObject(DC_BRUSH));
     SelectObject(dc, GetStockObject(NULL_PEN));
     SetDCBrushColor(dc, ColorOf(SHADE_NO_PICTURE));
     RoundRect(dc, x, y, x + w + 1, y + h + 1, round * 2, round * 2);
+    RestoreDC(dc, state);
 }
 
 static int TextHeight(HDC dc) { TEXTMETRICW tm; GetTextMetricsW(dc, &tm); return tm.tmHeight; }
@@ -2280,7 +2300,7 @@ static void DrawWatched(HDC dc, const Video& v, int x, int bottom, int w) {
 }
 
 // The list moves, or has just stopped. Until a moment later, no picture is unpacked while drawing.
-static bool Scrolling() { return g_smooth && (g_glide.on || Micros() - g_glide.when < 1000000); }
+static bool Scrolling() { return g_smooth && (g_drawingAhead || g_glide.on || Micros() - g_glide.when < 1000000); }
 
 static void DrawVideo(HDC dc, HDC mem, Video& v, const RECT& r) {
     int x = r.left, y = r.top;
@@ -2340,11 +2360,17 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     RECT rc;
     GetClientRect(h, &rc);
     switch (m) {
-    case WM_PAINT: PaintList(h, &g_glide, BrushOf(SHADE_PAGE), DrawGrid); return 0;
+    case WM_PAINT:
+        if (UseBands()) PaintBands(); else PaintList(h, &g_glide, BrushOf(SHADE_PAGE), DrawGrid);
+        return 0;
+    case WM_SHOWWINDOW:
+        if (!wp) DropBands();
+        break;
     case WM_ERASEBKGND: return 1;
     case WM_SIZE: LayoutGrid(); return 0;
     case WM_TIMER:
         if (wp == TIMER_AHEAD) UnpackAhead();
+        if (wp == TIMER_BANDS && !g_glide.on) BandsAhead(3000);
         return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS:
         if (!g_videos.empty()) RedrawItem(g_selected);
