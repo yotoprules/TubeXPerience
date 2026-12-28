@@ -143,7 +143,7 @@ static int g_resume;                    // where to start once we have them
 static int g_attempts;                  // how often we have asked for this video's links
 static int g_renewals;                  // how often we have asked for a new link for its sound or picture
 static DWORD g_renewedAt;
-static Str g_newSound, g_newFilm;       // those links
+static Str g_newSound, g_newFilm;       // those links. One that was not needed is kept until it is
 static bool g_soundWaits, g_filmWaits;  // which of them YouTube has refused
 static int g_filmWaiting;               // g_filmSerial of that picture: the user can pick another meanwhile
 static Str g_ytError;
@@ -1307,6 +1307,8 @@ static bool LookUp() {
     g_sound = -1;
     g_doubtful = false;
     g_attempts++;
+    g_newSound.clear();
+    g_newFilm.clear();
     return RunYtDlp(JOB_LINKS, L"https://www.youtube.com/watch?v=" + g_playId, L"Getting the video");
 }
 
@@ -2697,6 +2699,8 @@ static Str FileSize(const Str& url) {
     return p == Str::npos ? Str() : url.substr(p + 5, url.find(L'&', p) - p - 5);
 }
 
+static void RenewLinks();
+
 static Str FormatOf(const Str& url) {
     size_t p = url.find(L"itag=");
     return p == Str::npos ? Str() : url.substr(p + 5, url.find(L'&', p) - p - 5);
@@ -2712,6 +2716,15 @@ static bool Renew(bool sound) {
         return waits = true;
     }
     if (g_job != JOB_NONE || g_ended) return false;
+    // The last answer had both, and only one was needed. On a Pentium 4 the next answer takes 10 seconds.
+    const Str& spare = sound ? g_newSound : g_newFilm;
+    if (!spare.empty() && FileSize(spare) == FileSize(sound ? g_sounds[g_sound].url : g_streams[g_stream].url)) {
+        g_soundWaits = sound;
+        g_filmWaits = !sound;
+        g_filmWaiting = g_filmSerial;
+        RenewLinks();
+        return true;
+    }
     if (GetTickCount() - g_renewedAt > FORGET_MS) g_renewals = 0;
     if (g_renewals >= RENEWALS) return false;
     g_renewals++;
@@ -2735,6 +2748,7 @@ static void RenewLinks() {
         if (g_newFilm.empty() || FileSize(url) != FileSize(g_newFilm)) { FilmFails(); return; }
         for (size_t i = 0; i < g_offered.size(); i++) if (g_offered[i].url == url) g_offered[i].url = g_newFilm;
         url = g_newFilm;
+        g_newFilm.clear();
         Log(L"The video goes on with the new link");
         RelayRenewFilm(ToUtf8(url));
     }
@@ -2745,6 +2759,7 @@ static void RenewLinks() {
     Str& url = g_sounds[g_sound].url;
     bool same = FileSize(url) == FileSize(g_newSound);
     url = g_newSound;
+    g_newSound.clear();
     if (!same) {                         // not the file that MPlayer has begun to read
         g_resume = g_pos;
         StopPlayer();
