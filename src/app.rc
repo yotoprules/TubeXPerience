@@ -4,9 +4,11 @@ APP_ICON ICON "app.ico"
 1 RT_MANIFEST "app.manifest"
 ICON_DATA RCDATA "icons.bin"
 EMOJI_DATA RCDATA "emoji.bin"
+TOOLBAR32_DATA RCDATA "toolbar32.dll"
+TOOLBAR64_DATA RCDATA "toolbar64.dll"
 1 VERSIONINFO
-FILEVERSION 0,20,0,0
-PRODUCTVERSION 0,20,0,0
+FILEVERSION 0,21,0,0
+PRODUCTVERSION 0,21,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -14,7 +16,7 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "TubeXPerience"
       VALUE "ProductName", "TubeXPerience"
-      VALUE "FileVersion", "0.20"
+      VALUE "FileVersion", "0.21"
     END
   END
   BLOCK "VarFileInfo"

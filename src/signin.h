@@ -443,7 +443,7 @@ static void OnMore(Fetch* f) {
     Log(Num((int)(g_videos.size() - before)) + L" more videos");
     g_moreAsked = false;
     if (!g_playerView) Status((g_channelOpen ? Str() : Str(PageNow().title)) + ListText());
-    LayoutGrid();
+    GridGrows(before);
 }
 
 // ---------------------------------------------------------------- what the account looks like

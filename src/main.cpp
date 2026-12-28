@@ -10,6 +10,7 @@
 #include <vssym32.h>
 #include <stdlib.h>
 #include <math.h>
+#include <dwmapi.h>
 #include <string>
 #include <vector>
 #include "json.h"
@@ -53,9 +54,9 @@ enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_SUBTITLES };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
        WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED,
-       WM_SAVING_LINE, WM_SAVING_EXIT, WM_SUGGESTED };
+       WM_SAVING_LINE, WM_SAVING_EXIT, WM_SUGGESTED, WM_MEDIA };
 enum { TIMER_TICK = 1, TIMER_MOUSE, TIMER_REDRAW, TIMER_POLL, TIMER_SKIP, TIMER_COPIED };
-enum Job { JOB_NONE, JOB_SEARCH, JOB_LINKS, JOB_RENEW };   // the last gets a new link for the sound
+enum Job { JOB_NONE, JOB_SEARCH, JOB_LINKS, JOB_RENEW };   // the last gets new links for what is playing
 
 enum PictureState { PIC_NONE, PIC_ASKED, PIC_HERE, PIC_FAILED };
 // A picture is kept the way it came, as a small JPEG. It is only unpacked while it is on screen.
@@ -92,7 +93,7 @@ enum { FORMAT_COUNT = sizeof FORMATS / sizeof FORMATS[0] };
 struct Sound { int format; Str url, info; };
 // codec: h, v or a as in FORMATS, and h for b and f too. sound: what the stream has as sound itself, if it is one of
 // those. file: H.264 as one large file.
-struct Stream { Str name, url, info, sound; int width, height, fps; wchar_t codec; bool file; };
+struct Stream { Str name, url, info, sound; int width, height, fps; wchar_t codec; bool file; int tall = 0; };     // tall: height is the one in the name
 
 // Passes a program's output to the window line by line.
 struct Reader { HANDLE pipe; int serial; UINT lineMsg, exitMsg; };
@@ -140,8 +141,11 @@ static double g_likeCount = -1;         // of the video that is playing, below 0
 static double g_dislikeCount = -1;      // an estimate, see extras.h
 static int g_resume;                    // where to start once we have them
 static int g_attempts;                  // how often we have asked for this video's links
-static int g_renewals;                  // how often we have asked for a new link for its sound
-static Str g_newSound;                  // that link
+static int g_renewals;                  // how often we have asked for a new link for its sound or picture
+static DWORD g_renewedAt;
+static Str g_newSound, g_newFilm;       // those links. One that was not needed is kept until it is
+static bool g_soundWaits, g_filmWaits;  // which of them YouTube has refused
+static int g_filmWaiting;               // g_filmSerial of that picture: the user can pick another meanwhile
 static Str g_ytError;
 static bool g_ageLimit;            // yt-dlp says that the video is age-restricted
 // Who the video that is playing was asked for as: nobody, or the user, with one of the two sign-ins.
@@ -162,14 +166,22 @@ static bool g_playerView, g_fullscreen, g_started, g_paused, g_live, g_dragging;
 static HANDLE g_playerProc, g_playerJob, g_playerIn;
 static int g_playerSerial, g_length, g_pos;
 static double g_speed = 1;            // how fast the video plays, see speed.h. Always 1 for live videos
-static Str g_playTitle;
+static Str g_playTitle, g_playChannel;
 static bool g_goingOn;                 // the next video starts from queue.h, not from a click
 static bool g_noTitle;                 // yt-dlp does not know it, see FillTitle
 static bool g_ended;               // the video is over but stays open, see OnPlayerExit
 static bool g_noPicture;           // MPlayer could not set up the graphics card for this video
+static bool g_noTexture;           // and not because of the video's size
+struct LineKind { std::string text; int count; };
+static std::vector<LineKind> g_lineKinds;      // how often the player has said what, see WorthLogging
 static int g_filmRefusals;             // how often YouTube has refused the file of this video
 static int g_filmSerial;
+static bool g_overlayRefused;      // DirectDraw works, but not with an overlay for this video
 static bool g_shrink;              // so from now on large videos are made smaller first
+static int g_picture;              // how MPlayer shows the picture, see PICTURES
+static int g_pictureFrom;          // where in the video it was tried
+static bool g_pictureKept;         // it works and is in the ini
+static Str g_card;                 // the name of the graphics card
 static WINDOWPLACEMENT g_place = { sizeof(WINDOWPLACEMENT), 0, 0, {0,0}, {0,0}, {0,0,0,0} };
 static WNDPROC g_seekProc;
 static CRITICAL_SECTION g_startLock;
@@ -251,6 +263,8 @@ static std::vector<Str> Split(const Str& s, wchar_t sep) {
 
 // Stream links carry the user's IP address, so they never reach the log.
 static void Log(Str s) {
+    static bool full;
+    if (full) return;
     size_t p = 0;
     while ((p = s.find(L"http", p)) != Str::npos) {
         size_t e = s.find_first_of(L" \"'\r\n", p);
@@ -264,7 +278,9 @@ static void Log(Str s) {
     std::string line = ToUtf8(b + s + L"\r\n");
     HANDLE f = CreateFileW(g_log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return;
-    SetFilePointer(f, 0, NULL, FILE_END);
+    DWORD size = SetFilePointer(f, 0, NULL, FILE_END);
+    full = size != INVALID_SET_FILE_POINTER && size > 4 << 20;
+    if (full) line = ToUtf8(Str(b) + L"This log is full, nothing more is written until the next start\r\n");
     DWORD n;
     WriteFile(f, line.data(), (DWORD)line.size(), &n, NULL);
     CloseHandle(f);
@@ -696,6 +712,7 @@ static void ResetSide();
 static void ShowRating();
 static Str NoEmoji(const Str& s);
 static void OpenSide(int mode);
+static bool SideScrolls(UINT m, WPARAM wp, LPARAM lp);
 static void ExtrasNewVideo();          // see extras.h for these
 static bool DislikesOn();
 static void SponsorSought();
@@ -713,7 +730,7 @@ static bool BufferAnswered(const std::string& line);       // see seekbar.h for 
 static void ReadChapters(const std::string& json);
 static void SeekBarNewPlayer();
 static void SeekBarNewVideo();
-static void QueuePlays(const Str& id);       // see queue.h for these
+static void QueuePlays(const Str& id, const Str& title);      // see queue.h for these
 static void LeaveList();
 static bool GoOnByItself();
 static bool StaysOpen();
@@ -725,6 +742,8 @@ static void SubsAt(double now);
 static void SubsHold();
 static void SubsTick();
 static void SubsChanged();
+static void MediaTick();               // see media.h
+static void TellToolbar(bool always = false, bool closing = false);        // see taskbar.h
 
 static void MpvGaveUp(bool broken);
 static void PlayerCmd(const Str& s) {
@@ -735,8 +754,25 @@ static void PlayerCmd(const Str& s) {
     WriteFile(g_playerIn, a.data(), (DWORD)a.size(), &n, NULL);
 }
 
+static Str g_playing;                  // the resolution that the player got
+
+// For the log: how much work the video was. 100% is one whole processor.
+static void LogPlayerWork() {
+    FILETIME made, ended, kernel, user, now;
+    if (!g_started || !g_playerProc || !GetProcessTimes(g_playerProc, &made, &ended, &kernel, &user)) return;
+    GetSystemTimeAsFileTime(&now);
+    LONGLONG t[4];
+    const FILETIME* f[4] = { &made, &kernel, &user, WaitForSingleObject(g_playerProc, 0) == WAIT_OBJECT_0 ? &ended : &now };
+    for (int i = 0; i < 4; i++) t[i] = (LONGLONG)f[i]->dwHighDateTime << 32 | f[i]->dwLowDateTime;
+    int ms = (int)((t[3] - t[0]) / 10000);
+    if (ms < 5000) return;
+    Log(L"The player ran for " + Num(ms / 1000) + L" s and used " + Num((int)((t[1] + t[2]) / 100 / ms)) + L"% of a processor, for " +
+        g_playing + L" up to " + Clock(g_pos));
+}
+
 static void StopPlayer() {
     KeepPosition();
+    LogPlayerWork();
     g_playerSerial++;
     if (g_playerIn) { CloseHandle(g_playerIn); g_playerIn = NULL; }
     if (g_playerJob) { TerminateJobObject(g_playerJob, 0); CloseHandle(g_playerJob); g_playerJob = NULL; }
@@ -762,7 +798,9 @@ static void SoundEndTick() {
     RelaySoundEnds(g_length <= 0 || g_pos >= g_length - 20 || now - moved > 5000);
 }
 
-static void SetFullscreen(bool on) {
+#include "fade.h"
+
+static void SwitchFullscreen(bool on) {
     if (on == g_fullscreen) return;
     g_fullscreen = on;
     g_barShown = g_barSlide.on = false;
@@ -786,7 +824,7 @@ static void SetFullscreen(bool on) {
 }
 
 static void ShowPlayerView(bool on) {
-    if (!on) SetFullscreen(false);
+    if (!on) { SwitchFullscreen(false); EndFade(); }
     g_playerView = on;
     if (!on) StopSlides();
     if (on) SetTimer(g_main, TIMER_MOUSE, 100, NULL); else KillTimer(g_main, TIMER_MOUSE);
@@ -801,6 +839,8 @@ static void ShowPlayerView(bool on) {
     WantPictures();
     SetWindowTextW(g_main, on ? (g_playTitle + L" - TubeXPerience").c_str() : L"TubeXPerience");
     SetFocus(on ? g_video : g_list);
+    MediaTick();
+    TellToolbar();
 }
 
 static void EnablePlayerControls(bool on) {
@@ -859,6 +899,59 @@ static void ShowInfo() {
     SplitStatus();
 }
 
+// How MPlayer can show the picture. Its own config file asks for Direct3D. Some old graphics cards, such as the SiS M650,
+// say that they can do it and then refuse, and MPlayer tries again at every picture and never gives up. DirectDraw comes
+// next: it lets the graphics card enlarge the picture, as Direct3D does. What works is kept together with the name of the
+// graphics card, because the folder may move to another PC.
+static const wchar_t* const PICTURES[] = { L"", L"directx", L"directx:noaccel", L"gl" };
+enum { PICTURE_COUNT = sizeof PICTURES / sizeof *PICTURES, OVERLAY = 1 };
+// With an overlay the graphics card also converts the colors, which saves an old processor a lot of work. But the
+// SiS M650 made one 640 pixels wide and refused 854. So wide videos are made to fit first: cut to a width that can be
+// divided by 16, or else made smaller. Only if that does not help either, that video is shown another way.
+enum { FIT_NONE, FIT_CUT, FIT_SMALLER, FIT_NEVER };
+static int g_fit, g_fitWidth;          // for videos that are at least this wide
+enum { FIT_WIDTH = 720 };              // DVDs are as wide, so every overlay should do that
+
+static int FitFor(const Stream& st) { return g_picture == OVERLAY && g_fit && st.width >= g_fitWidth ? g_fit : FIT_NONE; }
+static int PictureFor(const Stream& st) { return FitFor(st) == FIT_NEVER ? OVERLAY + 1 : g_picture; }
+
+// The overlay was refused. Says whether there is something left to try with it.
+static bool FitMore(const Stream& st) {
+    if (g_picture != OVERLAY || FitFor(st) == FIT_NEVER) return false;
+    int next = FitFor(st) + 1;
+    if (next == FIT_CUT && !(st.width & 15)) next++;
+    if (next == FIT_SMALLER && st.width <= FIT_WIDTH) next++;
+    g_fit = next;
+    g_fitWidth = st.width;
+    return true;
+}
+
+// As "way fit width card". 0.21's first test build had another name for it, and could keep a slow way without need.
+static Str PictureText() {
+    if (!g_picture) return Str();
+    bool fit = g_fit && g_fit != FIT_NEVER;       // that could also come from another program that has the overlay now
+    return Str(PICTURES[g_picture]) + L" " + Num(fit ? g_fit : 0) + L" " + Num(fit ? g_fitWidth : 0) + L" " + g_card;
+}
+
+static void ReadPicture() {
+    std::vector<Str> kept = Split(Ini(L"Playback", L"VideoOutput", L""), L' ');
+    if (kept.size() < 4) return;
+    for (int i = 1; i < PICTURE_COUNT; i++) if (kept[0] == PICTURES[i]) g_picture = i;
+    g_fit = _wtoi(kept[1].c_str());
+    g_fitWidth = _wtoi(kept[2].c_str());
+    if (g_fit < 0 || g_fit >= FIT_NEVER) g_fit = 0;
+    if (PictureText() != Ini(L"Playback", L"VideoOutput", L"")) g_picture = g_fit = 0;     // another graphics card
+    g_pictureKept = g_picture != 0;
+}
+
+static void KeepPicture() {
+    g_pictureKept = true;
+    WritePrivateProfileStringW(L"Playback", L"PictureOutput", NULL, g_ini.c_str());
+    Str now = PictureText();
+    if (Ini(L"Playback", L"VideoOutput", L"") == now) return;
+    WritePrivateProfileStringW(L"Playback", L"VideoOutput", now.empty() ? NULL : now.c_str(), g_ini.c_str());
+}
+
 static void StartPlayer(int from) {
     if (g_live) from = 0;              // it begins where it is now
     g_liveGap = false;
@@ -879,6 +972,7 @@ static void StartPlayer(int from) {
     SubsAt(from);
     if (!from) SponsorUserSeek(0);
     const Stream& st = g_streams[g_stream];
+    g_playing = st.name;
     Log(L"Playing " + st.name + (from ? L" from " + Clock(from) : Str()));
     Str options = Ini(L"Playback", L"MPlayerOptions",
         L"-cache 8192 -cache-min 5 -framedrop -lavdopts skiploopfilter=all:fast:threads=2 "
@@ -908,7 +1002,12 @@ static void StartPlayer(int from) {
     // for 1080p. With -xy the buffer is no wider than the screen. If that is not enough either,
     // the picture is made smaller before it gets to the card.
     int screen = GetSystemMetrics(SM_CXSCREEN);
-    if (g_shrink && st.width > 1280) cmd += L" -vf scale=1280:-2";
+    // DirectDraw paints the window in this color, by default bright green, and it can be seen above and below the picture.
+    // The message level is for the log: only then it says why the graphics card refused.
+    if (g_picture) cmd += Str(L" -msglevel vo=6 -colorkey 0x000010 -vo ") + PICTURES[PictureFor(st)];
+    if (FitFor(st) == FIT_CUT) cmd += L" -vf crop=" + Num(st.width & ~15) + L":" + Num(st.height);
+    else if (FitFor(st) == FIT_SMALLER) cmd += L" -vf scale=" + Num(FIT_WIDTH) + L":" + Num((st.height * FIT_WIDTH / st.width + 2) & ~3);
+    else if (g_shrink && st.width > 1280) cmd += L" -vf scale=1280:-2";
     if (st.width > screen) cmd += L" -xy " + Num(screen);
     // No -audiofile-cache: with it, MPlayer can hang after the second seek.
     Str sound = !st.sound.empty() ? Str() : g_relayed ? g_relay : g_sound >= 0 ? g_sounds[g_sound].url : Str();
@@ -928,7 +1027,7 @@ static void StartPlayer(int from) {
     }
     if (!g_mpv && !sound.empty() && st.height) cmd += L" -audiofile " + Quote(sound);
     if (g_mpv) {
-        cmd = Quote(exe) + L" " + MpvOptions() + L" --wid=" + Num((int)(INT_PTR)g_video) +
+        cmd = Quote(exe) + L" " + MpvOptions() + MpvNoBox(exe) + L" --wid=" + Num((int)(INT_PTR)g_video) +
             L" --volume=" + Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)) + SpeedOptions();
         if (from > 0) cmd += L" --start=" + Num(from);
         if (!sound.empty()) cmd += L" " + Quote(L"--audio-file=" + sound);
@@ -946,7 +1045,8 @@ static void StartPlayer(int from) {
     }
     if (g_mpv) MpvConnect();
     StartReader(out, g_playerSerial, WM_PLAYER_LINE, WM_PLAYER_EXIT);
-    g_noPicture = false;
+    g_noPicture = g_noTexture = g_overlayRefused = false;
+    g_lineKinds.clear();
     ShowInfo();
     g_busySince = GetTickCount();
     g_busyText = L"Buffering";
@@ -982,6 +1082,7 @@ static void TogglePause() {
     SetWindowTextW(g_pause, g_paused ? L"Play" : L"Pause");
     Status(g_paused ? L"Paused" : L"Playing");
     if (g_paused) { KeepPosition(); HistoryPaused(); }
+    TellToolbar();
 }
 
 // MPlayer hangs when it has to start in the last piece of a video, so long ones stop before that.
@@ -1040,6 +1141,50 @@ static void MpvGaveUp(bool broken) {
     UseH264(why);
 }
 
+// The player can say the same for every picture. Lines that differ only in their numbers count as the same.
+static bool WorthLogging(const std::string& raw) {
+    if (raw.find("Scanning file ") != std::string::npos) return false;     // hundreds of fonts, at the very first start
+    std::string kind;
+    for (size_t i = 0; i < raw.size() && kind.size() < 60; i++)
+        if (raw[i] < '0' || raw[i] > '9') kind += raw[i];
+    size_t k = 0;
+    while (k < g_lineKinds.size() && g_lineKinds[k].text != kind) k++;
+    if (k == g_lineKinds.size()) {
+        if (k > 200) { g_lineKinds.clear(); k = 0; }
+        LineKind fresh = { kind, 0 };
+        g_lineKinds.push_back(fresh);
+    }
+    int n = ++g_lineKinds[k].count;
+    if (n == 40) Log(L"The next line comes again and again, from here on it is only logged at every 1000th time");
+    return n <= 40 || n % 1000 == 0;
+}
+
+// Direct3D or whatever was asked for does not work here. Tries the next way, and gives up after the last one.
+static void PictureRefused() {
+    if (g_mpv) return;
+    const Stream& st = g_streams[g_stream];
+    if (g_overlayRefused && FitMore(st)) {
+        g_pictureKept = false;
+        g_pictureFrom = g_pos;
+        Log(L"The graphics card refused an overlay of this size, " + Str(g_fit == FIT_CUT ? L"trying again a little narrower" :
+            g_fit == FIT_SMALLER ? L"trying again with a smaller picture" : L"showing this video without one"));
+        StartPlayer(g_pos);
+        return;
+    }
+    if (g_picture == OVERLAY && FitFor(st) == FIT_NEVER) g_picture++;       // that one was tried just now
+    if (g_picture + 1 >= PICTURE_COUNT) {
+        g_picture = 0;                 // so that the next video tries them all again
+        KeepPicture();
+        BackToResults(L"The graphics card cannot show videos. A newer driver for it may help. Details are in the logs folder.");
+        return;
+    }
+    g_picture++;
+    g_pictureKept = false;
+    Log(Str(L"The graphics card refused, trying again with -vo ") + PICTURES[g_picture]);
+    g_pictureFrom = g_pos;
+    StartPlayer(g_pos);
+}
+
 static void OnPlayerLine(const std::string& raw) {
     Str s = FromUtf8(raw);
     if (SeekAnswered(raw) || BufferAnswered(raw) || SpeedAnswered(raw)) return;
@@ -1057,6 +1202,7 @@ static void OnPlayerLine(const std::string& raw) {
         g_pos = (int)now;
         if (!g_dragging) SendMessageW(g_seek, TBM_SETPOS, TRUE, g_pos);
         ShowTime();
+        if (g_picture && !g_pictureKept && !g_mpv && now > g_pictureFrom + 3) KeepPicture();
         HistoryAt(now);
         SponsorAt(now);
         SubsAt(now);
@@ -1074,15 +1220,23 @@ static void OnPlayerLine(const std::string& raw) {
     if (raw == "MPV_IDLE" || raw == "MPV_RUNS") { g_idle = raw == "MPV_IDLE"; g_idleAt = GetTickCount(); if (!g_idle) g_moving = true; return; }
     if (raw == "MPV_SILENT") { Log(L"mpv does not answer"); MpvGaveUp(true); return; }
     if (g_mpv && !MpvNews(s)) return;
-    Log((g_mpv ? L"mpv: " : L"mplayer: ") + s);
-    if (raw.find("Cannot initialize video driver") != std::string::npos) {
+    if (WorthLogging(raw)) Log((g_mpv ? L"mpv: " : L"mplayer: ") + s);
+    if (raw.find("Allocating OSD texture") != std::string::npos) g_noTexture = true;
+    if (raw.find("can't use overlay mode") != std::string::npos) g_overlayRefused = true;
+    // The first one for when Direct3D or DirectDraw is there but not usable, the second for when it is not there at all.
+    if (raw.find("Cannot initialize video driver") != std::string::npos ||
+        raw.find("Error opening/initializing the selected video_out") != std::string::npos ||
+        raw.find("video_out device is incompatible") != std::string::npos) {
         g_noPicture = true;
-        if (!g_shrink && g_streams[g_stream].width > 1280) {
+        // That texture has the size of the window, so a smaller picture does not help there.
+        if (!g_noTexture && !g_overlayRefused && !g_shrink && g_streams[g_stream].width > 1280) {
             g_shrink = true;
             Log(L"The graphics card refused this size, trying again with a smaller picture");
             StartPlayer(g_pos);
             return;
         }
+        PictureRefused();
+        return;
     }
     if (raw.find("Starting playback") != std::string::npos) {
         g_started = true;
@@ -1100,6 +1254,7 @@ static void OnPlayerLine(const std::string& raw) {
         }
         SpeedStarted();
         Status(PlayingText());
+        TellToolbar();
     }
 }
 
@@ -1152,6 +1307,8 @@ static bool LookUp() {
     g_sound = -1;
     g_doubtful = false;
     g_attempts++;
+    g_newSound.clear();
+    g_newFilm.clear();
     return RunYtDlp(JOB_LINKS, L"https://www.youtube.com/watch?v=" + g_playId, L"Getting the video");
 }
 
@@ -1167,7 +1324,7 @@ static void Play(const Str& id, const Str& title) {
     if (!g_goingOn) NavSound();
     HistoryEnd();                      // of the video that was playing until now
     g_playId = id;
-    QueuePlays(id);
+    QueuePlays(id, title);
     g_picked.clear();
     ResetSide();
     ExtrasNewVideo();
@@ -1182,6 +1339,7 @@ static void Play(const Str& id, const Str& title) {
     CancelSignIn();
     CancelFeed();
     g_playTitle = NoEmoji(title);
+    g_playChannel.clear();
     g_noTitle = false;
     g_length = 0;
     g_live = false;
@@ -1209,6 +1367,7 @@ enum FetchKind { FETCH_NONE, FETCH_HOME, FETCH_SEARCH, FETCH_THUMB, FETCH_AVATAR
                  FETCH_TRACKING, FETCH_TELL, FETCH_STS,         // the watch history, see history.h
                  FETCH_SPONSORS, FETCH_DISLIKES,        // from outside YouTube, see extras.h
                  FETCH_SUBTITLES,
+                 FETCH_POSTER,                  // the picture for Windows, see media.h
                  // These belong to the account and not to a list.
                  FETCH_CODE, FETCH_POLL, FETCH_TOKEN, FETCH_CHANNELS, FETCH_PHOTO, FETCH_WEBSITE,
                  // These belong to the video that is playing, see side.h.
@@ -1251,6 +1410,7 @@ static void TakeListed(const Video& v);
 static void DropSide(const Str& why);
 static void OnSide(Fetch* f);
 static void OnTvHome(Fetch* f);
+static void OnPoster(Fetch* f);
 static void OnMore(Fetch* f);
 static void AskMore();
 static void OpenChannel(const Video& from);
@@ -1573,6 +1733,7 @@ static void OnFetched(Fetch* f) {
     if (f->kind >= FETCH_CODE) { OnAccountFetched(f); delete f; return; }
     if (f->kind == FETCH_SPONSORS || f->kind == FETCH_DISLIKES) { OnExtra(f); delete f; return; }
     if (f->kind == FETCH_SUBTITLES) { OnSubtitles(f); delete f; return; }
+    if (f->kind == FETCH_POSTER) { OnPoster(f); delete f; return; }
     if (f->kind == FETCH_TRACKING || f->kind == FETCH_TELL || f->kind == FETCH_STS) { OnHistory(f); delete f; return; }
     if (f->kind == FETCH_FACE) { OnFace(f); delete f; return; }
     if (f->kind == FETCH_SUBSCRIBE) { OnSubscribed(f); delete f; return; }
@@ -1659,7 +1820,8 @@ static void ItemsBetween(int top, int bottom, int* first, int* last) {
 }
 
 static void ScrollTo(int y);
-static Glide g_glide = { ScrollTo, &g_scroll };
+static void BandsChanged(const RECT* r);
+static Glide g_glide = { ScrollTo, &g_scroll, BandsChanged };
 
 static void RedrawItem(int i) {
     RECT r = ItemRect(i);
@@ -1854,12 +2016,14 @@ static bool Unpacked(Picture* p, int w, int h, int round, COLORREF back) {
 
 static void DrawGrid(HDC dc, HDC mem, const RECT& c);
 
+#include "bands.h"
+
 static void RedrawPicture(int i, bool thumb) {
     RECT r = ItemRect(i);
     if (!thumb) r.top += THUMB_H + S(8);
     r.right = r.left + (thumb ? THUMB_W : AVATAR);
     r.bottom = r.top + (thumb ? THUMB_H : AVATAR);
-    RedrawPart(&g_glide, g_list, r, BrushOf(SHADE_PAGE), DrawGrid);
+    if (UseBands()) BandsPicture(r); else RedrawPart(&g_glide, g_list, r, BrushOf(SHADE_PAGE), DrawGrid);
 }
 
 static void UnpackAhead() {
@@ -1868,7 +2032,14 @@ static void UnpackAhead() {
     RECT rc;
     GetClientRect(g_list, &rc);
     int first = ((g_scroll - g_headH - GAP) / g_itemH - 1) * g_columns, last = ((g_scroll - g_headH + rc.bottom) / g_itemH + 2) * g_columns;
-    for (int i = first < 0 ? 0 : first; i < last && i < (int)g_videos.size(); i++) {
+    // With bands, also those of the next window, and only then those above.
+    int begin = first, more = UseBands() ? (rc.bottom / g_itemH + 1) * g_columns : 0;
+    if (more) { last += more; begin += g_columns; first -= g_columns; }
+    if (last > (int)g_videos.size()) last = (int)g_videos.size();
+    if (first < 0) first = 0;
+    if (begin < first) begin = first;
+    for (int n = 0; n < last - first; n++) {
+        int i = begin + n < last ? begin + n : first + begin + n - last;
         Video& v = g_videos[i];
         if (v.isChannel) continue;
         bool thumb = v.thumb.state == PIC_HERE && !v.thumb.bitmap;
@@ -1877,7 +2048,7 @@ static void UnpackAhead() {
         bool here = thumb ? Unpacked(p, THUMB_W, THUMB_H, S(8), ColorOf(SHADE_PAGE))
                           : Unpacked(p, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE));
         if (here && p->grey) { p->grey = false; RedrawPicture(i, thumb); }
-        if (here) i--;                 // its other picture
+        if (here) n--;                 // its other picture
         else if (!g_unpacked) return;  // the thread has something to do, and says when it is done
     }
 }
@@ -1904,11 +2075,12 @@ static void WantPictures() {
     int first = (g_scroll - g_headH - GAP) / g_itemH * g_columns, last = ((g_scroll - g_headH + rc.bottom) / g_itemH + 2) * g_columns;
     // While scrolling smoothly, more of them stay unpacked, about 12 MB at 100%, for the way back.
     int page = (rc.bottom / g_itemH + 1) * g_columns * (g_smooth ? 3 : 1);
+    int asked = last + (UseBands() ? (rc.bottom / g_itemH + 1) * g_columns : 0);       // see bands.h
     for (int i = 0; i < (int)g_videos.size(); i++) {
         Video& v = g_videos[i];
         if (i < first - page || i >= last + page) { FreePicture(&v.thumb); FreePicture(&v.avatar); }
         if (i < first - KEEP_AROUND - page || i >= last + KEEP_AROUND + page) { ForgetPicture(&v.thumb); ForgetPicture(&v.avatar); }
-        if (i < first || i >= last) continue;
+        if (i < first || i >= asked) continue;
         for (int k = 0; k < 2; k++) {
             Picture& p = k ? v.avatar : v.thumb;
             if (p.state != PIC_NONE || (k && v.face)) continue;
@@ -1941,6 +2113,9 @@ static void WantPictures() {
     }
     if (g_smooth) SetTimer(g_list, TIMER_AHEAD, 30, NULL);
     // The next part of the start page, when its end comes into view
+    // The start page comes in small parts, and a fast PC with a large monitor would reach the end of the list before
+    // the next one is here. An old PC has enough to do with those that are visible.
+    if (g_smooth && !OneProcessor()) last += 2 * (rc.bottom / g_itemH + 1) * g_columns;
     if (last >= (int)g_videos.size() && !g_videos.empty() && !g_more.empty() && !g_moreAsked && (int)g_videos.size() < MostVideos()) {
         g_moreAsked = true;
         AskMore();
@@ -1966,17 +2141,22 @@ static void ScrollTo(int y) {
     si.nMax = all - 1;
     si.nPage = rc.bottom;
     si.nPos = y;
-    SetBar(&g_glide, g_list, si);
+    // The scroll bar can wait until the step is done, see AfterStep.
+    g_barDue = UseBands() && g_glide.on;
+    if (g_barDue) g_barNext = si; else SetBar(&g_glide, g_list, si);
     if (y == g_scroll) return;
     int d = g_scroll - y;
     if (g_glide.on) UpdateWindow(g_list);      // what is still to be drawn would not move along
+    if (UseBands()) BandsBefore(y, rc); else DrawAhead(g_list, &g_glide, y, BrushOf(SHADE_PAGE), DrawGrid);
     g_scroll = y;
     LONGLONG start = Micros();
     ScrollWindowEx(g_list, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
     g_spent.move += (int)(Micros() - start);
     // On the way it is enough to ask for pictures when another row comes into view.
     if (!g_glide.on || y / g_itemH != (y + d) / g_itemH) WantPictures();
+    g_stepping = true;
     UpdateWindow(g_list);
+    g_stepping = false;
 }
 
 // Moves the grid from where it is, or is on its way to.
@@ -2006,6 +2186,23 @@ static void LayoutGrid() {
     ScrollTo(g_scroll);
     WantPictures();
     DrawAgain(&g_glide, g_list, NULL);
+}
+
+// The list has become longer, from this video on. Drawing all of it again would be seen as a stop on the way.
+static void GridGrows(size_t from) {
+    if (!g_itemH || g_channelOpen || !from) { LayoutGrid(); return; }
+    int was = g_scroll;
+    ScrollTo(g_scroll);
+    WantPictures();
+    if (g_scroll != was) { DrawAgain(&g_glide, g_list, NULL); return; }
+    RECT r;
+    GetClientRect(g_list, &r);
+    int top = ItemRect((int)from).top - S(4);
+    if (g_glide.strip && g_glide.bottom > top + g_scroll) DropStrip(&g_glide);
+    RECT news = { 0, top, r.right, 1 << 29 };
+    BandsChanged(&news);
+    if (top > r.top) r.top = top;
+    if (r.top < r.bottom) InvalidateRect(g_list, &r, FALSE);
 }
 
 // Shows g_videos from the top.
@@ -2058,10 +2255,13 @@ static void DrawPicture(HDC dc, HDC mem, Picture* p, int x, int y, int w, int h,
         SelectObject(mem, old);
         return;
     }
+    int state = SaveDC(dc);            // nothing of it may be left around the picture that comes later
+    IntersectClipRect(dc, x, y, x + w, y + h);
     SelectObject(dc, GetStockObject(DC_BRUSH));
     SelectObject(dc, GetStockObject(NULL_PEN));
     SetDCBrushColor(dc, ColorOf(SHADE_NO_PICTURE));
     RoundRect(dc, x, y, x + w + 1, y + h + 1, round * 2, round * 2);
+    RestoreDC(dc, state);
 }
 
 static int TextHeight(HDC dc) { TEXTMETRICW tm; GetTextMetricsW(dc, &tm); return tm.tmHeight; }
@@ -2107,7 +2307,7 @@ static void DrawWatched(HDC dc, const Video& v, int x, int bottom, int w) {
 }
 
 // The list moves, or has just stopped. Until a moment later, no picture is unpacked while drawing.
-static bool Scrolling() { return g_smooth && (g_glide.on || Micros() - g_glide.when < 1000000); }
+static bool Scrolling() { return g_smooth && (g_drawingAhead || g_glide.on || Micros() - g_glide.when < 1000000); }
 
 static void DrawVideo(HDC dc, HDC mem, Video& v, const RECT& r) {
     int x = r.left, y = r.top;
@@ -2167,11 +2367,17 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     RECT rc;
     GetClientRect(h, &rc);
     switch (m) {
-    case WM_PAINT: PaintList(h, &g_glide, BrushOf(SHADE_PAGE), DrawGrid); return 0;
+    case WM_PAINT:
+        if (UseBands()) PaintBands(); else PaintList(h, &g_glide, BrushOf(SHADE_PAGE), DrawGrid);
+        return 0;
+    case WM_SHOWWINDOW:
+        if (!wp) DropBands();
+        break;
     case WM_ERASEBKGND: return 1;
     case WM_SIZE: LayoutGrid(); return 0;
     case WM_TIMER:
         if (wp == TIMER_AHEAD) UnpackAhead();
+        if (wp == TIMER_BANDS && !g_glide.on) BandsAhead(3000);
         return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS:
         if (!g_videos.empty()) RedrawItem(g_selected);
@@ -2267,6 +2473,7 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 #include "lists.h"
 #include "watched.h"
 #include "updates.h"
+#include "media.h"
 
 // ---------------------------------------------------------------- yt-dlp's answers
 
@@ -2331,6 +2538,7 @@ static void AddStream(const std::vector<Str>& r) {
     st.codec = L'h';
     st.file = false;
     st.width = _wtoi(r[9].c_str());
+    st.tall = _wtoi(r[10].c_str());
     for (int i = 0; i < FORMAT_COUNT; i++) if (n == FORMATS[i].id) {
         if (FORMATS[i].codec == L'b') {
             if (!g_live) break;        // only as "Auto"
@@ -2491,35 +2699,80 @@ static Str FileSize(const Str& url) {
     return p == Str::npos ? Str() : url.substr(p + 5, url.find(L'&', p) - p - 5);
 }
 
-// The answer to JOB_RENEW. MPlayer has been playing on with the sound it had.
-static void RenewSound() {
-    if (!g_relayed || g_ended) return;
+static void RenewLinks();
+
+static Str FormatOf(const Str& url) {
+    size_t p = url.find(L"itag=");
+    return p == Str::npos ? Str() : url.substr(p + 5, url.find(L'&', p) - p - 5);
+}
+
+// Asks for new links for the sound or the picture, or both, while the player plays on with what it has. They come from
+// the same answer, and YouTube often refuses both at the same time. Returns whether they are on their way.
+static bool Renew(bool sound) {
+    enum { RENEWALS = 4, FORGET_MS = 300000 };         // about one link in two works. Later on, all counts anew
+    bool& waits = sound ? g_soundWaits : g_filmWaits;
+    if (g_job == JOB_RENEW && (!waits || (!sound && g_filmWaiting != g_filmSerial))) {
+        if (!sound) g_filmWaiting = g_filmSerial;
+        return waits = true;
+    }
+    if (g_job != JOB_NONE || g_ended) return false;
+    // The last answer had both, and only one was needed. On a Pentium 4 the next answer takes 10 seconds.
+    const Str& spare = sound ? g_newSound : g_newFilm;
+    if (!spare.empty() && FileSize(spare) == FileSize(sound ? g_sounds[g_sound].url : g_streams[g_stream].url)) {
+        g_soundWaits = sound;
+        g_filmWaits = !sound;
+        g_filmWaiting = g_filmSerial;
+        RenewLinks();
+        return true;
+    }
+    if (GetTickCount() - g_renewedAt > FORGET_MS) g_renewals = 0;
+    if (g_renewals >= RENEWALS) return false;
+    g_renewals++;
+    g_renewedAt = GetTickCount();
+    g_newSound.clear();
+    g_newFilm.clear();
+    g_soundWaits = sound;
+    g_filmWaits = !sound;
+    g_filmWaiting = g_filmSerial;
+    return RunYtDlp(JOB_RENEW, L"https://www.youtube.com/watch?v=" + g_playId,
+                    sound ? L"Getting a new link for the sound" : L"Getting a new link for the video");
+}
+
+static void FilmFails();
+
+// The answer to JOB_RENEW. The player has been playing on with what it had.
+static void RenewLinks() {
+    if (g_ended) return;
+    if (g_filmWaits && g_filmWaiting == g_filmSerial) {
+        Str& url = g_streams[g_stream].url;
+        if (g_newFilm.empty() || FileSize(url) != FileSize(g_newFilm)) { FilmFails(); return; }
+        for (size_t i = 0; i < g_offered.size(); i++) if (g_offered[i].url == url) g_offered[i].url = g_newFilm;
+        url = g_newFilm;
+        g_newFilm.clear();
+        Log(L"The video goes on with the new link");
+        RelayRenewFilm(ToUtf8(url));
+    }
+    if (g_started) Status(g_paused ? L"Paused" : L"Playing");
+    else { g_busyText = L"Buffering"; Status(L"Buffering..."); }
+    if (!g_soundWaits || !g_relayed) return;
     if (g_newSound.empty()) { UseAac(); return; }
     Str& url = g_sounds[g_sound].url;
     bool same = FileSize(url) == FileSize(g_newSound);
     url = g_newSound;
+    g_newSound.clear();
     if (!same) {                         // not the file that MPlayer has begun to read
         g_resume = g_pos;
         StopPlayer();
         PickSound();
         return;
     }
-    Log(L"Playing on with the new link");
+    Log(L"The sound goes on with the new link");
     RelayRenew(ToUtf8(url));
-    if (g_started) Status(g_paused ? L"Paused" : L"Playing");
-    else { g_busyText = L"Buffering"; Status(L"Buffering..."); }
 }
 
-// YouTube refuses the file of a video. New links may help once, after that it has to be H.264.
-static void OnFilmRefused(int status) {
-    if (!status) {                     // MPlayer has missed a part of a live video
-        Log(L"Going on where the live video is now");
-        g_liveGap = true;
-        if (!g_paused && !g_ended) { g_paused = true; TogglePause(); }
-        return;
-    }
-    Log(L"YouTube did not give the video: " + Num(status));
-    if (g_ended || g_job != JOB_NONE) return;
+// YouTube refuses the file of a video, and new links have not helped while it was playing. All is started anew once, after
+// that it has to be H.264.
+static void FilmFails() {
     if (g_pos) g_resume = g_pos;
     EnablePlayerControls(false);
     SetWindowTextW(g_pause, L"Pause");
@@ -2534,6 +2787,20 @@ static void OnFilmRefused(int status) {
     if (last) GiveUp(why); else UseH264(why);
 }
 
+static void OnFilmRefused(int status) {
+    if (!status) {                     // MPlayer has missed a part of a live video
+        Log(L"Going on where the live video is now");
+        g_liveGap = true;
+        if (!g_paused && !g_ended) { g_paused = true; TogglePause(); }
+        return;
+    }
+    Log(L"YouTube did not give the video: " + Num(status));
+    if (g_ended || g_job == JOB_LINKS) return;
+    if (!g_live && Renew(false)) return;
+    if (g_job == JOB_RENEW) DropYtDlp();
+    FilmFails();
+}
+
 static void OnSoundReady(int status) {
     if (!g_relayed) g_busyText.clear();
     if (!status) {
@@ -2544,12 +2811,7 @@ static void OnSoundReady(int status) {
     }
     Log(L"YouTube did not give the sound: " + Num(status));
     if (!g_relayed) { if (!LookUpAgain(2)) UseAac(); return; }
-    // The next link is as good as after a new start of the video, about one in two.
-    if (g_job == JOB_NONE && !g_ended && g_renewals < 3) {
-        g_renewals++;
-        g_newSound.clear();
-        if (RunYtDlp(JOB_RENEW, L"https://www.youtube.com/watch?v=" + g_playId, L"Getting a new link for the sound")) return;
-    }
+    if (Renew(true)) return;
     if (g_job == JOB_RENEW) DropYtDlp();
     UseAac();
 }
@@ -2564,7 +2826,7 @@ static void FinishYtDlp() {
     Str took = Since(g_busySince);
     Log(L"yt-dlp answered after " + took);
     DropYtDlp();
-    if (job == JOB_RENEW) { RenewSound(); return; }
+    if (job == JOB_RENEW) { RenewLinks(); return; }
     if (job == JOB_SEARCH) {
         WarmYtDlp(false);     // the next one loads while the user reads the results
         if (g_videos.empty()) { Status(!g_ytError.empty() ? g_ytError : Filtered() ? Str(L"Nothing found with these filters.") : Str(L"Nothing found.")); return; }
@@ -2610,11 +2872,13 @@ static void OnYtDlpLine(const std::string& raw) {
     if (r.size() < 17) return;
     if (g_job == JOB_SEARCH) { AddVideo(r); return; }
     if (g_job == JOB_RENEW && g_sound >= 0 && _wtoi(r[5].c_str()) == g_sounds[g_sound].format) g_newSound = r[6];
+    if (g_job == JOB_RENEW && FormatOf(r[6]) == FormatOf(g_streams[g_stream].url)) g_newFilm = r[6];
     if (g_job != JOB_LINKS) return;
     g_length = _wtoi(r[1].c_str());
     g_live = r[2] == L"is_live";
     g_noTitle = r[4].compare(0, 15, L"youtube video #") == 0;         // yt-dlp made it up
     if (g_noTitle) FillTitle(); else g_playTitle = Plain(r[4]);
+    g_playChannel = Plain(r[3]);
     if (!r[15].empty()) g_views = Short(wcstod(r[15].c_str(), NULL)) + L" views";
     if (!r[16].empty()) { g_likeCount = wcstod(r[16].c_str(), NULL); ShowRating(); }
     AddStream(r);
@@ -2761,9 +3025,12 @@ static void CheckMouse() {
 }
 
 #include "seekbar.h"
+#include "taskbar.h"
 
 static LRESULT CALLBACK VideoProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_LBUTTONDOWN) SetFocus(h);
+    if ((m == WM_MOUSEWHEEL || m == WM_VSCROLL) && SideScrolls(m, wp, lp)) return 0;
+    if (m == WM_SETCURSOR && GetFocus() == g_sideList) SetFocus(h);        // see SideListProc
     if (m == WM_SETCURSOR && g_hideCursor) { SetCursor(NULL); return TRUE; }
     if (m == WM_LBUTTONDBLCLK) SetFullscreen(!g_fullscreen);
     return DefWindowProcW(h, m, wp, lp);
@@ -2954,6 +3221,7 @@ static void CreateControls() {
 
 static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
+    if (m == g_toolbarMessage && m) { ToolbarSays((int)wp, lp); return 0; }
     switch (m) {
     case WM_CREATE:
         g_main = h;
@@ -3023,6 +3291,9 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DRAWITEM: return DrawButton((const DRAWITEMSTRUCT*)lp);
     case WM_FRAME: OnFrame(); return 0;
+    case WM_MOUSEWHEEL: case WM_VSCROLL:
+        if (SideScrolls(m, wp, lp)) return 0;
+        break;
     case WM_UNPACKED: OnUnpacked((Unpacking*)lp); return 0;
     case WM_ERASEBKGND:
         if (ErasePanelGap((HDC)wp)) return 1;
@@ -3037,7 +3308,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (wp == TIMER_POLL) { Poll(); return 0; }
         if (SearchTimer(wp)) return 0;
         if (wp == TIMER_SKIP) { SkipTimer(); return 0; }
-        if (wp == TIMER_MOUSE) { CheckMouse(); AskTime(); RingTick(); SubsTick(); return 0; }
+        if (wp == TIMER_MOUSE) { CheckMouse(); AskTime(); RingTick(); SubsTick(); MediaTick(); return 0; }
         if (g_signing) TickCode();
         SideTick();
         QueueTick();
@@ -3046,12 +3317,18 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         UpdateTick();
         SoundEndTick();
         SeekBarTick();
+        TellToolbar();
         // Not while a small window is open, because its controls were made for the other theme.
         if (g_themeDue && IsWindowEnabled(h)) ApplyTheme();
         if (!g_busyText.empty())
             Status(g_busyText + L"... " + Num((GetTickCount() - g_busySince) / 1000) + L" s");
         AskTime();
         return 0;
+    case WM_MEDIA: MediaCommand((int)wp); return 0;
+    case WM_HOTKEY: OnMediaKey((int)wp); return 0;
+    case WM_APPCOMMAND:
+        if (OnAppCommand(lp)) return TRUE;
+        break;
     case WM_FETCHED:
         OnFetched((Fetch*)lp);
         return 0;
@@ -3096,6 +3373,9 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (!MayEnd()) return 0;
         break;
     case WM_DESTROY:
+        EndFade();
+        CloseBox();
+        TellToolbar(true, true);
         EndSavings();
         WritePrivateProfileStringW(L"Playback", L"Volume",
             Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)).c_str(), g_ini.c_str());
@@ -3138,12 +3418,12 @@ static bool HandleKey(const MSG& msg) {
     int vol = (int)SendMessageW(g_volume, TBM_GETPOS, 0, 0);
     switch (msg.wParam) {
     case VK_ESCAPE:
-        if (g_fullscreen) SetFullscreen(false);
+        if (g_fullscreen || g_fading) SetFullscreen(false);
         else if (g_sideMode) OpenSide(g_sideMode);     // closes it
         else { NavSound(); BackToResults(L""); }
         return true;
     case VK_SPACE:
-        if (f != g_video) return false;   // let a focused button take it
+        if (f != g_video && f != g_sideList) return false;   // let a focused button take it
         TogglePause();
         return true;
     case VK_LEFT:  SeekTo(g_pos - 10); return true;
@@ -3205,7 +3485,11 @@ static void StartLog() {
         ZeroMemory(&dd, sizeof dd);
         dd.cb = sizeof dd;
         if (!EnumDisplayDevicesW(NULL, i, &dd, 0)) break;
-        if (dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) Log(Str(L"Graphics: ") + dd.DeviceString);
+        if (dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) {
+            Log(Str(L"Graphics: ") + dd.DeviceString);
+            if (g_card.empty()) g_card = dd.DeviceString;
+            while (!g_card.empty() && g_card[g_card.size() - 1] == L' ') g_card.erase(g_card.size() - 1);
+        }
     }
     HDC dc = GetDC(NULL);
     Log(L"Screen:   " + Num(GetDeviceCaps(dc, HORZRES)) + L"x" + Num(GetDeviceCaps(dc, VERTRES)) + L", " +
@@ -3219,7 +3503,7 @@ static void StartLog() {
     Log(Str(L"Folder:   on a ") + (net ? L"network" : L"local") + L" drive, " + Num((int)(avail.QuadPart >> 20)) + L" MB free");
 }
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR said, int show) {
     g_inst = inst;
     InitializeCriticalSection(&g_startLock);
     InitializeCriticalSection(&g_mpvLock);
@@ -3228,7 +3512,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     g_dir = path;
     g_dir.erase(g_dir.find_last_of(L'\\') + 1);
     g_ini = g_dir + L"TubeXPerience.ini";
+    g_toolbarMessage = RegisterWindowMessageW(TOOLBAR_MESSAGE);
+    if (!lstrcmpiW(said, L"/removetoolbar")) { UninstallToolbar(); return 0; }
     StartLog();
+    ReadPicture();
     WatchForCrashes();
 
     INITCOMMONCONTROLSEX ic = { sizeof ic, ICC_BAR_CLASSES | ICC_PROGRESS_CLASS | ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES };
@@ -3252,6 +3539,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     wc.lpszClassName = L"TxpGrid";
     wc.style = 0;
     wc.hbrBackground = NULL;
+    RegisterClassW(&wc);
+    wc.lpfnWndProc = FadeProc;
+    wc.lpszClassName = L"TxpFade";
     RegisterClassW(&wc);
     wc.lpfnWndProc = AccountProc;
     wc.lpszClassName = L"TxpAccount";
@@ -3312,12 +3602,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     WarmYtDlp(false);
     DropOldSelf();
     StartUpdates();
+    StartToolbar();
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         if (SavingMessage(&msg)) continue;
         if (msg.message == WM_MOUSEWHEEL && !g_playerView) { SendMessageW(g_list, WM_MOUSEWHEEL, msg.wParam, msg.lParam); continue; }
-        if (msg.message == WM_MOUSEWHEEL && SideWheel(msg)) continue;
+        if (msg.message == WM_MOUSEWHEEL && SideScrolls(msg.message, msg.wParam, msg.lParam)) continue;
         if (HandleKey(msg)) continue;
         if (IsDialogMessageW(g_main, &msg)) continue;
         TranslateMessage(&msg);

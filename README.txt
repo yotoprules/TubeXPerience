@@ -1,4 +1,4 @@
-TubeXPerience 0.20
+TubeXPerience 0.21
 ==================
 
 Setup
@@ -168,6 +168,8 @@ Options
   - Smooth scrolling, off at first. It follows the refresh rate of the monitor. While MPlayer plays a
     video it takes longer steps, to leave the processor to MPlayer.
   - Slide the full screen controls and the side panel in and out, on at first.
+  - Toolbar with playback buttons in the taskbar, off at first, see below.
+  - Fade to black when full screen begins or ends, on at first.
   - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
     It is the one set for Windows Explorer in Sounds and Audio Devices.
   - Suggest searches while you type, on at first.
@@ -182,6 +184,17 @@ Options
   first 4 digits of a checksum of the video's id, not the id itself. Return YouTube
   Dislike gets the id. Both see your IP address, neither gets your account.
   Sponsor times: SponsorBlock data, CC BY-NC-SA 4.0.
+
+The toolbar in the taskbar
+  On Windows XP to 10, Options can add a small toolbar to the taskbar: open TubeXPerience, stop,
+  previous, play or pause, and next. Rest the mouse on it to see the title, and to change the
+  position and the volume. If TubeXPerience is closed, the television starts it.
+  Windows 7 to 10 ask whether you want the toolbar. If it does not show up, and always on XP, click an
+  empty part of the taskbar with the right mouse button, and pick Toolbars, TubeXPerience. If it is
+  not in that menu yet, log off and on again. To move it, unlock the taskbar in the same menu.
+  It is set up for your Windows user only and needs no administrator. If you have several copies of
+  TubeXPerience, it starts the one that you used last with this option on. Before you delete a copy
+  that you did not install, switch the option off there. Windows 11 has no such toolbars.
 
 VP9, AV1 and the graphics card
   YouTube has H.264 up to 1080p, and VP9 and AV1 up to 4K. These look better at the same
@@ -237,6 +250,11 @@ Keys while playing
   F            full screen (or double-click the video)
   N            next video, from the queue or the playlist
   C            subtitles on / off
+  The keyboard's media keys play, pause and stop, and go to the next and the previous video, also
+  while you use another program. Previous goes back to the beginning first, and within the first 5
+  seconds to the video you watched before. Windows 8.1 and newer show the video in their media box,
+  as with a browser. On older versions of Windows, TubeXPerience takes these keys while a video is
+  open, so other players don't get them until you press Back.
   Live videos play what is happening now and have no seek bar. With MPlayer, one that was paused for
   long goes on with what is happening then.
   While a video is loading or has to wait for more data, a ring of dots turns in the middle of it.
@@ -338,6 +356,9 @@ If something goes wrong
   starts with the PC's name, Windows version, processor, memory, graphics card,
   screen and BIOS. Stream links are left out, but your search words are in it.
   No sound: set Audio=234,233 in TubeXPerience.ini to use AAC.
+  Sound but no picture on Windows XP to 8: some old graphics cards refuse Direct3D.
+  TubeXPerience notices that, plays on with DirectDraw or OpenGL, and keeps what worked
+  as VideoOutput in TubeXPerience.ini. Delete that line to have it try again.
   Boxes instead of Japanese, Chinese or Korean titles: install the East Asian
   language files in Control Panel > Regional and Language Options > Languages.
 

@@ -12,9 +12,11 @@
 std::string RelayStart(HWND window, UINT logMsg);
 // Prepares an HLS video (url is its playlist) and returns the address to give to MPlayer.
 std::string RelayVideo(const std::string& url);
-// The same for a video that is one large file. If YouTube keeps refusing it, msg is posted to window once, with
-// serial as wParam and the error number as lParam (-1 if there was no answer).
+// The same for a video that is one large file. If YouTube keeps refusing it, also in the middle, msg is posted to window
+// once, with serial as wParam and the error number as lParam (-1 if there was no answer). The relay keeps trying until it
+// gets another link for the same file (RelayRenewFilm), or is stopped. After half a minute, msg is posted again.
 std::string RelayFilm(const std::string& url, bool mplayer, HWND window, UINT msg, int serial);
+void RelayRenewFilm(const std::string& url);
 // The same for a live video whose picture and sound come as numbered pieces. The address of the sound goes to *sound.
 std::string RelayLive(const std::string& video, const std::string& audio, std::string* sound, HWND window, UINT msg, int serial);
 // The same for a live video in H.264, for MPlayer: video and audio are its HLS playlists. MPlayer asks for a

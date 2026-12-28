@@ -12,6 +12,8 @@ static bool ProgramAt(DWORD at) {
     return VirtualQuery((void*)at, &m, sizeof m) && m.AllocationBase == (void*)g_inst && m.State == MEM_COMMIT && (m.Protect & RUNS);
 }
 
+static void RestoreRamp();              // fade.h
+
 static LONG WINAPI OnCrash(EXCEPTION_POINTERS* e) {
     static char b[2048];
     static wchar_t file[MAX_PATH];
@@ -37,6 +39,7 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS* e) {
         WriteFile(f, b, n, &done, NULL);
         CloseHandle(f);
     }
+    RestoreRamp();                               // or the monitor stays dark
     return EXCEPTION_CONTINUE_SEARCH;            // Windows shows its own message
 }
 

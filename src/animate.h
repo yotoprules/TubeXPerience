@@ -56,15 +56,15 @@ static void LogSteps(bool side, LONGLONG start) {
     l.steps++;
     l.all += took;
     if (took > l.longest) l.longest = took;
-    if (gap > 30000) l.late++;
+    if (gap > 2 * g_frameLong - 2000) l.late++;
     if (gap > l.gap) l.gap = gap;
     if (l.last || l.steps < 20 || (l.said && GetTickCount() - l.said < 30000)) return;
     int n = l.steps;
-    wchar_t s[300];
-    wsprintfW(s, L"Smooth scrolling, %s: %d steps, %d us for one (scroll bar %d, move %d, draw %d, copy %d), at most %d ms. "
-              L"%d came late, at most %d ms apart. %d pictures unpacked, %d us for one", side ? L"side panel" : L"videos", n, l.all / n,
-              g_spent.bar / n, g_spent.move / n, g_spent.draw / n, g_spent.copy / n, l.longest / 1000, l.late, l.gap / 1000,
-              g_spent.unpacked, g_spent.unpacked ? g_spent.unpack / g_spent.unpacked : 0);
+    wchar_t s[600];
+    wsprintfW(s, L"Smooth scrolling, %s: %d steps, %d us for one (scroll bar %d and at most %d, move %d, draw %d, copy %d), at most %d ms. "
+              L"%d of them after more than one picture of the monitor (%d us, %s), at most %d ms apart. %d pictures unpacked, %d us for one. %d us ahead, %d parts late", side ? L"side panel" : L"videos", n, l.all / n,
+              g_spent.bar / n, g_spent.barMost, g_spent.move / n, g_spent.draw / n, g_spent.copy / n, l.longest / 1000, l.late, g_frameLong, g_frameTime ? L"in step" : L"by the clock", l.gap / 1000,
+              g_spent.unpacked, g_spent.unpacked ? g_spent.unpack / g_spent.unpacked : 0, g_spent.ahead / n, g_spent.parts);
     Log(s);
     l.said = GetTickCount();
     l.steps = 0;
@@ -80,6 +80,7 @@ static void OnFrame() {
     GlideStep(&g_glide);
     GlideStep(&g_sideGlide);
     if (videos || side) LogSteps(!videos, start);
+    if (videos && UseBands()) AfterStep();
     if (first && !g_glide.on) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL); first = false; }
     if (g_barSlide.on) {
         SlideStep(&g_barSlide);
@@ -102,9 +103,11 @@ static void OnFrame() {
             RedrawWindow(g_main, NULL, NULL, RDW_UPDATENOW | RDW_NOCHILDREN);     // not the player: it may be stuck
         }
     }
-    if (!g_glide.on && !g_sideGlide.on && !g_barSlide.on && !g_panelSlide.on) ResetEvent(g_frames);
+    bool fading = g_fading != 0;
+    if (fading) FadeStep();
+    if (!g_glide.on && !g_sideGlide.on && !g_barSlide.on && !g_panelSlide.on && !g_fading) ResetEvent(g_frames);
     LONGLONG end = Micros();
     bool busy = g_started && !g_paused && !g_mpv;
-    InterlockedExchange(&g_frameAfter, (LONG)(end + (busy ? end - start : (end - start) / 2)));
+    InterlockedExchange(&g_frameAfter, (LONG)(end + (!OneProcessor() ? 0 : fading ? (end - start) / 3 : busy ? end - start : (end - start) / 2)));
     InterlockedExchange(&g_frameAsked, 0);
 }

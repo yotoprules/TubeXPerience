@@ -1,7 +1,7 @@
 #!/bin/sh
 # make-release.sh <folder with src, README.txt ...> <output folder>
 # Builds the program and makes the three files of a release at GitHub: the installer, the zip and the checksums.
-# TubeXPerience updates itself with the last two, see src/selfupdate.h. Needs g++-mingw-w64-i686 and nsis.
+# TubeXPerience updates itself with the last two, see src/selfupdate.h. Needs g++-mingw-w64-i686, g++-mingw-w64-x86-64 and nsis.
 # The release must be called v<version>, with the version of src/app.rc.
 set -e
 IN=$(cd "$1" && pwd); mkdir -p "$2"; OUT=$(cd "$2" && pwd)

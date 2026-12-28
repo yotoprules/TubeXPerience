@@ -1,18 +1,17 @@
-# TubeXPerience 0.20
+# TubeXPerience 0.21
 
-Subtitles, playback speed, a queue, chapters on the seek bar, and search filters.
+Media keys, a toolbar for the taskbar, smoother scrolling, and videos on graphics cards that refuse Direct3D.
 
 **What is new**
-- Subtitles, also the ones that YouTube makes from the speech. Press Subtitles below the video, or C. Options has the language and the text size.
-- Playback speed from 0.25x to 2x, in the list at the lower right of the video or with the keys + and -.
-- The button Up next shows what comes: your queue, then the rest of the playlist, or else similar videos. The next video now starts by itself; a check box there turns that off, and then a video stays open at its end. To fill the queue, right-click a video and choose Play next or Add to queue. N goes on at once.
-- The seek bar shows in red what you have watched and in grey what is loaded, and has gaps where chapters begin. Hold the mouse over it for the time and the chapter's name.
-- Search has filters for upload date, length, live videos and popularity, and suggests searches while you type. For that, what you type is sent to YouTube; Options can turn it off.
-- The full screen controls and the panel next to the video slide in and out. Options can turn that off. The codec, resolution and bit rates are now at the right end of the status bar.
-- Like and Dislike now only look pressed once YouTube has confirmed the rating, and the status bar names the channel that it belongs to.
-- The secure connections use a newer library, mbed TLS 4.1.2, with TLS 1.3.
-- Videos that are less than two days old start sooner on slow PCs, and very long lists need less memory and are quicker to draw.
+- The media keys of the keyboard play, pause and stop, and go to the next and the previous video, also while another program is in front. Windows 8.1 and newer show the video in their media box.
+- On Windows XP to 10, Options can add a toolbar with playback buttons to the taskbar. Resting the mouse on it shows the title, the position and the volume. It is off at first. On Windows XP, then right-click an empty part of the taskbar and pick Toolbars, TubeXPerience. Windows 11 has no such toolbars.
+- The screen fades to black and back when full screen begins or ends. Options can turn this off.
+- YouTube sometimes stops giving a video while it plays. The picture then stood still or was missing while the sound went on. TubeXPerience now gets a new link for the picture too, and plays on.
+- On Windows XP to 8, some old graphics cards, such as the SiS M650, said that they can do Direct3D and then refused it: there was sound but no picture, the processor was at its limit, and the log grew without end. TubeXPerience now goes on with DirectDraw or OpenGL by itself, and remembers what worked. Videos that are too wide for the graphics card's overlay are made to fit it, because without the overlay an old processor has far more to do.
+- The log stays short: a line that the player repeats again and again is left out, and a log ends at 4 MB.
+- Touchpads whose driver does not send the wheel to the window under the pointer now also scroll the panels next to a video.
+- Smooth scrolling is more even on fast PCs, above all in large windows and on the start page while more videos arrive.
 
-**To install:** download and run `TubeXPerience-0.20-setup.exe`. It needs no administrator. If you prefer no installer, extract `TubeXPerience-0.20.zip` to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or the player is missing, TubeXPerience offers to download them, 35 to 55 MB together with the helpers. TubeXPerience 0.14 and newer offer this update themselves.
+**To install:** download and run `TubeXPerience-0.21-setup.exe`. It needs no administrator. If you prefer no installer, extract `TubeXPerience-0.21.zip` to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or the player is missing, TubeXPerience offers to download them, 35 to 55 MB together with the helpers. TubeXPerience 0.14 and newer offer this update themselves.
 
 It needs a processor with SSE2, such as a Pentium 4. The manual is in `README.txt`. TubeXPerience is free software under the GPL 3, see `LICENSE` and `COPYRIGHT.txt`. It is not made or endorsed by YouTube or Google.
