@@ -168,6 +168,7 @@ Options
   - Smooth scrolling, off at first. It follows the refresh rate of the monitor. While MPlayer plays a
     video it takes longer steps, to leave the processor to MPlayer.
   - Slide the full screen controls and the side panel in and out, on at first.
+  - Toolbar with playback buttons in the taskbar, off at first, see below.
   - The Windows "Start Navigation" sound when you search or go somewhere, on at first.
     It is the one set for Windows Explorer in Sounds and Audio Devices.
   - Suggest searches while you type, on at first.
@@ -182,6 +183,17 @@ Options
   first 4 digits of a checksum of the video's id, not the id itself. Return YouTube
   Dislike gets the id. Both see your IP address, neither gets your account.
   Sponsor times: SponsorBlock data, CC BY-NC-SA 4.0.
+
+The toolbar in the taskbar
+  On Windows XP to 10, Options can add a small toolbar to the taskbar: open TubeXPerience, stop,
+  previous, play or pause, and next. Rest the mouse on it to see the title, and to change the
+  position and the volume. If TubeXPerience is closed, the television starts it.
+  Windows 7 to 10 ask whether you want the toolbar. If it does not show up, and always on XP, click an
+  empty part of the taskbar with the right mouse button, and pick Toolbars, TubeXPerience. If it is
+  not in that menu yet, log off and on again. To move it, unlock the taskbar in the same menu.
+  It is set up for your Windows user only and needs no administrator. If you have several copies of
+  TubeXPerience, it starts the one that you used last with this option on. Before you delete a copy
+  that you did not install, switch the option off there. Windows 11 has no such toolbars.
 
 VP9, AV1 and the graphics card
   YouTube has H.264 up to 1080p, and VP9 and AV1 up to 4K. These look better at the same

@@ -12,11 +12,13 @@ How to use it is in [README.txt](README.txt).
 On Ubuntu:
 
 ```sh
-sudo apt install g++-mingw-w64-i686
+sudo apt install g++-mingw-w64-i686 g++-mingw-w64-x86-64
 src/build.sh
 ```
 
 This makes `TubeXPerience.exe` next to `README.txt`. The script stops if the program uses a function that Windows XP does not have.
+
+The second compiler is only for the toolbar in the taskbar, `src/toolbar`: a 64-bit Windows Explorer needs a 64-bit DLL. Both DLLs become part of `TubeXPerience.exe`.
 
 `src/build-helpers.sh` makes the two helper programs, `qjs.exe` for age-restricted videos and `join.exe` for saving videos. TubeXPerience downloads them by itself, and only accepts the ones whose checksums are in `src/helpers.h`.
 

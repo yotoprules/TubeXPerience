@@ -281,6 +281,11 @@ FunctionEnd
 Section "Uninstall"
   Call un.WaitUntilClosed
 
+  ; Out of the taskbar, unless it belongs to another copy. The program knows how.
+  ${If} ${FileExists} "$INSTDIR\${APP}.exe"
+    ExecWait '"$INSTDIR\${APP}.exe" /removetoolbar'
+  ${EndIf}
+
   ; Only what TubeXPerience puts there, never the whole folder.
   Delete "$INSTDIR\${APP}.exe"
   Delete "$INSTDIR\${APP}.old.exe"

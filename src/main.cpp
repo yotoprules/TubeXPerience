@@ -739,6 +739,7 @@ static void SubsHold();
 static void SubsTick();
 static void SubsChanged();
 static void MediaTick();               // see media.h
+static void TellToolbar(bool always = false, bool closing = false);        // see taskbar.h
 
 static void MpvGaveUp(bool broken);
 static void PlayerCmd(const Str& s) {
@@ -816,6 +817,7 @@ static void ShowPlayerView(bool on) {
     SetWindowTextW(g_main, on ? (g_playTitle + L" - TubeXPerience").c_str() : L"TubeXPerience");
     SetFocus(on ? g_video : g_list);
     MediaTick();
+    TellToolbar();
 }
 
 static void EnablePlayerControls(bool on) {
@@ -1019,6 +1021,7 @@ static void TogglePause() {
     SetWindowTextW(g_pause, g_paused ? L"Play" : L"Pause");
     Status(g_paused ? L"Paused" : L"Playing");
     if (g_paused) { KeepPosition(); HistoryPaused(); }
+    TellToolbar();
 }
 
 // MPlayer hangs when it has to start in the last piece of a video, so long ones stop before that.
@@ -1179,6 +1182,7 @@ static void OnPlayerLine(const std::string& raw) {
         }
         SpeedStarted();
         Status(PlayingText());
+        TellToolbar();
     }
 }
 
@@ -2865,6 +2869,7 @@ static void CheckMouse() {
 }
 
 #include "seekbar.h"
+#include "taskbar.h"
 
 static LRESULT CALLBACK VideoProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_LBUTTONDOWN) SetFocus(h);
@@ -3060,6 +3065,7 @@ static void CreateControls() {
 
 static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
+    if (m == g_toolbarMessage && m) { ToolbarSays((int)wp, lp); return 0; }
     switch (m) {
     case WM_CREATE:
         g_main = h;
@@ -3155,6 +3161,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         UpdateTick();
         SoundEndTick();
         SeekBarTick();
+        TellToolbar();
         // Not while a small window is open, because its controls were made for the other theme.
         if (g_themeDue && IsWindowEnabled(h)) ApplyTheme();
         if (!g_busyText.empty())
@@ -3211,6 +3218,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         break;
     case WM_DESTROY:
         CloseBox();
+        TellToolbar(true, true);
         EndSavings();
         WritePrivateProfileStringW(L"Playback", L"Volume",
             Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)).c_str(), g_ini.c_str());
@@ -3337,7 +3345,7 @@ static void StartLog() {
     Log(Str(L"Folder:   on a ") + (net ? L"network" : L"local") + L" drive, " + Num((int)(avail.QuadPart >> 20)) + L" MB free");
 }
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR said, int show) {
     g_inst = inst;
     InitializeCriticalSection(&g_startLock);
     InitializeCriticalSection(&g_mpvLock);
@@ -3346,6 +3354,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     g_dir = path;
     g_dir.erase(g_dir.find_last_of(L'\\') + 1);
     g_ini = g_dir + L"TubeXPerience.ini";
+    g_toolbarMessage = RegisterWindowMessageW(TOOLBAR_MESSAGE);
+    if (!lstrcmpiW(said, L"/removetoolbar")) { UninstallToolbar(); return 0; }
     StartLog();
     ReadPicture();
     WatchForCrashes();
@@ -3431,6 +3441,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     WarmYtDlp(false);
     DropOldSelf();
     StartUpdates();
+    StartToolbar();
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
