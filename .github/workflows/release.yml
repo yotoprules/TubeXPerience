@@ -35,7 +35,7 @@ jobs:
       - name: Install the compiler and NSIS
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends g++-mingw-w64-i686 nsis
+          sudo apt-get install -y -q --no-install-recommends g++-mingw-w64-i686 g++-mingw-w64-x86-64 nsis
       - name: Build the installer and the zip
         run: sh release/make-release.sh . out
       - name: Compare with the tested program

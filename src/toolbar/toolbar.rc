@@ -1,0 +1,21 @@
+#include <windows.h>
+1 ICON "toolbar.ico"             // of app.ico the sizes 32, 24, 20 and 16 with 32 bits
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILETYPE VFT_DLL
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "TubeXPerience toolbar for the taskbar"
+      VALUE "ProductName", "TubeXPerience"
+      VALUE "FileVersion", "1.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

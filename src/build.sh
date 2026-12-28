@@ -1,6 +1,6 @@
 #!/bin/sh
 # Cross-compiles TubeXPerience.exe for Windows XP SP3 / Pentium 4.
-# Needs: apt install g++-mingw-w64-i686
+# Needs: apt install g++-mingw-w64-i686 g++-mingw-w64-x86-64, the second for the toolbar in a 64-bit taskbar
 # The helpers, qjs.exe and join.exe, are not part of it: build-helpers.sh makes those.
 set -e
 cd "$(dirname "$0")"
@@ -11,7 +11,8 @@ FLAGS="-march=pentium4 -mtune=pentium4 -ffunction-sections -fdata-sections
   -DUNICODE -D_UNICODE -DWINVER=0x0501 -D_WIN32_WINNT=0x0501 -D_WIN32_IE=0x0600
   -DMBEDTLS_CONFIG_FILE=<mbedtls-config.h> -DTF_PSA_CRYPTO_CONFIG_FILE=<crypto-config.h>
   -Imbedtls/include -Imbedtls/tf-psa-crypto/include -Imbedtls/tf-psa-crypto/drivers/builtin/include -I."
-$T-windres app.rc "$OBJ/res.o"
+sh toolbar/build.sh "$OBJ"
+$T-windres -I . -I "$OBJ" app.rc "$OBJ/res.o"
 for f in main net crypto relay account website watch livechat channel download unpack playlist; do
   $T-g++ -std=c++17 -Os $FLAGS -Wall -Wextra -fno-rtti -fno-exceptions -fno-threadsafe-statics -c $f.cpp -o "$OBJ/$f.o" &
 done

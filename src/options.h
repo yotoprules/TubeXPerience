@@ -62,6 +62,7 @@ static const Option OPTIONS[] = {
     { L"Window", L"Theme", L"auto", L"Colors:", THEMES },
     { L"Window", L"SmoothScrolling", L"0", L"Smooth scrolling", NULL },
     { L"Window", L"Slide", L"1", L"Slide the full screen controls and the side panel in and out", NULL },
+    { L"Window", L"TaskbarToolbar", L"0", L"Toolbar with playback buttons in the taskbar", NULL },
     { L"Window", L"NavigationSound", L"1", L"Play the Windows \"Start Navigation\" sound", NULL },
     { L"Window", L"SearchSuggestions", L"1", L"Suggest searches while I type", NULL },
     { NULL, NULL, NULL, L"Subtitles", NULL },
@@ -173,6 +174,8 @@ static LRESULT DrawButton(const DRAWITEMSTRUCT* d);
 static void ExtrasChanged();
 static void SubsChanged();             // see subtitles.h
 static bool UpdateRunning();
+static bool ToolbarPossible();         // see taskbar.h
+static void ToolbarChanged();
 static bool MpvPossible();             // see mpv.h
 static Str MpvHere();
 static void OfferMpv();                // see updates.h
@@ -205,6 +208,7 @@ static void ApplyOptions(const std::vector<Str>& changed) {
     for (size_t i = 0; i < changed.size(); i++)
         if (changed[i] == L"Show" || changed[i] == L"Language" || changed[i] == L"Size") { SubsChanged(); break; }
     for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"PlayOn") ShowPlayOn();
+    for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"TaskbarToolbar") ToolbarChanged();
     for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"Theme") g_themeDue = true;       // once this window is closed
     for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"GraphicsCard" || changed[i] == L"Codec") { OfferMpv(); break; }
 }
@@ -293,6 +297,7 @@ static void CreateOptionControls(HWND d) {
             SendMessageW(c, BM_SETCHECK, now != L"0" ? BST_CHECKED : BST_UNCHECKED, 0);
             if (!lstrcmpW(o.key, L"GraphicsCard")) EnableWindow(c, MpvPossible());
             if (!lstrcmpW(o.key, L"FastPicture")) EnableWindow(c, MpvHere().empty());      // MPlayer's
+            if (!lstrcmpW(o.key, L"TaskbarToolbar")) EnableWindow(c, ToolbarPossible());
             y += row;
             continue;
         }
