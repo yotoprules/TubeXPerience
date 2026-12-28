@@ -137,6 +137,17 @@ static void MpvConnect() {
     if (th) CloseHandle(th); else delete l;
 }
 
+// It would show itself in the media box of Windows, next to us, see media.h. Versions before 0.40 don't know the option.
+static Str FileVersion(const Str& path);       // see updates.h
+static const wchar_t* MpvNoBox(const Str& exe) {
+    Str v = FileVersion(exe);
+    int part[2] = { 0, 0 };
+    size_t p = v.find_first_of(L"0123456789");
+    if (p != Str::npos) { part[0] = _wtoi(v.c_str() + p); p = v.find(L'.', p); }
+    if (p != Str::npos) part[1] = _wtoi(v.c_str() + p + 1);
+    return part[0] || part[1] >= 40 ? L" --media-controls=no" : L"";
+}
+
 static Str MpvOptions() {
     return Ini(L"Playback", L"MpvOptions", L"--hwdec=auto-safe") + (OptionOn(L"GraphicsCard") ? L"" : L" --hwdec=no") +
         // The sound of a live video may begin with a later piece than the picture. Their own times tell.

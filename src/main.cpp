@@ -54,7 +54,7 @@ enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_SUBTITLES };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
        WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED,
-       WM_SAVING_LINE, WM_SAVING_EXIT, WM_SUGGESTED };
+       WM_SAVING_LINE, WM_SAVING_EXIT, WM_SUGGESTED, WM_MEDIA };
 enum { TIMER_TICK = 1, TIMER_MOUSE, TIMER_REDRAW, TIMER_POLL, TIMER_SKIP, TIMER_COPIED };
 enum Job { JOB_NONE, JOB_SEARCH, JOB_LINKS, JOB_RENEW };   // the last gets a new link for the sound
 
@@ -163,7 +163,7 @@ static bool g_playerView, g_fullscreen, g_started, g_paused, g_live, g_dragging;
 static HANDLE g_playerProc, g_playerJob, g_playerIn;
 static int g_playerSerial, g_length, g_pos;
 static double g_speed = 1;            // how fast the video plays, see speed.h. Always 1 for live videos
-static Str g_playTitle;
+static Str g_playTitle, g_playChannel;
 static bool g_goingOn;                 // the next video starts from queue.h, not from a click
 static bool g_noTitle;                 // yt-dlp does not know it, see FillTitle
 static bool g_ended;               // the video is over but stays open, see OnPlayerExit
@@ -726,7 +726,7 @@ static bool BufferAnswered(const std::string& line);       // see seekbar.h for 
 static void ReadChapters(const std::string& json);
 static void SeekBarNewPlayer();
 static void SeekBarNewVideo();
-static void QueuePlays(const Str& id);       // see queue.h for these
+static void QueuePlays(const Str& id, const Str& title);      // see queue.h for these
 static void LeaveList();
 static bool GoOnByItself();
 static bool StaysOpen();
@@ -738,6 +738,7 @@ static void SubsAt(double now);
 static void SubsHold();
 static void SubsTick();
 static void SubsChanged();
+static void MediaTick();               // see media.h
 
 static void MpvGaveUp(bool broken);
 static void PlayerCmd(const Str& s) {
@@ -814,6 +815,7 @@ static void ShowPlayerView(bool on) {
     WantPictures();
     SetWindowTextW(g_main, on ? (g_playTitle + L" - TubeXPerience").c_str() : L"TubeXPerience");
     SetFocus(on ? g_video : g_list);
+    MediaTick();
 }
 
 static void EnablePlayerControls(bool on) {
@@ -962,7 +964,7 @@ static void StartPlayer(int from) {
     }
     if (!g_mpv && !sound.empty() && st.height) cmd += L" -audiofile " + Quote(sound);
     if (g_mpv) {
-        cmd = Quote(exe) + L" " + MpvOptions() + L" --wid=" + Num((int)(INT_PTR)g_video) +
+        cmd = Quote(exe) + L" " + MpvOptions() + MpvNoBox(exe) + L" --wid=" + Num((int)(INT_PTR)g_video) +
             L" --volume=" + Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)) + SpeedOptions();
         if (from > 0) cmd += L" --start=" + Num(from);
         if (!sound.empty()) cmd += L" " + Quote(L"--audio-file=" + sound);
@@ -1244,7 +1246,7 @@ static void Play(const Str& id, const Str& title) {
     if (!g_goingOn) NavSound();
     HistoryEnd();                      // of the video that was playing until now
     g_playId = id;
-    QueuePlays(id);
+    QueuePlays(id, title);
     g_picked.clear();
     ResetSide();
     ExtrasNewVideo();
@@ -1259,6 +1261,7 @@ static void Play(const Str& id, const Str& title) {
     CancelSignIn();
     CancelFeed();
     g_playTitle = NoEmoji(title);
+    g_playChannel.clear();
     g_noTitle = false;
     g_length = 0;
     g_live = false;
@@ -1286,6 +1289,7 @@ enum FetchKind { FETCH_NONE, FETCH_HOME, FETCH_SEARCH, FETCH_THUMB, FETCH_AVATAR
                  FETCH_TRACKING, FETCH_TELL, FETCH_STS,         // the watch history, see history.h
                  FETCH_SPONSORS, FETCH_DISLIKES,        // from outside YouTube, see extras.h
                  FETCH_SUBTITLES,
+                 FETCH_POSTER,                  // the picture for Windows, see media.h
                  // These belong to the account and not to a list.
                  FETCH_CODE, FETCH_POLL, FETCH_TOKEN, FETCH_CHANNELS, FETCH_PHOTO, FETCH_WEBSITE,
                  // These belong to the video that is playing, see side.h.
@@ -1328,6 +1332,7 @@ static void TakeListed(const Video& v);
 static void DropSide(const Str& why);
 static void OnSide(Fetch* f);
 static void OnTvHome(Fetch* f);
+static void OnPoster(Fetch* f);
 static void OnMore(Fetch* f);
 static void AskMore();
 static void OpenChannel(const Video& from);
@@ -1650,6 +1655,7 @@ static void OnFetched(Fetch* f) {
     if (f->kind >= FETCH_CODE) { OnAccountFetched(f); delete f; return; }
     if (f->kind == FETCH_SPONSORS || f->kind == FETCH_DISLIKES) { OnExtra(f); delete f; return; }
     if (f->kind == FETCH_SUBTITLES) { OnSubtitles(f); delete f; return; }
+    if (f->kind == FETCH_POSTER) { OnPoster(f); delete f; return; }
     if (f->kind == FETCH_TRACKING || f->kind == FETCH_TELL || f->kind == FETCH_STS) { OnHistory(f); delete f; return; }
     if (f->kind == FETCH_FACE) { OnFace(f); delete f; return; }
     if (f->kind == FETCH_SUBSCRIBE) { OnSubscribed(f); delete f; return; }
@@ -2363,6 +2369,7 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 #include "lists.h"
 #include "watched.h"
 #include "updates.h"
+#include "media.h"
 
 // ---------------------------------------------------------------- yt-dlp's answers
 
@@ -2711,6 +2718,7 @@ static void OnYtDlpLine(const std::string& raw) {
     g_live = r[2] == L"is_live";
     g_noTitle = r[4].compare(0, 15, L"youtube video #") == 0;         // yt-dlp made it up
     if (g_noTitle) FillTitle(); else g_playTitle = Plain(r[4]);
+    g_playChannel = Plain(r[3]);
     if (!r[15].empty()) g_views = Short(wcstod(r[15].c_str(), NULL)) + L" views";
     if (!r[16].empty()) { g_likeCount = wcstod(r[16].c_str(), NULL); ShowRating(); }
     AddStream(r);
@@ -3138,7 +3146,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (wp == TIMER_POLL) { Poll(); return 0; }
         if (SearchTimer(wp)) return 0;
         if (wp == TIMER_SKIP) { SkipTimer(); return 0; }
-        if (wp == TIMER_MOUSE) { CheckMouse(); AskTime(); RingTick(); SubsTick(); return 0; }
+        if (wp == TIMER_MOUSE) { CheckMouse(); AskTime(); RingTick(); SubsTick(); MediaTick(); return 0; }
         if (g_signing) TickCode();
         SideTick();
         QueueTick();
@@ -3153,6 +3161,11 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             Status(g_busyText + L"... " + Num((GetTickCount() - g_busySince) / 1000) + L" s");
         AskTime();
         return 0;
+    case WM_MEDIA: MediaCommand((int)wp); return 0;
+    case WM_HOTKEY: OnMediaKey((int)wp); return 0;
+    case WM_APPCOMMAND:
+        if (OnAppCommand(lp)) return TRUE;
+        break;
     case WM_FETCHED:
         OnFetched((Fetch*)lp);
         return 0;
@@ -3197,6 +3210,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (!MayEnd()) return 0;
         break;
     case WM_DESTROY:
+        CloseBox();
         EndSavings();
         WritePrivateProfileStringW(L"Playback", L"Volume",
             Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)).c_str(), g_ini.c_str());
