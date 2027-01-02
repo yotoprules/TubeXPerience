@@ -16,7 +16,7 @@ The blue pane at the left has the lists, what you can do with the selected video
 
 - **Search:** YouTube suggests searches while you type. Pick one with the mouse, or with the Up and Down keys and Enter. You can also paste a YouTube link.
 - **Filters:** above the results, choose when a video was uploaded, how long it is or whether it is live, and what comes first.
-- **Channels:** type a name and press **Channels** instead of **Search**. A channel's page has its videos, Shorts, live streams and playlists, and a **Subscribe** button. **Back** or Esc goes back.
+- **Channels:** type a name and press **Channels** instead of **Search**. A channel's page has its videos, and the pane at the left has Shorts, live streams, playlists and **Subscribe**. If the pane is folded, these are above the videos. **Back** or Esc goes back.
 - **Right-click a video** to download it, play it next, add it to the queue, open its channel, copy its link or title, or open it in your browser. When you are signed in, you can also add it to Watch later or a playlist.
 
 ## While a video plays
@@ -156,7 +156,7 @@ Most options explain themselves. These are the ones worth knowing more about:
 | Colors | Luna Blue, Olive Green and Silver, as in Windows XP, and the dark Zune theme. "As in Windows" takes the color that is set in Windows XP. Otherwise it is blue, or Zune if Windows 10 or 11 is set to dark. Title bars and menus keep the colors of Windows before Windows 10 |
 | Size of the interface | Everything in the window, 80% to 150%. If the screen has no room for it, it becomes a little smaller |
 | Slide panels, boxes and the full screen controls | Also for the boxes of the pane at the left. On at first |
-| Smooth scrolling | Follows the monitor's refresh rate. Off at first |
+| Smooth scrolling | Follows the monitor's refresh rate. Off at first. On Windows 8 and newer the graphics card moves the lists; `GraphicsCard=0` in `TubeXPerience.ini` turns that off |
 | Fade to black | When full screen begins or ends. On at first |
 | Skip sponsors automatically | Skips paid parts that users of [SponsorBlock](https://sponsor.ajay.app) have reported. With MPlayer, the last seconds can remain. Off at first |
 | Show estimated dislikes | An estimate by [Return YouTube Dislike](https://returnyoutubedislike.com), because the real number isn't public. Off at first |

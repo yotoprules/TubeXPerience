@@ -173,7 +173,7 @@ static void ScrollPage(int y) {
     if (d) UpdateWindow(g_pageList);      // what is still to be drawn would not move along
     DrawAhead(g_pageList, &g_pageGlide, y, BrushOf(SHADE_PAGE), DrawPage);
     g_pageScroll = y;
-    if (d) ScrollWindowEx(g_pageList, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
+    if (d) MoveRows(g_pageList, d, g_pageGlide.on);
     if (!g_pageGlide.on || y / S(60) != (y + d) / S(60)) WantSide();
     if (d) UpdateWindow(g_pageList);
 }
@@ -255,8 +255,8 @@ static LRESULT CALLBACK PageProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_PAINT: PaintList(h, &g_pageGlide, BrushOf(SHADE_PAGE), DrawPage); return 0;
     case WM_ERASEBKGND: return 1;
-    case WM_SIZE: PageChanged(); return 0;
-    case WM_TIMER: if (wp == TIMER_AHEAD) PageAhead(); return 0;
+    case WM_SIZE: CardLeave(h, false); PageChanged(); return 0;
+    case WM_TIMER: if (wp == TIMER_AHEAD) { CardPrepare(h); PageAhead(); } return 0;
     case WM_VSCROLL:
         switch (LOWORD(wp)) {
         case SB_LINEUP: PageBy(-S(40)); break;

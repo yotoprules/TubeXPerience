@@ -142,7 +142,7 @@ static void PaintBands() {
     GetClientRect(g_list, &rc);
     if (c.right > c.left && c.bottom > c.top) {
         CheckBands(rc.right);
-        if (!g_stepping && !g_glide.on) BandsChanged(&c);
+        if (!g_stepping && !g_cardLeaves && !g_glide.on) BandsChanged(&c);
         FinishBands(c.top + g_scroll, c.bottom + g_scroll, rc.bottom);
         LONGLONG start = Micros();
         HDC back = CreateCompatibleDC(dc);
@@ -152,13 +152,16 @@ static void PaintBands() {
             if (!b) continue;
             int top = BandTop(row) - g_scroll, from = top > c.top ? top : c.top, to = top + g_itemH < c.bottom ? top + g_itemH : c.bottom;
             SelectObject(back, b->picture);
-            BitBlt(dc, c.left, from, c.right - c.left, to - from, back, c.left, from - top, SRCCOPY);
+            RECT part = { c.left, from, c.right, to };
+            if (!CardPut(g_list, part, b->picture, c.left, from - top))
+                BitBlt(dc, c.left, from, c.right - c.left, to - from, back, c.left, from - top, SRCCOPY);
         }
         RestoreDC(back, state);
         DeleteDC(back);
         g_spent.copy += (int)(Micros() - start);
     }
     EndPaint(g_list, &ps);
+    if (!g_inStep) CardShow();
     if (!g_glide.on) SetTimer(g_list, TIMER_BANDS, 15, NULL);
 }
 

@@ -170,8 +170,10 @@ static void ShowRating() {
     count = g_dislikeCount + (g_rated == RATE_DISLIKE) - (g_watch.like.rating == RATE_DISLIKE);
     SetWindowTextW(g_dislike, (g_rateBusy && sent == RATE_DISLIKE ? Str(L"Dislike ...") :
                                g_dislikeCount < 0 || count < 0 ? Str(L"Dislike") : L"Dislike " + Short(count)).c_str());
-    SendMessageW(g_like, BM_SETCHECK, g_rated == RATE_LIKE ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(g_dislike, BM_SETCHECK, g_rated == RATE_DISLIKE ? BST_CHECKED : BST_UNCHECKED, 0);
+    // The button stays down while YouTube answers, and comes up again if the answer is no, see EndRating.
+    Rating shown = g_rateBusy ? g_rateWanted : g_rated;
+    SendMessageW(g_like, BM_SETCHECK, shown == RATE_LIKE ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g_dislike, BM_SETCHECK, shown == RATE_DISLIKE ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 
 static void FillSide();
@@ -1142,7 +1144,7 @@ static void ScrollSide(int y) {
     g_sideScroll = y;
     ChatScrolled((g_sideGlide.on ? g_sideGlide.to : y) >= all - rc.bottom - S(12));
     LONGLONG start = Micros();
-    if (d) ScrollWindowEx(g_sideList, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
+    if (d) MoveRows(g_sideList, d, g_sideGlide.on);
     g_spent.move += (int)(Micros() - start);
     // On the way it is enough to ask for pictures now and then.
     if (!g_sideGlide.on || y / S(60) != (y + d) / S(60)) WantSide();
@@ -1394,6 +1396,8 @@ static void DrawSide(HDC dc, HDC mem, const RECT& c) {
     Text(dc, SideNote(), S(10), g_sideAll - g_sideScroll + S(6), width - S(20), S(60), DT_WORDBREAK);
 }
 
+static bool SideGoes() { return g_sideMode == SIDE_NONE && g_sideLeaving; }
+
 static void PaintSide() {
     if (g_sideMode == SIDE_NONE) ValidateRect(g_sideList, NULL);      // it is sliding out, with what was in it
     else PaintList(g_sideList, &g_sideGlide, BrushOf(SHADE_PAGE), DrawSide);
@@ -1486,7 +1490,7 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND: return 1;
     case WM_SIZE: SideChanged(); return 0;
     case WM_TIMER:
-        if (wp == TIMER_AHEAD) SideAhead();
+        if (wp == TIMER_AHEAD) { CardPrepare(g_sideList); SideAhead(); }
         if (wp == TIMER_CHAT) ChatTimer();
         return 0;
     case WM_VSCROLL:

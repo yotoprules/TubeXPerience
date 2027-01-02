@@ -1,9 +1,10 @@
 // The part of the window that has to do with channels. Included once, by main.cpp.
 // ---------------------------------------------------------------- finding and opening channels
 
-// A list of channels is shown in the same grid as videos, see Video::isChannel. Opening one puts a
-// bar with its name, the Subscribe button and its tabs above the grid. The wide picture and the
-// description are drawn in the grid itself, above the videos, and scroll away with them.
+// A list of channels is shown in the same grid as videos, see Video::isChannel. Opening one puts a box with its
+// picture, name, Subscribe, description and tabs into the task pane, see PaneChannel. If the pane is folded, a bar above
+// the grid has them instead, with the description in the grid. The wide picture is always drawn in the grid, above the
+// videos, and scrolls away with them.
 static const Px CHANNEL_HEAD = { 46 }, TAB_ROW = { 28 }, CHANNEL_PHOTO = { 120 }, HEAD_PHOTO = { 36 }, BANNER_W = { 1060 }, BANNER_H = { 175 };
 enum { MOST_PLACES = 10 };
 enum { IDC_TAB = 200 };                    // and the numbers after it
@@ -79,13 +80,27 @@ static void AskAs(FetchKind kind, int serial, const VideoAsk& ask, bool second, 
 }
 
 static bool SubscribeBusy() { return g_subBusy; }
+static bool PaneDrawnOpen();           // see pane.h
 static bool Subscribed() { return AccountSignedIn() && g_ch.page.sub.subscribed; }
+
+// Something in the bar above the videos, or in the box of the task pane that takes its place, is new.
+static void HeadNew() {
+    InvalidateRect(g_head, NULL, FALSE);
+    PaneCheck();
+}
 
 static void ShowSubscribe() {
     bool here = g_subBusy && g_subId == g_ch.id;
     SetWindowTextW(g_subscribe, here ? L"Wait..." : Subscribed() ? L"Unsubscribe" : L"Subscribe");
     EnableWindow(g_subscribe, g_ch.pageHere && !g_subBusy);
-    InvalidateRect(g_head, NULL, FALSE);
+    HeadNew();
+}
+
+// The corners of the channel's picture have the color of what it stands on.
+static void PhotoOn(COLORREF back) {
+    static COLORREF was = CLR_INVALID;
+    if (was != back) FreePicture(&g_ch.photo);
+    was = back;
 }
 
 static void FreeHead() { FreePicture(&g_ch.photo); FreePicture(&g_ch.banner); }
@@ -237,6 +252,7 @@ static Str ListText() {
 static void ShowTabs() {
     for (int t = 0; t < TAB_COUNT; t++)
         SendMessageW(g_tabs[t], BM_SETCHECK, t == g_ch.tab ? BST_CHECKED : BST_UNCHECKED, 0);
+    PaneCheck();
 }
 
 static void AskTab() {
@@ -643,7 +659,7 @@ static void OnAbout(Fetch* f) {
 static void OnHeadPicture(Fetch* f, Picture* p) {
     if (f->ok) { p->data.swap(f->body); p->state = PIC_HERE; }
     else { p->state = PIC_FAILED; Log(L"Channel picture: " + FromUtf8(f->error)); }
-    InvalidateRect(p == &g_ch.photo ? g_head : g_list, NULL, FALSE);
+    if (p == &g_ch.photo) HeadNew(); else InvalidateRect(g_list, NULL, FALSE);
 }
 
 // Answers that belong to the channel and not to the list in it.
@@ -706,6 +722,7 @@ static int HeadPass(HDC dc, HDC mem, bool draw) {
         return y;
     }
     if (g_ch.tab != TAB_ABOUT) {
+        if (PaneDrawnOpen()) return y > GAP + S(2) ? y : 0;        // the texts are in the pane
         int top = y;
         SelectObject(dc, g_font);
         SetTextColor(dc, grey);
@@ -871,6 +888,7 @@ static void PaintHead() {
     GetClientRect(g_head, &rc);
     int state = SaveDC(dc), x = g_ch.own ? 0 : HEAD_PHOTO + S(10), w = rc.right - x, line = g_textHigh + 1;
     COLORREF back = ColorOf(SHADE_PAGE);
+    PhotoOn(back);
     FillRect(dc, &rc, BrushOf(SHADE_PAGE));
     SetBkMode(dc, TRANSPARENT);
     if (!g_ch.own) DrawPicture(dc, mem, &g_ch.photo, 0, (rc.bottom - HEAD_PHOTO) / 2, HEAD_PHOTO, HEAD_PHOTO, HEAD_PHOTO / 2, back);
@@ -896,7 +914,7 @@ static LRESULT CALLBACK HeadProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 // Returns how much of the height it takes, starting at y.
 static int LayoutChannel(int left, int y, int w) {
-    bool show = g_channelOpen && !g_playerView && !g_signing;
+    bool show = g_channelOpen && !g_playerView && !g_signing && !PaneDrawnOpen();       // else it is in the pane, see pane.h
     if (show) {
         MoveWindow(g_subscribe, left + w - T(8) - T(114), y + S(10), T(114), S(24), TRUE);
         MoveWindow(g_head, left + T(10), y, w - T(10) - T(8) - T(114) - T(10), CHANNEL_HEAD - S(2), TRUE);

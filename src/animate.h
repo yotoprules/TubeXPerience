@@ -38,6 +38,7 @@ static void LogSteps(bool side, LONGLONG start) {
         l.steps = l.all = l.longest = l.late = l.gap = l.uneven = 0;
         ZeroMemory(&g_spent, sizeof g_spent);
         g_composed = g_stepped = Phase();
+        ZeroMemory(&g_cardSeen, sizeof g_cardSeen);
         was = side;
     }
     int gap = l.last ? (int)(start - l.last) : 0;
@@ -57,6 +58,10 @@ static void LogSteps(bool side, LONGLONG start) {
               g_spent.unpacked, g_spent.unpacked ? g_spent.unpack / g_spent.unpacked : 0, g_spent.ahead / n, g_spent.parts, l.uneven, g_started ? L", next to a video" : L"",
               g_composed.least, g_composed.most, g_stepped.least, g_stepped.most);
     Log(s);
+    if (g_cardSeen.pictures) {
+        wsprintfW(s, L"Shown by the graphics card: %d steps, %d pictures of the monitor without a new one", g_cardSeen.pictures, g_cardSeen.held);
+        Log(s);
+    }
     l.said = GetTickCount();
     l.steps = 0;
 }
@@ -77,9 +82,12 @@ static void OnFrame() {
     // that fetch the pictures have a lot to decrypt. Not next to a video, where the player needs its turn too.
     static bool first;
     if (videos && !first) first = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    g_inStep = true;
     GlideStep(&g_glide);
     GlideStep(&g_sideGlide);
     GlideStep(&g_pageGlide);
+    g_inStep = false;
+    CardShow();
     if (videos || side) LogSteps(!videos, start);
     BarsAfterStep();
     if (side && !OneProcessor()) {     // and then more of what comes next

@@ -25,6 +25,7 @@ static HANDLE g_frames;                // set while something moves
 static volatile LONG g_frameAsked;     // WM_FRAME is on its way or being worked on
 static volatile LONG g_frameAfter;     // the next one not before this, in Micros()
 static int g_frameLong = 16667;        // time between two pictures of the monitor, in microseconds
+static bool g_inStep;                  // OnFrame is at work, and shows what the card has at the end of the step
 static LONGLONG g_frameTime;           // when the monitor began with the picture before this step, 0 if not known
 
 static bool OneProcessor() {           // or two, which on a Pentium 4 are one that says it is two
@@ -377,12 +378,13 @@ static void PaintList(HWND h, Glide* list, HBRUSH page, void (*draw)(HDC, HDC, c
         int state = SaveDC(back);
         SelectObject(back, g->strip);
         drawn = Micros();
-        BitBlt(dc, c.left, c.top, w, bottom - top, back, 0, top - g->base, SRCCOPY);
+        if (!CardPut(h, c, g->strip, 0, top - g->base)) BitBlt(dc, c.left, c.top, w, bottom - top, back, 0, top - g->base, SRCCOPY);
         RestoreDC(back, state);
         DeleteDC(back);
     }
     if (!g->on) DropStrip(g);
     EndPaint(h, &ps);
+    if (!g_inStep) CardShow();
     g_spent.draw += (int)(drawn - start);
     g_spent.copy += (int)(Micros() - drawn);
 }

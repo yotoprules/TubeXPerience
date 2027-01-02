@@ -1,14 +1,15 @@
 // The task pane at the left, as in Windows XP's folders: the pages, what can be done with the selected video, and
-// what is known about it. It can be folded to a narrow strip, separately for the lists and for the video page.
+// what is known about it. An open channel has a box here too. It can be folded to a narrow strip, separately for the lists and for the video page.
 // Part of the window, included once, by main.cpp, after lists.h and menu.h.
 //
 // What is in it is put together each time that it is drawn, see BuildPane. To add a line: a number in PaneCmd, a
 // PaneLine in BuildPane, and what it does in PanePress.
 
 enum PaneCmd { TASK_NONE, TASK_FOLD, TASK_BOX, TASK_PAGE = 10, TASK_START = 20, TASK_SIGN_IN, TASK_PLAY, TASK_NEXT, TASK_LATER,
-               TASK_LISTS, TASK_DOWNLOAD, TASK_CHANNEL, TASK_LINK, TASK_LARGE };
-enum { PANE_BOXES = 3, HOVER_MS = 400 };
-static const wchar_t* const PANE_TITLES[PANE_BOXES] = { L"Videos", L"Video Tasks", L"Details" };
+               TASK_LISTS, TASK_DOWNLOAD, TASK_CHANNEL, TASK_LINK, TASK_LARGE, TASK_SUBSCRIBE, TASK_TAB = 40 };
+enum { BOX_LISTS, BOX_TASKS, BOX_DETAILS, BOX_CHANNEL, PANE_BOXES, HOVER_MS = 400 };
+static const wchar_t* const PANE_TITLES[PANE_BOXES] = { L"Videos", L"Video Tasks", L"Details", L"Channel" };
+static const int PANE_ORDER[PANE_BOXES] = { BOX_LISTS, BOX_CHANNEL, BOX_TASKS, BOX_DETAILS };      // from the top
 static const Px PANE_OPEN = { 209 }, PANE_SHUT = { 22 };
 
 struct PaneLine { RECT at; int cmd, box, icon; Str text; bool on, off; };
@@ -18,7 +19,7 @@ static int g_paneOut[PANE_BOXES];      // how much of it is still, or already, u
 static HWND g_pane;
 static int g_paneHot = TASK_NONE, g_paneAt = -1;      // the line under the mouse, and the one for the keyboard
 static bool g_paneOn[2] = { true, false }, g_boxShut[PANE_BOXES];   // g_paneOn: for the lists, and for the video page
-static Slide g_boxSlide[PANE_BOXES] = { { 200 }, { 200 }, { 200 } };        // a box that opens or closes
+static Slide g_boxSlide[PANE_BOXES] = { { 200 }, { 200 }, { 200 }, { 200 } };        // a box that opens or closes
 static Slide g_paneSlide = { 200 };     // the pane itself. While it leaves, it still has its room, as the panel at the right
 static bool g_paneLeaving, g_paneView;  // g_paneView: whether that is the one of the video page
 static HBITMAP g_paneStill;            // what it looks like while it slides
@@ -66,9 +67,16 @@ static const Video* PaneVideo() {
     return g_selected >= 0 && g_selected < (int)g_videos.size() ? &g_videos[g_selected] : NULL;
 }
 
+static bool PaneChannelHere() { return g_channelOpen && !g_playerView; }
+
 static Str PaneState() {
     const Video* v = PaneVideo();
     Str s = Num(g_page) + (g_searched ? L"s" : L"") + (AccountSignedIn() ? L"a" : L"") + (g_channelOpen ? L"c" : L"") + (g_playerView ? L"p" + g_playTitle : Str());
+    if (PaneChannelHere()) {
+        s += g_ch.name + FromUtf8(g_ch.page.info) + g_ch.preview + g_ch.links + Num(g_ch.tab) + g_ch.playlistId + Num(g_ch.photo.state);
+        s += Num(Subscribed() | (g_subBusy && g_subId == g_ch.id) << 1 | g_subBusy << 2 | g_ch.pageHere << 3);
+        for (int t = 0; t < TAB_COUNT; t++) s += g_ch.tabs[t].here ? L"1" : L"0";
+    }
     return v ? s + v->id + v->title + v->views + v->age : s;
 }
 
@@ -116,16 +124,45 @@ static int PaneDetails(HDC dc, const Video& v, int y, bool draw) {
     return all.empty() ? y : y - S(4);
 }
 
-static int PaneTop(int box) { return S(box == 2 ? 16 : 7); }          // from the title to the first line
+// The same for the open channel, or for a playlist of the user's own.
+static int PaneChannel(HDC dc, int y, bool draw) {
+    int x = S(25), w = PANE_OPEN - S(47), top = y, side = g_ch.own ? 0 : HEAD_PHOTO + S(8);
+    if (side && draw) {
+        PhotoOn(Look().body);
+        HDC mem = CreateCompatibleDC(dc);
+        DrawPicture(dc, mem, &g_ch.photo, x, y, HEAD_PHOTO, HEAD_PHOTO, HEAD_PHOTO / 2, Look().body);
+        DeleteDC(mem);
+    }
+    SetTextColor(dc, ColorOf(SHADE_TEXT));
+    SelectObject(dc, g_bold);
+    y += Paragraph(dc, g_ch.name, x + side, y, w - side, 3, draw) + S(1);
+    SelectObject(dc, g_font);
+    Str info = Plain(FromUtf8(g_ch.page.info));
+    // What is in one line above the videos has a line for each part here.
+    for (size_t at; (at = info.find(L'\x2022')) != Str::npos; ) {
+        size_t from = at, to = at + 1;
+        while (from && info[from - 1] == L' ') from--;
+        while (to < info.size() && info[to] == L' ') to++;
+        info.replace(from, to - from, L"\n");
+    }
+    if (!info.empty()) y += Paragraph(dc, info, x + side, y, w - side, 4, draw);
+    if (side && y < top + HEAD_PHOTO) y = top + HEAD_PHOTO;
+    if (!g_ch.preview.empty() && g_ch.playlistId.empty()) { y += S(7); y += Paragraph(dc, g_ch.preview, x, y, w, 4, draw); }
+    return y + S(7);
+}
+
+// From the title to the first line.
+static int PaneTop(int box) { return S(box == BOX_DETAILS || box == BOX_CHANNEL ? 16 : 7); }
 
 static void BuildPane(HDC dc, int high) {
     g_paneLines.clear();
     int y = S(12) - g_paneScroll, r = PANE_OPEN - S(12);
     const Video* v = PaneVideo();
-    for (int box = 0; box < PANE_BOXES; box++) {
+    for (int n = 0; n < PANE_BOXES; n++) {
+        int box = PANE_ORDER[n];
         SetRectEmpty(&g_paneBodies[box]);
-        if (box && !v) continue;
-        PaneLine head = { { S(12), y, r, y + PaneHead() }, TASK_BOX + box, box, -1, PANE_TITLES[box], false, false };
+        if (box == BOX_CHANNEL ? !PaneChannelHere() : box && !v) continue;
+        PaneLine head = { { S(12), y, r, y + PaneHead() }, TASK_BOX + box, box, -1, box == BOX_CHANNEL && g_ch.own ? L"Playlist" : PANE_TITLES[box], false, false };
         g_paneLines.push_back(head);
         y += PaneHead();
         const Slide& slide = g_boxSlide[box];
@@ -140,7 +177,16 @@ static void BuildPane(HDC dc, int high) {
                     AddLine(dc, &y, box, TASK_START, ICON_VIDEOS, L"Recommended", !g_searched && !g_channelOpen && !g_playerView && !g_signing);
                     AddLine(dc, &y, box, TASK_SIGN_IN, ICON_SIGN_IN, L"Sign in for more");
                 }
-            } else if (box == 1) {
+            } else if (box == BOX_CHANNEL) {
+                y = PaneChannel(dc, y, false);
+                if (!g_ch.own) {
+                    bool wait = g_subBusy && g_subId == g_ch.id;
+                    const wchar_t* name = Subscribed() ? L"Unsubscribe" : L"Subscribe";
+                    AddLine(dc, &y, box, TASK_SUBSCRIBE, IconOf(name), wait ? L"Wait..." : name, false, !g_ch.pageHere || g_subBusy);
+                    for (int t = 0; t < TAB_COUNT; t++) if (g_ch.tabs[t].here)
+                        AddLine(dc, &y, box, TASK_TAB + t, IconOf(TAB_NAMES[t]), TAB_NAMES[t], t == g_ch.tab && g_ch.playlistId.empty());
+                }
+            } else if (box == BOX_TASKS) {
                 bool plain = !v->isChannel && !v->isPlaylist, live = v->duration == L"Live" || (g_playerView && g_live);
                 if (!g_playerView) AddLine(dc, &y, box, TASK_PLAY, v->isChannel ? ICON_CHANNEL : v->isPlaylist ? ICON_PLAYLISTS : ICON_PLAY,
                     v->isChannel ? L"Open this channel" : v->isPlaylist ? L"Open this playlist" : StartOf(*v) ? L"Go on with this video" : L"Play this video");
@@ -170,7 +216,7 @@ static void BuildPane(HDC dc, int high) {
     g_paneHigh = y + S(24) + g_paneScroll;
 }
 
-static bool BoxesOnTheirWay() { return g_paneSlide.on || g_boxSlide[0].on || g_boxSlide[1].on || g_boxSlide[2].on; }
+static bool BoxesOnTheirWay() { return g_paneSlide.on || g_boxSlide[0].on || g_boxSlide[1].on || g_boxSlide[2].on || g_boxSlide[3].on; }
 
 // A step of the pane itself. The list or the video gets its new size only once, as with the panel at the right.
 static void PaneMoves() {
@@ -315,6 +361,13 @@ static void PaintPane() {
                 DrawFocusRect(dc, &r);
             }
         }
+        if (!IsRectEmpty(&g_paneBodies[BOX_CHANNEL])) {
+            const RECT& b = g_paneBodies[BOX_CHANNEL];
+            int keep = SaveDC(dc);
+            IntersectClipRect(dc, b.left + 1, b.top, b.right - 1, b.bottom - 1);
+            PaneChannel(dc, b.top + PaneTop(BOX_CHANNEL) - g_paneOut[BOX_CHANNEL], true);
+            RestoreDC(dc, keep);
+        }
         const Video* v = PaneVideo();
         if (v && !IsRectEmpty(&g_paneBodies[2])) {
             const RECT& b = g_paneBodies[2];
@@ -358,6 +411,8 @@ static void PanePress(int cmd) {
     }
     if (cmd >= TASK_PAGE && cmd < TASK_PAGE + PAGE_COUNT) { PageCommand(IDC_PAGE + cmd - TASK_PAGE); return; }
     if (cmd == TASK_START) { SendMessageW(g_main, WM_COMMAND, IDC_HOME, 0); return; }
+    if (cmd == TASK_SUBSCRIBE) { PressSubscribe(); return; }
+    if (cmd >= TASK_TAB && cmd < TASK_TAB + TAB_COUNT) { ShowTab(cmd - TASK_TAB); SetFocus(g_list); return; }
     if (cmd == TASK_SIGN_IN) { SendMessageW(g_main, WM_COMMAND, IDC_SIGNIN, 0); return; }
     const Video* of = PaneVideo();
     if (!of) return;

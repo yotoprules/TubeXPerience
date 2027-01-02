@@ -196,6 +196,7 @@ static void ReadOptions() {
     g_resumeOn = OptionOn(L"Resume");
     g_historyOn = OptionOn(L"YouTubeHistory");
     g_smooth = OptionOn(L"SmoothScrolling");
+    CardStart(g_smooth && Ini(L"Window", L"GraphicsCard", L"1") != L"0");
     g_animate = OptionOn(L"Slide");
     g_navSound = OptionOn(L"NavigationSound");
     g_suggest = OptionOn(L"SearchSuggestions");

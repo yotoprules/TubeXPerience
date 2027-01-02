@@ -316,6 +316,7 @@ static Str LastErrorText(DWORD e) {
 }
 
 #include "theme.h"
+#include "card.h"
 #include "smooth.h"
 #include "options.h"
 
@@ -2291,11 +2292,11 @@ static void ScrollTo(int y) {
     if (g_barDue) g_barNext = si; else SetBar(&g_glide, g_list, si);
     if (y == g_scroll) return;
     int d = g_scroll - y;
-    if (g_glide.on) UpdateWindow(g_list);      // what is still to be drawn would not move along
+    if (g_glide.on || CardOf(g_list)) UpdateWindow(g_list);      // what is still to be drawn would not move along
     if (UseBands()) BandsBefore(y, rc); else DrawAhead(g_list, &g_glide, y, BrushOf(SHADE_PAGE), DrawGrid);
     g_scroll = y;
     LONGLONG start = Micros();
-    ScrollWindowEx(g_list, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
+    MoveRows(g_list, d, g_glide.on);
     g_spent.move += (int)(Micros() - start);
     // On the way it is enough to ask for pictures when another row comes into view.
     if (!g_glide.on || y / g_itemH != (y + d) / g_itemH) WantPictures();
@@ -2574,11 +2575,11 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (!wp) DropBands();
         break;
     case WM_ERASEBKGND: return 1;
-    case WM_SIZE: LayoutGrid(); return 0;
+    case WM_SIZE: CardLeave(h, false); LayoutGrid(); return 0;
     case WM_MOUSEMOVE: HoverMoves(h, ItemAt(lp)); return 0;
     case WM_TIMER:
         if (wp == TIMER_HOVER) HoverTimer(h);
-        if (wp == TIMER_AHEAD) UnpackAhead();
+        if (wp == TIMER_AHEAD) { CardPrepare(h); UnpackAhead(); }
         if (wp == TIMER_BANDS && !g_glide.on) BandsAhead(3000);
         return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS:
