@@ -231,6 +231,7 @@ static LRESULT DrawButton(const DRAWITEMSTRUCT* d) {
 }
 
 static LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     Dressed* b = FindDressed(h);
     if (b) switch (m) {
     case WM_ERASEBKGND: return 1;

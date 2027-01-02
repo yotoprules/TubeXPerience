@@ -162,6 +162,7 @@ static void SeekBarNewVideo() {
 
 // A small window of our own. A tooltip of Windows is suspected of crashing the first test build of 0.20 on XP.
 static LRESULT CALLBACK SeekTipProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_NCHITTEST) return HTTRANSPARENT;
     if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (m == WM_ERASEBKGND) return 1;
@@ -217,6 +218,7 @@ static void SeekHot(HWND h, bool on) {
 }
 
 static LRESULT CALLBACK SeekProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     static int thumb;                  // where it was drawn
     if (m == WM_PAINT) { PaintSeek(h); return 0; }
     if (m == WM_ERASEBKGND) return 1;

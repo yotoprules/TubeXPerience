@@ -96,6 +96,7 @@ static void CreateCookieControls(HWND d) {
 }
 
 static INT_PTR CALLBACK CookiesProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     switch (m) {
     case WM_INITDIALOG:

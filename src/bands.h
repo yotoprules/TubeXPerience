@@ -107,6 +107,7 @@ static void FinishBands(int from, int to, int height) {
 
 // Something looks different now: a part of the window, also above or below what is visible, or all of the list.
 static void BandsChanged(const RECT* r) {
+    Sized as(CONTENT);
     for (size_t i = 0; i < g_bands.size(); i++) {
         int top = BandTop(g_bands[i].row) - g_scroll;
         if (!r) { g_bands[i].ready = 0; continue; }
@@ -118,6 +119,7 @@ static void BandsChanged(const RECT* r) {
 
 // A picture has come. What is drawn already gets it, without drawing the texts again.
 static void BandsPicture(const RECT& r) {
+    Sized as(CONTENT);
     RECT rc;
     GetClientRect(g_list, &rc);
     CheckBands(rc.right);
@@ -162,6 +164,7 @@ static void PaintBands() {
 
 // Before a step to y: finishes what will come into view.
 static void BandsBefore(int y, const RECT& rc) {
+    Sized as(CONTENT);
     int d = y - g_scroll;
     CheckBands(rc.right);
     g_stepping = true;
@@ -173,6 +176,7 @@ static void BandsBefore(int y, const RECT& rc) {
 
 // Draws more of what is around the window, for so many microseconds, first of all where the list is going.
 static void BandsAhead(int time) {
+    Sized as(CONTENT);
     KillTimer(g_list, TIMER_BANDS);
     if (!UseBands() || !IsWindowVisible(g_list) || g_videos.empty()) { DropBands(); return; }
     LONGLONG start = Micros();
@@ -201,6 +205,7 @@ static void BandsAhead(int time) {
 // After a step, when the monitor has what it needs, there is time for the rest until the next one: the scroll bar,
 // which takes Windows longer than the step itself, or else the bands.
 static void AfterStep() {
+    Sized as(CONTENT);
     LONGLONG start = Micros();
     if (g_barDue) SetBar(&g_glide, g_list, g_barNext);
     g_barDue = false;

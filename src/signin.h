@@ -519,6 +519,7 @@ static void PickChannel() {
 }
 
 static LRESULT CALLBACK AccountProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_PAINT && g_account) { PaintAccount(); return 0; }
     if (m == WM_ERASEBKGND) return 1;
     if (m == WM_LBUTTONUP) { PickChannel(); return 0; }
@@ -538,6 +539,7 @@ static int CodeLine(HDC dc, HFONT font, COLORREF color, const Str& s, int y, int
 }
 
 static LRESULT CALLBACK CodeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_ERASEBKGND) return 1;
     if (m != WM_PAINT) return DefWindowProcW(h, m, wp, lp);
     PAINTSTRUCT ps;

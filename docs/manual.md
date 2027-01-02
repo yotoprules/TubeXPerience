@@ -10,7 +10,7 @@ How to install TubeXPerience, and the most used keys, are on the [main page](../
 
 ## Finding videos
 
-The blue pane at the left has the lists, what you can do with the selected video, and its details. Rest the mouse on a video, or use the arrow keys, to select it. The arrows in the pane fold its boxes, and the one at the top folds the whole pane.
+The blue pane at the left has the lists, what you can do with the selected video, and its details. Rest the mouse on a video, or use the arrow keys, to select it. The arrows on the boxes open and close them, and the one at the bottom folds the whole pane.
 
 **Home** shows what YouTube recommends to you, or to anyone if you aren't signed in. Click a video once to play it. The arrow keys, Page Up, Page Down and Enter work too.
 
@@ -28,7 +28,7 @@ The blue pane at the left has the lists, what you can do with the selected video
 - **Speed:** the second list goes from 0.25x to 2x. It stays until you close TubeXPerience.
 - **Full screen:** move the mouse near the bottom to show the controls.
 - **Description:** has links to copy the address and add the video to a playlist. Click a time in the description to go there.
-- **Status bar:** the right end shows the codec, size and bit rate of the video and sound.
+- **Status bar:** the right end has the zoom, and shows the codec, size and bit rate of the video and sound.
 
 The keyboard's media keys work too, even while you use another program. Windows 8.1 and newer show the video in their media box. On older versions, other players don't get these keys until you press **Back**.
 
@@ -143,6 +143,8 @@ Most options explain themselves. These are the ones worth knowing more about:
 | Faster H.264 decoding | Helps slow PCs. The picture is slightly less clean |
 | Sound codec | Opus sounds best. Use AAC if you hear nothing |
 | Colors | Luna Blue, Olive Green and Silver, as in Windows XP, and the dark Zune theme. "As in Windows" takes the color that is set in Windows XP. Otherwise it is blue, or Zune if Windows 10 or 11 is set to dark. Title bars and menus keep the colors of Windows before Windows 10 |
+| Size of the interface | Everything in the window, 80% to 150%. If the screen has no room for it, it becomes a little smaller |
+| Slide panels, boxes and the full screen controls | Also for the boxes of the pane at the left. On at first |
 | Smooth scrolling | Follows the monitor's refresh rate. Off at first |
 | Fade to black | When full screen begins or ends. On at first |
 | Skip sponsors automatically | Skips paid parts that users of [SponsorBlock](https://sponsor.ajay.app) have reported. With MPlayer, the last seconds can remain. Off at first |
@@ -150,7 +152,7 @@ Most options explain themselves. These are the ones worth knowing more about:
 
 SponsorBlock gets only the first 4 digits of a checksum of the video's id. Return YouTube Dislike gets the id. Both see your IP address, and neither gets your account. Sponsor times: SponsorBlock data, CC BY-NC-SA 4.0.
 
-To make everything larger or smaller, hold Ctrl and turn the mouse wheel, pinch with two fingers on a touchpad, or press Ctrl and plus or minus. Ctrl+0 is the normal size. On old touchpads, pinching only works if their driver has it.
+To zoom the videos, comments, Up next and the live chat, hold Ctrl and turn the mouse wheel, pinch with two fingers on a touchpad, or press Ctrl and plus or minus. Ctrl+0 is the normal size. The magnifying glass in the status bar goes through 100%, 125% and 150%, and its arrow has all sizes. The toolbar, the pane, the buttons and the video itself stay as they are; **Size of the interface** in Options changes the whole window, and the zoom comes on top of it. On old touchpads, pinching only works if their driver has it.
 
 `TubeXPerience.ini` has a few more settings, each with an explanation. Close TubeXPerience before you edit it.
 

@@ -178,6 +178,7 @@ static void ReadScreen() {
 static void SetGlass(double black) { SetLayeredWindowAttributes(g_fade, 0, (BYTE)(black * 255 + 0.5), LWA_ALPHA); }
 
 static LRESULT CALLBACK FadeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_ERASEBKGND) return 1;
     if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (m != WM_PAINT) return DefWindowProcW(h, m, wp, lp);

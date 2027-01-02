@@ -21,6 +21,7 @@ struct Skin {
     COLORREF round[3], roundEdge;      // the round ones
     COLORREF button[2], buttonEdge, buttonHot, buttonOn[2];    // all other buttons
     COLORREF pick, pickEdge;           // behind the selected video
+    COLORREF arrows;                   // on the title of a box
 };
 
 static const Skin SKINS[SKIN_COUNT] = {
@@ -29,25 +30,25 @@ static const Skin SKINS[SKIN_COUNT] = {
       { 0xEEB28F, 0xCB6B3F, 0xB0532B, 0xC9693C }, 0x8F3F1E, 0xFFFFFF, 0x6F3016,
       { 0xFFFBF9, 0xF3C9B3 }, 0x9F4A23, 0x662A0C, { 0xFFFFFF, 0xFFE2D2 }, { 0xE0A27C, 0xF7D3BC },
       { 0xFFF2EA, 0xEA7B3F, 0xB4491A }, 0x6F3016,
-      { 0xFFFFFF, 0xDBE8E9 }, 0x743C00, 0x4BB4F8, { 0xC6D4D6, 0xE4EDEE }, 0xFCE9DF, 0xC56A31 },
+      { 0xFFFFFF, 0xDBE8E9 }, 0x743C00, 0x4BB4F8, { 0xC6D4D6, 0xE4EDEE }, 0xFCE9DF, 0xC56A31, 0x6B2A00 },
     { L"olive", { 0xF4FAFA, 0xC9DDDF }, 0x9AB0B0, { 0xADD9CC, 0x84BDA5 },
       { 0xECFCFF, 0xB8E7E0 }, 0x2D6656, 0xECF6F6, 0xFFFFFF, 0x2D6656, 0x1D9272, 0xFFFFFF, 0xF4FBFA, 0xB8D8CC,
       { 0xBBE0D2, 0x74A98F, 0x5B9277, 0x72A98E }, 0x3A6450, 0xFFFFFF, 0x2A4A3A,
       { 0xFAFFFD, 0xC0E0D3 }, 0x44705A, 0x1E4030, { 0xFFFFFF, 0xDCF2EA }, { 0x8ABFA8, 0xC8E4D8 },
       { 0xF0FFF8, 0x5FAE8C, 0x357A56 }, 0x2A4A3A,
-      { 0xFFFFFF, 0xDBE8E9 }, 0x066237, 0x4B9DEC, { 0xC6D4D6, 0xE4EDEE }, 0xE0F2EC, 0x70A093 },
+      { 0xFFFFFF, 0xDBE8E9 }, 0x066237, 0x4B9DEC, { 0xC6D4D6, 0xE4EDEE }, 0xE0F2EC, 0x70A093, 0x123F2A },
     { L"silver", { 0xFFFCFB, 0xDCD4D2 }, 0xB0A3A0, { 0xD4C8C4, 0xC8B3B1 },
       { 0xFFFFFF, 0xE0D7D6 }, 0x3D3D3F, 0xF5F1F0, 0xFFFFFF, 0x3D3D3F, 0x7C7C7E, 0xFFFFFF, 0xFCFAFA, 0xD8CDCB,
       { 0xF2ECEA, 0xC4B4B0, 0xAC9A95, 0xC6B7B3 }, 0x7C6A66, 0x38302E, 0x6E5E5A,
       { 0xFFFFFF, 0xE2D9D6 }, 0x8A7873, 0x38302E, { 0xFFFFFF, 0xF4EFEE }, { 0xBFAFAA, 0xDDD3D0 },
       { 0xFFFFFF, 0xC2AFA9, 0x8A746D }, 0x6E5E5A,
-      { 0xFFFFFF, 0xE3DCDB }, 0x743C00, 0x4BB4F8, { 0xD0C8C6, 0xECE6E5 }, 0xF2ECEA, 0xA6928C },
+      { 0xFFFFFF, 0xE3DCDB }, 0x743C00, 0x4BB4F8, { 0xD0C8C6, 0xECE6E5 }, 0xF2ECEA, 0xA6928C, 0x3A3232 },
     { L"zune", { 0x484848, 0x262626 }, 0x101010, { 0x303030, 0x181818 },
       { 0x565656, 0x363636 }, 0xF1F1F1, 0x242424, 0x464646, 0xD8D8D8, 0x4CA6FF, 0x3C3C3C, 0x202020, 0x404040,
       { 0x5A5A5A, 0x303030, 0x1C1C1C, 0x282828 }, 0x000000, 0xF1F1F1, 0x080808,
       { 0x5C5C5C, 0x343434 }, 0x101010, 0xF1F1F1, { 0x747474, 0x484848 }, { 0x1048A8, 0x2070D8 },
       { 0x8CC8FF, 0x2078F0, 0x0C40A0 }, 0x080808,
-      { 0x4C4C4C, 0x323232 }, 0x646464, 0x3C90F4, { 0x103C88, 0x1858B0 }, 0x303438, 0x2078F0 },
+      { 0x4C4C4C, 0x323232 }, 0x646464, 0x3C90F4, { 0x103C88, 0x1858B0 }, 0x303438, 0x2078F0, 0xFFFFFF },
 };
 
 static int g_skin = SKIN_BLUE;
@@ -69,6 +70,14 @@ static void Plain(HDC dc, const RECT& r, COLORREF c) {
 static void PlainFrame(HDC dc, const RECT& r, COLORREF c) {
     SetDCBrushColor(dc, c);
     FrameRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
+}
+
+// The title of a box: as in Windows XP, the left half has one color, and the gradient only begins there.
+static void TitleGrade(HDC dc, const RECT& r) {
+    RECT a = r, b = r;
+    a.right = b.left = (r.left + r.right) / 2;
+    Plain(dc, a, Look().head[0]);
+    Grade(dc, b, Look().head[0], Look().head[1], true);
 }
 
 // A rectangle with round corners, filled with a gradient. What is behind the corners stays.
@@ -102,6 +111,28 @@ static void BarBack(HDC dc, int y, int w) {
     Grade(dc, a, Look().bar[0], Look().bar[1]);
     Grade(dc, b, Look().bar[2], Look().bar[3]);
     Plain(dc, line, Look().barLine);
+}
+
+// The small round button at the right end of a title, with a soft shadow.
+static void TitleButton(HDC dc, int x, int y, int d) {
+    using namespace Gdiplus;
+    using namespace Gdiplus::DllExports;
+    GpGraphics* g = NULL;
+    if (GdipCreateFromHDC(dc, &g) != Ok) return;
+    GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
+    bool dark = g_skin == SKIN_ZUNE;
+    COLORREF c = dark ? RGB(0, 0, 0) : Look().headText, in = dark ? RGB(0x50, 0x50, 0x50) : RGB(255, 255, 255);
+    REAL r = d / 2.0f, e = d / 17.0f;
+    GpSolidFill* fill = NULL;
+    GdipCreateSolidFill(Color::MakeARGB(26, GetRValue(c), GetGValue(c), GetBValue(c)), &fill);
+    GdipFillEllipse(g, fill, x - r - e, y - r, d + 2 * e, d + 2 * e);
+    GdipSetSolidFillColor(fill, Color::MakeARGB(70, GetRValue(c), GetGValue(c), GetBValue(c)));
+    GdipFillEllipse(g, fill, x - r - 0.3f * e, y - r, d + 0.6f * e, d + 1.1f * e);
+    GdipSetSolidFillColor(fill, Color::MakeARGB(255, GetRValue(in), GetGValue(in), GetBValue(in)));
+    GdipFillEllipse(g, fill, x - r + 0.5f * e, y - r + 0.3f * e, d - e, d - e);
+    GdipDeleteBrush(fill);
+    GdipDeleteGraphics(g);
 }
 
 // The picture of a round button. kind: 0 play, 1 pause, 2 next, 3 previous, 4 once more.

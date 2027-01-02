@@ -109,6 +109,7 @@ static void AskFace(int i) {
 
 // Gets the picture of video i one step further. True if its address is known and it is to be fetched now.
 static bool ReadyFace(int i) {
+    Sized as(CONTENT);
     Video& v = g_videos[i];
     int n = FindFace(FaceKey(v));
     if (!g_faces[n].owner.empty()) {
@@ -136,6 +137,7 @@ static bool ReadyFace(int i) {
 }
 
 static void OnFace(Fetch* f) {
+    Sized as(CONTENT);
     int n = f->item;
     std::string id = f->ok && g_faces[n].id[0] == '?' ? ReadOwnerId(f->body) : std::string();
     if (!id.empty()) {

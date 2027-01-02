@@ -257,6 +257,7 @@ static void SaveChoices(HWND d) {
 }
 
 static INT_PTR CALLBACK SaveBoxProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     switch (m) {
     case WM_INITDIALOG:

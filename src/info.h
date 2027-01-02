@@ -58,11 +58,17 @@ static void FillInfo() {
         o.name = Rich(FromUtf8(from.name));
         o.subs = Plain(FromUtf8(from.subscribers));
         o.id = from.id;
-        o.photo = NewPicture(SizedUrl(from.photo, INFO_PHOTO));
+        o.photo = NewPicture(SizedUrl(from.photo, Larger(INFO_PHOTO.normal)));
         SetRectEmpty(&o.at);
         g_infoOwners.push_back(o);
     }
     g_infoWidth = 0;
+}
+
+// The photo of the channel is also above the video, which the zoom does not make larger.
+static void FitUnpacked(Picture* p, int w) {
+    BITMAP b;
+    if (p->bitmap && GetObjectW(p->bitmap, sizeof b, &b) && b.bmWidth != w) FreePicture(p);
 }
 
 static int PieceWidth(HDC dc, const Str& s) {
@@ -243,6 +249,7 @@ static void DrawInfo(HDC dc, HDC mem, int w, const RECT& clip, int up) {
         InfoOwner& o = g_infoOwners[i];
         int x = INFO_LEFT + INFO_PHOTO + S(10), y = o.at.top + up;
         if (y + INFO_PHOTO <= clip.top || y >= clip.bottom) continue;
+        FitUnpacked(&o.photo, INFO_PHOTO);
         DrawPicture(dc, mem, &o.photo, INFO_LEFT, y, INFO_PHOTO, INFO_PHOTO, INFO_PHOTO / 2);
         int top = y + (INFO_PHOTO - (o.subs.empty() ? 1 : 2) * g_lineH) / 2;
         SelectObject(dc, g_font);

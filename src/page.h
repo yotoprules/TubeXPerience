@@ -14,17 +14,20 @@ static int PageHead() { return High(16) + S(8); }
 static int PageWidth() { RECT rc; GetClientRect(g_pageList, &rc); return rc.right - S(10); }
 static int PageRoom() { return S(44); }
 
-// A link at the right end of a title. Returns where the next one may end.
+// A link at the right end of a title. Returns where the next one may end. With a large zoom not all of them have room;
+// the task pane has the same.
 static int PageLink(HDC dc, RECT* r, const wchar_t* text, int right, int y) {
     SIZE s;
     GetTextExtentPoint32W(dc, text, lstrlenW(text), &s);
     SetRect(r, right - s.cx, y, right, y + PageHead());
-    return r->left - S(16);
+    if (r->left < S(95)) SetRectEmpty(r); else right = r->left - S(16);
+    return right;
 }
 
 static const wchar_t* CopyWord() { return WindowText(g_infoTools[1]) == L"Copied" ? L"Copied" : L"Copy link"; }
 
 static void MeasurePage() {
+    Sized as(CONTENT);
     int w = PageWidth();
     RECT* all[] = { &g_pageMore, &g_pageCopy, &g_pageSave, &g_pageSize, &g_pageSort, &g_pageWrite, &g_pageSign };
     for (int i = 0; i < 7; i++) SetRectEmpty(all[i]);
@@ -51,21 +54,28 @@ static void MeasurePage() {
     g_pageAll = g_pageComments + MeasureComments(g_pageList, w);
 }
 
-static void DrawPageTitle(HDC dc, const Str& s, int y, int w) {
+// right: where the links begin.
+static void DrawPageTitle(HDC dc, const Str& s, int y, int w, int right) {
     RECT r = { 0, y, w, y + PageHead() };
     int keep = SaveDC(dc);
-    HRGN shape = CreateRoundRectRgn(0, 0, w + 1, PageHead() + S(8), S(7), S(7));
+    HRGN shape = CreateRoundRectRgn(0, 0, w + 1, PageHead() + S(8), S(6), S(6));
     POINT at;
     GetWindowOrgEx(dc, &at);
     OffsetRgn(shape, -at.x, y - at.y);             // a region does not follow the origin
     ExtSelectClipRgn(dc, shape, RGN_AND);
     IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
-    Grade(dc, r, Look().head[0], Look().head[1], true);
+    TitleGrade(dc, r);
     RestoreDC(dc, keep);
     DeleteObject(shape);
     SelectObject(dc, g_bold);
     SetTextColor(dc, Look().headText);
-    Text(dc, s, S(10), y + (PageHead() - TextHeight(dc)) / 2, w / 2, PageHead(), DT_SINGLELINE);
+    Text(dc, s, S(10), y + (PageHead() - TextHeight(dc)) / 2, right - S(18), PageHead(), DT_SINGLELINE);
+}
+
+static int LinksFrom(const RECT* a, const RECT* b, const RECT* c, int w) {
+    const RECT* all[] = { a, b, c };
+    for (int i = 0; i < 3; i++) if (!IsRectEmpty(all[i]) && all[i]->left < w) w = all[i]->left;
+    return w;
 }
 
 static void DrawPageLink(HDC dc, RECT r, const wchar_t* text, int up) {
@@ -82,7 +92,7 @@ static void DrawPage(HDC dc, HDC mem, const RECT& c) {
     RECT about = { 0, PageHead() - up, w, g_pageComments - PageHead() - S(10) - up };
     if (c.top < about.bottom) {
         PlainFrame(dc, about, Look().boxEdge);
-        DrawPageTitle(dc, L"Description", -up, w);
+        DrawPageTitle(dc, L"Description", -up, w, LinksFrom(&g_pageSize, &g_pageSave, &g_pageCopy, w));
         DrawPageLink(dc, g_pageSize, g_smallVideo ? L"Larger video" : L"Smaller video", up);
         DrawPageLink(dc, g_pageSave, L"Add to playlist", up);
         DrawPageLink(dc, g_pageCopy, CopyWord(), up);
@@ -106,7 +116,8 @@ static void DrawPage(HDC dc, HDC mem, const RECT& c) {
         RECT box = { 0, y, w, g_pageAll + PageRoom() - S(6) - up };
         PlainFrame(dc, box, Look().boxEdge);
         if (c.top < y) {
-            DrawPageTitle(dc, L"Comments" + (g_watch.count.empty() ? Str() : L" (" + FromUtf8(g_watch.count) + L")"), y - PageHead(), w);
+            DrawPageTitle(dc, L"Comments" + (g_watch.count.empty() ? Str() : L" (" + FromUtf8(g_watch.count) + L")"), y - PageHead(), w,
+                          LinksFrom(&g_pageSort, &g_pageWrite, &g_pageSign, w));
             DrawPageLink(dc, g_pageSort, g_newest ? L"Top first" : L"Newest first", up);
             DrawPageLink(dc, g_pageWrite, L"Write a comment", up);
             DrawPageLink(dc, g_pageSign, L"Sign in to write", up);
@@ -124,6 +135,7 @@ static void DrawPage(HDC dc, HDC mem, const RECT& c) {
 
 // Fetches what is on screen or just below.
 static void WantPagePictures() {
+    Sized as(CONTENT);
     if (!PageOn()) return;
     RECT rc;
     GetClientRect(g_pageList, &rc);
@@ -137,12 +149,14 @@ static void WantPagePictures() {
 }
 
 static int PageLast() {
+    Sized as(CONTENT);
     RECT rc;
     GetClientRect(g_pageList, &rc);
     return g_pageAll + PageRoom() - rc.bottom;
 }
 
 static void ScrollPage(int y) {
+    Sized as(CONTENT);
     RECT rc;
     GetClientRect(g_pageList, &rc);
     if (y > PageLast()) y = PageLast();
@@ -168,6 +182,7 @@ static void PageBy(int d) { GlideTo(&g_pageGlide, GlideEnd(g_pageGlide) + d, Pag
 
 // Something on the page is new, or its width.
 static void PageChanged() {
+    Sized as(CONTENT);
     if (!g_pageList || !PageOn()) return;
     ShowInfoButtons();
     if (g_writeOpen) ShowWriting();
@@ -178,6 +193,7 @@ static void PageChanged() {
 }
 
 static void OpenWriting(bool on) {
+    Sized as(CONTENT);
     if (g_writeOpen == on) return;
     int top = g_pageWrite.top;
     g_writeOpen = on;
@@ -200,6 +216,7 @@ static void OpenWriting(bool on) {
 }
 
 static bool PageAt(int x, int y, bool press) {
+    Sized as(CONTENT);
     POINT p = { x, y + g_pageScroll };
     const RECT* all[] = { &g_pageMore, &g_pageCopy, &g_pageSave, &g_pageSize, &g_pageSort, &g_pageWrite, &g_pageSign };
     int hit = -1;
@@ -231,6 +248,7 @@ static bool PageAt(int x, int y, bool press) {
 }
 
 static LRESULT CALLBACK PageProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(CONTENT);
     if (!g_pageList) return DefWindowProcW(h, m, wp, lp);
     RECT rc;
     GetClientRect(h, &rc);
@@ -283,6 +301,7 @@ static void PaintWatchHead() {
     SetBkMode(dc, TRANSPARENT);
     Picture none = NewPicture("");
     bool owner = g_watchHere && !g_infoOwners.empty();
+    if (owner) FitUnpacked(&g_infoOwners[0].photo, INFO_PHOTO);
     DrawPicture(dc, mem, owner ? &g_infoOwners[0].photo : &none, 0, (rc.bottom - INFO_PHOTO) / 2, INFO_PHOTO, INFO_PHOTO, INFO_PHOTO / 2);
     SelectObject(dc, g_large);
     int high = TextHeight(dc), line = g_textHigh + 1, y = (rc.bottom - high - line) / 2;
@@ -314,6 +333,7 @@ static void PaintWatchHead() {
 }
 
 static LRESULT CALLBACK WatchHeadProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (!g_watchHead) return DefWindowProcW(h, m, wp, lp);
     if (m == WM_PAINT) { PaintWatchHead(); return 0; }
     if (m == WM_ERASEBKGND) return 1;

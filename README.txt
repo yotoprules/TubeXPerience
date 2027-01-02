@@ -31,8 +31,9 @@ history. You can turn that off in Options.
 
 ZOOM
 
-Ctrl with the mouse wheel, plus or minus makes everything larger or smaller.
-Ctrl+0 is the normal size.
+Ctrl with the mouse wheel, plus or minus makes videos, comments and the live
+chat larger or smaller. Ctrl+0 is the normal size. So does the button at the
+right end of the status bar. For the whole window, see Options.
 
 
 KEYS WHILE A VIDEO PLAYS

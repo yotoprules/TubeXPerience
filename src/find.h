@@ -127,6 +127,7 @@ static void FindChannels() {
 }
 
 static void OnFound(Fetch* f) {
+    Sized as(CONTENT);
     std::vector<FoundChannel> all;
     if (f->ok) all = ReadFoundChannels(f->body);
     if (all.empty() && g_channelTries++ == 0) {
@@ -587,6 +588,7 @@ static void OnChannelPage(Fetch* f) {
 }
 
 static void OnFront(Fetch* f) {
+    Sized as(CONTENT);
     ChannelFront front;
     if (!f->ok || !ReadFront(f->body, &front)) {
         Log(L"No front page of the channel: " + FromUtf8(f->ok ? JsonShape(f->body) : f->error));
@@ -743,6 +745,7 @@ static int HeadPass(HDC dc, HDC mem, bool draw) {
 }
 
 static int MeasureHead() {
+    Sized as(CONTENT);
     HDC dc = GetDC(g_list);
     int state = SaveDC(dc), h = HeadPass(dc, NULL, false);
     RestoreDC(dc, state);
@@ -751,6 +754,7 @@ static int MeasureHead() {
 }
 
 static void DrawHead(HDC dc, HDC mem) {
+    Sized as(CONTENT);
     int state = SaveDC(dc);
     HeadPass(dc, mem, true);
     RestoreDC(dc, state);
@@ -865,7 +869,7 @@ static void PaintHead() {
     HDC dc = BeginPaint(g_head, &ps), mem = CreateCompatibleDC(dc);
     RECT rc;
     GetClientRect(g_head, &rc);
-    int state = SaveDC(dc), x = g_ch.own ? 0 : HEAD_PHOTO + S(10), w = rc.right - x, line = g_lineH ? g_lineH : S(14);
+    int state = SaveDC(dc), x = g_ch.own ? 0 : HEAD_PHOTO + S(10), w = rc.right - x, line = g_textHigh + 1;
     COLORREF back = ColorOf(SHADE_PAGE);
     FillRect(dc, &rc, BrushOf(SHADE_PAGE));
     SetBkMode(dc, TRANSPARENT);
@@ -884,6 +888,7 @@ static void PaintHead() {
 }
 
 static LRESULT CALLBACK HeadProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_PAINT && g_head) { PaintHead(); return 0; }
     if (m == WM_ERASEBKGND) return 1;
     return DefWindowProcW(h, m, wp, lp);

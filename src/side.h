@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------- asking YouTube about a video
 
 enum SideMode { SIDE_NONE, SIDE_COMMENTS, SIDE_INFO, SIDE_CHAT, SIDE_NEXT };
-static const Px SIDE_HEAD = { 32 }, SIDE_THUMB_W = { 168 }, SIDE_THUMB_H = { 94 }, SMALL_AVATAR = { 24 };
+static const Px SIDE_HEAD = { 32 }, SIDE_THUMB = { 168 }, SMALL_AVATAR = { 24 };
 enum { MOST_SIMILAR = 100, MOST_COMMENTS = 600, SHORT_LINES = 6 };
 
 // One request, with what is needed to ask again or to know what the answer is for.
@@ -440,6 +440,7 @@ static void SendComment() {
 }
 
 static void OnWritten(SideAsk* a, Written w, const std::string& id, const Str& why) {
+    Sized as(CONTENT);
     if (a->serial != g_sideSerial) {
         Status(w == WRITTEN ? L"Your comment on the last video was posted." : L"Your comment on the last video was not confirmed by YouTube.");
         return;
@@ -615,6 +616,7 @@ static Str CommentRich(const Str& s) {
 }
 
 static Comment MakeComment(const CommentText& t, int depth) {
+    Sized as(CONTENT);
     Comment c;
     c.id = t.id;
     c.mark = t.mark;
@@ -821,6 +823,18 @@ static void OnSide(Fetch* f) {
 
 static int SideWidth() { RECT rc; GetClientRect(g_sideList, &rc); return rc.right; }
 
+// Up next: the text is beside the picture, or below it if the zoom leaves too little room there.
+static bool Stacked() { return SideWidth() < SIDE_THUMB + S(100); }
+static int SideThumbW() { int room = SideWidth() - S(16); return SIDE_THUMB < room || room < S(40) ? (int)SIDE_THUMB : room; }
+static int SideThumbH() { return SideThumbW() * 9 / 16; }
+static int TitleLines() { return Stacked() ? 2 : 3; }
+
+// Where the text begins, counted from the top left corner of a row.
+static POINT SideText() {
+    POINT p = { S(8), SideThumbH() + S(5) }, beside = { S(8) + SideThumbW() + S(8), 0 };
+    return Stacked() ? p : beside;
+}
+
 static bool WithReply(const Comment& c) { return AccountSignedIn() && c.id != "?"; }
 static bool WithLike(const Comment& c) { return AccountSignedIn() && !c.id.empty() && !c.mark.empty(); }
 
@@ -894,15 +908,16 @@ static int PartsBottom(const CommentParts& p) {
     return b + S(8);
 }
 
-// Three lines of title and three below them, or the picture, whichever is higher.
+// The lines of the title and three below them, or the picture, whichever is higher.
 static int SimilarRow() {
-    int text = 6 * (g_textHigh + 1) + S(8), picture = SIDE_THUMB_H + S(10);
+    int text = SideText().y + (TitleLines() + 3) * (g_textHigh + 1) + S(8), picture = SideThumbH() + S(10);
     return text > picture ? text : picture;
 }
 
 // Works out how high the comments are in a window, and where each of them is. Returns how high all are together. The
 // texts are only measured again if the width has changed.
 static int MeasureComments(HWND window, int w) {
+    Sized as(CONTENT);
     static int measuredWidth, all;
     if (g_sideMeasured && measuredWidth == w) return all;
     HDC dc = GetDC(window);
@@ -933,7 +948,13 @@ static int MeasureComments(HWND window, int w) {
 }
 
 static void MeasureSide() {
+    Sized as(CONTENT);
     int w = SideWidth();
+    static int thumb;
+    if (ShowsNext() && thumb != SideThumbW()) {
+        thumb = SideThumbW();
+        for (size_t i = 0; i < g_next.size(); i++) FreePicture(&g_next[i].thumb);
+    }
     if (ShowsNext()) { FillNext(); g_sideAll = S(8) + (int)g_next.size() * SimilarRow(); return; }
     if (g_sideMode == SIDE_INFO) { g_sideAll = MeasureInfo(w); return; }
     if (g_sideMode == SIDE_CHAT) { g_sideAll = w < S(100) ? 0 : MeasureChat(w); return; }
@@ -977,6 +998,7 @@ static void WantSide() {
 
 // The same for the comments alone. top: what of them is at the upper edge of the window, which is high.
 static void WantComments(int top, int high, int all) {
+    Sized as(CONTENT);
     int bottom = top + high, soon = bottom + (g_smooth ? S(360) : S(120));
     for (size_t i = 0; i < g_comments.size(); i++) {
         Comment& c = g_comments[i];
@@ -987,6 +1009,7 @@ static void WantComments(int top, int high, int all) {
 }
 
 static void WantPanel() {
+    Sized as(CONTENT);
     if (g_sideMode == SIDE_NONE) return;
     RECT rc;
     GetClientRect(g_sideList, &rc);
@@ -995,8 +1018,8 @@ static void WantPanel() {
     if (ShowsNext()) {
         for (size_t i = 0; i < g_next.size(); i++) {
             int y = S(8) + (int)i * SimilarRow();
-            if (y + SIDE_THUMB_H < top - rc.bottom || y > bottom + rc.bottom) FreePicture(&g_next[i].thumb);
-            if (y + SIDE_THUMB_H >= top && y < soon) WantSidePicture(&g_next[i].thumb);
+            if (y + SideThumbH() < top - rc.bottom || y > bottom + rc.bottom) FreePicture(&g_next[i].thumb);
+            if (y + SideThumbH() >= top && y < soon) WantSidePicture(&g_next[i].thumb);
         }
         if (InList()) return;
         if (bottom + S(200) > g_sideAll && !g_similarMore.empty() && !g_similarAsked && g_similar.size() < MOST_SIMILAR) {
@@ -1029,6 +1052,7 @@ static void WantPanel() {
 
 // Unpacks the pictures that are about to come into view, see UnpackAhead.
 static void SideAhead() {
+    Sized as(CONTENT);
     KillTimer(g_sideList, TIMER_AHEAD);
     if (!g_smooth || !g_sideList || (!ShowsNext() && g_sideMode != SIDE_COMMENTS)) return;
     RECT rc;
@@ -1036,11 +1060,11 @@ static void SideAhead() {
     int top = g_sideScroll - S(300), bottom = g_sideScroll + rc.bottom + S(400);
     bool similar = ShowsNext();
     for (size_t i = 0; i < (similar ? g_next.size() : g_comments.size()); i++) {
-        int y = similar ? S(8) + (int)i * SimilarRow() : g_comments[i].y, h = similar ? (int)SIDE_THUMB_H : g_comments[i].h;
+        int y = similar ? S(8) + (int)i * SimilarRow() : g_comments[i].y, h = similar ? SideThumbH() : g_comments[i].h;
         Picture* p = similar ? &g_next[i].thumb : &g_comments[i].photo;
         if (y + h < top || y > bottom || p->state != PIC_HERE || p->bitmap) continue;
         int a = !similar && g_comments[i].depth ? (int)SMALL_AVATAR : (int)AVATAR;
-        bool here = similar ? Unpacked(p, SIDE_THUMB_W, SIDE_THUMB_H, S(6), ColorOf(SHADE_PAGE))
+        bool here = similar ? Unpacked(p, SideThumbW(), SideThumbH(), S(6), ColorOf(SHADE_PAGE))
                             : Unpacked(p, a, a, a / 2, ColorOf(SHADE_PAGE));
         if (!here && !g_unpacked) return;
         if (!here || !p->grey) continue;
@@ -1052,6 +1076,7 @@ static void SideAhead() {
 
 // The same for the comments on the page.
 static void PageAhead() {
+    Sized as(CONTENT);
     KillTimer(g_pageList, TIMER_AHEAD);
     if (!g_smooth || !PageOn()) return;
     RECT rc;
@@ -1090,6 +1115,7 @@ static int SideRoom() { return g_sideMode == SIDE_CHAT && g_sideError.empty() &&
 static void DrawSide(HDC dc, HDC mem, const RECT& c);
 
 static void ScrollSide(int y) {
+    Sized as(CONTENT);
     RECT rc;
     GetClientRect(g_sideList, &rc);
     int all = g_sideAll + SideRoom();
@@ -1118,6 +1144,7 @@ static void ScrollSide(int y) {
 
 // Moves the panel from where it is, or is on its way to.
 static void SideBy(int d) {
+    Sized as(CONTENT);
     RECT rc;
     GetClientRect(g_sideList, &rc);
     GlideTo(&g_sideGlide, GlideEnd(g_sideGlide) + d, g_sideAll + SideRoom() - rc.bottom);
@@ -1125,6 +1152,7 @@ static void SideBy(int d) {
 
 // The contents, the width or the kind of the panel are new.
 static void SideChanged() {
+    Sized as(CONTENT);
     PageChanged();
     if (!g_side || g_sideMode == SIDE_NONE) return;
     Str title = g_sideMode == SIDE_INFO ? L"About this video" :
@@ -1256,19 +1284,24 @@ static Str SideNote() {
 }
 
 // Where a video from the queue has its Remove, counted from the top of its row.
-static RECT RemoveSpot() { RECT r = { S(8) + SIDE_THUMB_W + S(8), 5 * g_lineH, S(8) + SIDE_THUMB_W + S(68), 6 * g_lineH }; return r; }
+static RECT RemoveSpot() {
+    POINT t = SideText();
+    RECT r = { t.x, t.y + (TitleLines() + 2) * g_lineH, t.x + S(60), t.y + (TitleLines() + 3) * g_lineH };
+    return r;
+}
 
 static void DrawSimilar(HDC dc, HDC mem, int i, int y, int w) {
     Video& v = g_next[i];
     int row = y;
-    DrawPicture(dc, mem, &v.thumb, S(8), y, SIDE_THUMB_W, SIDE_THUMB_H, S(6), ColorOf(SHADE_PAGE), g_sideGlide.on);
-    if (!v.duration.empty()) DrawLength(dc, v.duration, S(8) + SIDE_THUMB_W, y + SIDE_THUMB_H - (WatchedPercent(v) ? S(4) : 0));
-    DrawWatched(dc, v, S(8), y + SIDE_THUMB_H, SIDE_THUMB_W);
-    int x = S(8) + SIDE_THUMB_W + S(8), room = w - x - S(6);
+    DrawPicture(dc, mem, &v.thumb, S(8), y, SideThumbW(), SideThumbH(), S(6), ColorOf(SHADE_PAGE), g_sideGlide.on);
+    if (!v.duration.empty()) DrawLength(dc, v.duration, S(8) + SideThumbW(), y + SideThumbH() - (WatchedPercent(v) ? S(4) : 0));
+    DrawWatched(dc, v, S(8), y + SideThumbH(), SideThumbW());
+    int x = SideText().x, room = w - x - S(6);
+    y += SideText().y;
     SetTextColor(dc, ColorOf(SHADE_TEXT));
     SelectObject(dc, g_bold);
     int lines = (WrappedHeight(dc, v.title, room) + g_lineH - 2) / (g_lineH - 1);
-    lines = lines < 1 ? 1 : lines > 3 ? 3 : lines;
+    lines = lines < 1 ? 1 : lines > TitleLines() ? TitleLines() : lines;
     Text(dc, v.title, x, y, room, lines * g_lineH, DT_WORDBREAK | DT_EDITCONTROL);
     y += lines * g_lineH + S(2);
     SelectObject(dc, g_font);
@@ -1405,6 +1438,7 @@ static void CommentsAgain() {
 
 // Finds what is at a point, and does what a click there does if press is set. False if nothing is there.
 static bool SideAt(int x, int y, bool press) {
+    Sized as(CONTENT);
     y += g_sideScroll;
     if (y >= g_sideAll) {
         if (g_sideError.empty() || (ShowsNext() && InList())) return false;
@@ -1436,6 +1470,7 @@ static bool SideAt(int x, int y, bool press) {
 }
 
 static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(CONTENT);
     if (!g_sideList) return DefWindowProcW(h, m, wp, lp);
     RECT rc;
     GetClientRect(h, &rc);
@@ -1475,7 +1510,7 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }, c = p;
         ScreenToClient(h, &c);
         int row = SimilarRow(), y = c.y + g_sideScroll - S(8), i = y / row;
-        if (lp != -1 && ShowsNext() && y >= 0 && i < (int)g_next.size() && y % row < SIDE_THUMB_H)
+        if (lp != -1 && ShowsNext() && y >= 0 && i < (int)g_next.size() && y % row < SideThumbH())
             VideoMenu(g_next[i], p);
         return 0; }
     case WM_LBUTTONDOWN:
@@ -1487,6 +1522,7 @@ static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 }
 
 static LRESULT CALLBACK SideProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_COMMAND || m == WM_DRAWITEM) return SendMessageW(g_main, m, wp, lp);
     if (m == WM_TIMER && wp == TIMER_COPIED) {
         KillTimer(h, TIMER_COPIED);

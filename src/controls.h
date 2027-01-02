@@ -28,6 +28,7 @@ static Str TipOf(HWND h) {
 
 // A tooltip of our own, see SeekTipProc.
 static void ShowTip(HWND h) {
+    Sized as(WINDOW);
     HideTip();
     Str text = TipOf(h);
     if (text.empty() || !IsWindowVisible(h)) return;
@@ -56,6 +57,7 @@ static void ShowTip(HWND h) {
 // ---------------------------------------------------------------- the time and the volume
 
 static LRESULT CALLBACK TimeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_ERASEBKGND) return 1;
     if (m == WM_SETTEXT) InvalidateRect(h, NULL, FALSE);
     if (m != WM_PAINT) return DefWindowProcW(h, m, wp, lp);
@@ -81,6 +83,7 @@ static LRESULT CALLBACK TimeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 static WNDPROC g_volumeProc;
 static LRESULT CALLBACK VolumeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_ERASEBKGND) return 1;
     if (m == WM_LBUTTONDOWN) {         // jumps to that spot instead of paging
         RECT t;

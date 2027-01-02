@@ -97,10 +97,13 @@ static Str NoEmoji(const Str& s) {
 
 static void DrawEmoji(HDC dc, int n, int x, int y) {
     // The ones used last are kept unpacked, below each other in one picture.
-    static HDC mem;
-    static HBITMAP bmp;
-    static DWORD* bits;
-    static int slots[EMOJI_SLOTS], next, made;         // made: the size that they have there
+    // made: the size that they have there.
+    static struct { HDC mem; HBITMAP bmp; DWORD* bits; int slots[EMOJI_SLOTS], next, made; } kept[2];
+    auto& k = kept[g_sizeNow];
+    HDC& mem = k.mem;
+    HBITMAP& bmp = k.bmp;
+    DWORD*& bits = k.bits;
+    int *slots = k.slots, &next = k.next, &made = k.made;
     int side = EMOJI_SIZE;
     if (n >= g_emojiCount) return;
     if (made != side) {

@@ -151,6 +151,7 @@ struct BarPlace { RECT all; int top, bottom, thumb, size, range; SCROLLINFO si; 
 
 // False if the window has no scroll bar.
 static bool FindBar(HWND h, BarPlace* b) {
+    Sized as(WINDOW);
     if (!(GetWindowLongW(h, GWL_STYLE) & WS_VSCROLL)) return false;
     RECT w, c;
     GetWindowRect(h, &w);
@@ -359,6 +360,7 @@ static void PaintTrack(HWND h, HDC dc, RECT rc) {
     RoundRect(dc, t.left, t.top, t.right + 1, t.bottom + 1, S(4), S(4));
 }
 
+static void DrawZoom(HDC dc);          // see zoom.h
 static void PaintStatus(HWND h, HDC dc, RECT rc) {
     FillRect(dc, &rc, BrushOf(SHADE_FACE));
     RECT line = { 0, 0, rc.right, 1 };
@@ -367,6 +369,7 @@ static void PaintStatus(HWND h, HDC dc, RECT rc) {
     SetTextColor(dc, ColorOf(SHADE_TEXT));
     int parts = (int)SendMessageW(h, SB_GETPARTS, 0, 0);
     for (int i = 0; i < parts; i++) {
+        if (HIWORD(SendMessageW(h, SB_GETTEXTLENGTHW, i, 0)) & SBT_OWNERDRAW) { DrawZoom(dc); continue; }
         std::vector<wchar_t> s(LOWORD(SendMessageW(h, SB_GETTEXTLENGTHW, i, 0)) + 1);
         SendMessageW(h, SB_GETTEXTW, i, (LPARAM)&s[0]);
         RECT r;
@@ -400,6 +403,7 @@ static void PaintGroup(HWND h, HDC dc, RECT rc) {
 }
 
 static void PaintControl(HWND h, ControlKind kind) {
+    Sized as(WINDOW);
     PAINTSTRUCT ps;
     HDC to = BeginPaint(h, &ps), dc = to;
     RECT rc;
@@ -450,6 +454,7 @@ static void PaintFrame(HWND h, ControlKind kind) {
 static const wchar_t THEME_PROP[] = L"TxpWasProc";
 
 static LRESULT CALLBACK ThemeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     WNDPROC was = (WNDPROC)GetPropW(h, THEME_PROP);
     if (!was) return DefWindowProcW(h, m, wp, lp);
     if (m == WM_NCDESTROY) {

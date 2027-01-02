@@ -663,6 +663,7 @@ static void CloseSaving(Saving* s) {
 }
 
 static INT_PTR CALLBACK SavingProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     Saving* s = m == WM_INITDIALOG ? (Saving*)lp : SavingOf(d);
     if (!s) return FALSE;

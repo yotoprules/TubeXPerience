@@ -283,6 +283,7 @@ static void PaintSuggestions(HWND h) {
 }
 
 static LRESULT CALLBACK SuggestProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     int at = (GET_Y_LPARAM(lp) - 1) / SuggestRow();
     switch (m) {
     case WM_PAINT: PaintSuggestions(h); return 0;

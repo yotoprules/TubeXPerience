@@ -22,6 +22,11 @@ static const Choice THEMES[] = {
     { L"auto", L"As in Windows" }, { L"blue", L"Luna Blue" }, { L"olive", L"Luna Olive Green" }, { L"silver", L"Luna Silver" },
     { L"zune", L"Zune (dark)" }, { NULL, NULL } };
 
+// Of everything in the window. The zoom comes on top of it, and is only for videos, comments and so on.
+static const Choice UI_SIZES[] = {
+    { L"80", L"80%" }, { L"90", L"90%" }, { L"100", L"100%, as in Windows" }, { L"110", L"110%" }, { L"125", L"125%" },
+    { L"150", L"150%" }, { NULL, NULL } };
+
 // The first one stands for none in particular. See subtitles.h, which also takes the names from here.
 static const Choice LANGUAGES[] = {
     { L"auto", L"As in Windows" },
@@ -61,8 +66,9 @@ static const Option OPTIONS[] = {
     { L"Downloads", L"Folder", L"", L"Save in:", FOLDER },
     { NULL, NULL, NULL, L"Window", NULL },
     { L"Window", L"Theme", L"auto", L"Colors:", THEMES },
+    { L"Window", L"InterfaceSize", L"100", L"Size of the interface:", UI_SIZES },
     { L"Window", L"SmoothScrolling", L"0", L"Smooth scrolling", NULL },
-    { L"Window", L"Slide", L"1", L"Slide the full screen controls and the side panel in and out", NULL },
+    { L"Window", L"Slide", L"1", L"Slide panels, boxes and the full screen controls in and out", NULL },
     { L"Window", L"TaskbarToolbar", L"0", L"Toolbar with playback buttons in the taskbar", NULL },
     { L"Window", L"FadeFullscreen", L"1", L"Fade to black when full screen begins or ends", NULL },
     { L"Window", L"NavigationSound", L"1", L"Play the Windows \"Start Navigation\" sound", NULL },
@@ -170,6 +176,8 @@ static void PrepareOpus();
 static bool WarmYtDlp(bool ask);
 static void DropYtDlp();
 static void ApplyTheme();
+static void ApplySize();               // see zoom.h
+static bool g_sizeDue;
 static void DressButtons(HWND window);
 static void ShowPlayOn();
 static LRESULT DrawButton(const DRAWITEMSTRUCT* d);
@@ -209,6 +217,7 @@ static void ApplyOptions(const std::vector<Str>& changed) {
         if (changed[i] == L"SkipSponsors" || changed[i] == L"DislikeEstimate") { ExtrasChanged(); break; }
     for (size_t i = 0; i < changed.size(); i++)
         if (changed[i] == L"Show" || changed[i] == L"Language" || changed[i] == L"Size") { SubsChanged(); break; }
+    for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"InterfaceSize") g_sizeDue = true;
     for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"PlayOn") ShowPlayOn();
     for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"TaskbarToolbar") ToolbarChanged();
     for (size_t i = 0; i < changed.size(); i++) if (changed[i] == L"Theme") g_themeDue = true;       // once this window is closed
@@ -371,6 +380,7 @@ static bool SaveOptions(HWND d) {
 }
 
 static INT_PTR CALLBACK OptionsProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     switch (m) {
     case WM_INITDIALOG:
@@ -404,5 +414,6 @@ static void OpenOptions() {
     empty.t.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
     INT_PTR pressed = DialogBoxIndirectParamW(g_inst, &empty.t, g_main, OptionsProc, 0);
     if (g_themeDue) ApplyTheme();
+    if (g_sizeDue) ApplySize();
     if (pressed == IDC_CHECKNOW) PressCheckNow();
 }

@@ -6,6 +6,7 @@
 
 // The controls in full screen. They grow from the lower edge, because there can be another monitor below.
 static void PlaceBar() {
+    Sized as(WINDOW);
     RECT rc;
     GetClientRect(g_main, &rc);
     int h = g_barSlide.on ? (int)(BAR_HEIGHT * g_barSlide.now + 0.5) : (int)BAR_HEIGHT;
@@ -57,6 +58,9 @@ static void LogSteps(bool side, LONGLONG start) {
     l.steps = 0;
 }
 
+static bool BoxesMove();                // see pane.h
+static bool BoxesOnTheirWay();
+
 static void OnFrame() {
     LONGLONG start = Micros();
     bool videos = g_glide.on, side = g_sideGlide.on || g_pageGlide.on;
@@ -91,9 +95,10 @@ static void OnFrame() {
             RedrawWindow(g_main, NULL, NULL, RDW_UPDATENOW | RDW_NOCHILDREN);     // not the player: it may be stuck
         }
     }
+    BoxesMove();
     bool fading = g_fading != 0;
     if (fading) FadeStep();
-    if (!g_glide.on && !g_sideGlide.on && !g_pageGlide.on && !g_barSlide.on && !g_panelSlide.on && !g_fading) ResetEvent(g_frames);
+    if (!g_glide.on && !g_sideGlide.on && !g_pageGlide.on && !g_barSlide.on && !g_panelSlide.on && !BoxesOnTheirWay() && !g_fading) ResetEvent(g_frames);
     LONGLONG end = Micros();
     bool busy = g_started && !g_paused && !g_mpv;
     InterlockedExchange(&g_frameAfter, (LONG)(end + (!OneProcessor() ? 0 : fading ? (end - start) / 3 : busy ? end - start : (end - start) / 2)));
