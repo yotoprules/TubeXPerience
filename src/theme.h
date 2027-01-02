@@ -108,7 +108,7 @@ static bool WindowsDark() {
     return !e && type == REG_DWORD && !light;
 }
 
-// Before 0.22 there were only "light" and "dark", which are still understood.
+// Before 0.30 there were only "light" and "dark", which are still understood.
 static int WantSkin() {
     Str t = Ini(L"Window", L"Theme", L"auto");
     for (int i = 0; i < SKIN_COUNT; i++) if (t == SKINS[i].name) return i;

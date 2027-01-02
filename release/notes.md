@@ -1,4 +1,4 @@
-# TubeXPerience 0.22
+# TubeXPerience 0.30
 
 A new look, like Windows XP and its media player, with a video page as on the website in the early 2010s.
 
@@ -18,6 +18,6 @@ A new look, like Windows XP and its media player, with a video page as on the we
 - On Windows 8 and newer, the graphics card moves the lists with smooth scrolling, and the panels that slide in and out.
 - More videos fit into the window, because their pictures follow its width.
 
-**To install:** download and run `TubeXPerience-0.22-setup.exe`. It needs no administrator. If you prefer no installer, extract `TubeXPerience-0.22.zip` to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or the player is missing, TubeXPerience offers to download them, 35 to 55 MB together with the helpers. TubeXPerience 0.14 and newer offer this update themselves.
+**To install:** download and run `TubeXPerience-0.30-setup.exe`. It needs no administrator. If you prefer no installer, extract `TubeXPerience-0.30.zip` to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or the player is missing, TubeXPerience offers to download them, 35 to 55 MB together with the helpers. TubeXPerience 0.14 and newer offer this update themselves.
 
 It needs a processor with SSE2, such as a Pentium 4. The manual is in `README.txt`. TubeXPerience is free software under the GPL 3, see `LICENSE` and `COPYRIGHT.txt`. It is not made or endorsed by YouTube or Google.
