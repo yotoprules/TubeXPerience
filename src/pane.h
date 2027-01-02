@@ -16,11 +16,9 @@ struct PaneLine { RECT at; int cmd, box, icon; Str text; bool on, off; };
 static std::vector<PaneLine> g_paneLines;
 static RECT g_paneBodies[PANE_BOXES];
 static int g_paneOut[PANE_BOXES];      // how much of it is still, or already, under the title
-static HWND g_pane;
 static int g_paneHot = TASK_NONE, g_paneAt = -1;      // the line under the mouse, and the one for the keyboard
 static bool g_paneOn[2] = { true, false }, g_boxShut[PANE_BOXES];   // g_paneOn: for the lists, and for the video page
 static Slide g_boxSlide[PANE_BOXES] = { { 200 }, { 200 }, { 200 }, { 200 } };        // a box that opens or closes
-static Slide g_paneSlide = { 200 };     // the pane itself. While it leaves, it still has its room, as the panel at the right
 static bool g_paneLeaving, g_paneView;  // g_paneView: whether that is the one of the video page
 static HBITMAP g_paneStill;            // what it looks like while it slides
 static int g_paneScroll, g_paneHigh, g_paneWheel;
@@ -33,7 +31,7 @@ static int PaneWidth() { return PaneDrawnOpen() ? PANE_OPEN : PANE_SHUT; }
 // Its left edge. What is left of it out there, when it is folded, is as wide as the strip that takes its place.
 static int PaneX() {
     if (g_paneSlide.on && g_paneView != g_playerView) g_paneSlide.on = g_paneLeaving = false;
-    return g_paneSlide.on ? -(int)((PANE_OPEN - PANE_SHUT) * (1 - g_paneSlide.now) + 0.5) : 0;
+    return g_paneSlide.on && !g_movePane.on ? -(int)((PANE_OPEN - PANE_SHUT) * (1 - g_paneSlide.now) + 0.5) : 0;
 }
 
 static void ReadPane() {
@@ -221,7 +219,18 @@ static bool BoxesOnTheirWay() { return g_paneSlide.on || g_boxSlide[0].on || g_b
 // A step of the pane itself. The list or the video gets its new size only once, as with the panel at the right.
 static void PaneMoves() {
     if (!g_paneSlide.on) return;
+    if (!g_movePane.on && !g_paneSlide.start && g_toolsShown) {
+        RECT rc, all = { 0, TOOL_HEIGHT, PANE_OPEN, 0 };
+        GetClientRect(g_pane, &rc);
+        all.bottom = all.top + rc.bottom;
+        CardLeave(g_pane);
+        if (MoverBegin(&g_movePane, g_pane, all, false)) return;      // that took a while, so it starts with the next step
+    }
     SlideStep(&g_paneSlide);
+    if (g_movePane.on) {
+        MoverStep(&g_movePane, PANE_SHUT + (int)((PANE_OPEN - PANE_SHUT) * g_paneSlide.now + 0.5), false);
+        if (g_paneSlide.on) return;
+    }
     if (g_paneSlide.on && g_toolsShown) {
         SetWindowPos(g_pane, NULL, PaneX(), TOOL_HEIGHT, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         RedrawWindow(g_pane, NULL, NULL, RDW_UPDATENOW);
@@ -231,8 +240,12 @@ static void PaneMoves() {
     if (g_paneStill) DeleteObject(g_paneStill);
     g_paneStill = NULL;
     if (g_paneLeaving) g_paneScroll = 0;
+    bool left = g_paneLeaving;
     g_paneSlide.on = g_paneLeaving = false;
+    g_movesLast = true;
     Layout();
+    g_movesLast = false;
+    MoverEnd(&g_movePane, left);
     InvalidateRect(g_pane, NULL, FALSE);
     if (g_playerView) SetTimer(g_main, TIMER_REDRAW, 700, NULL);
 }
@@ -243,6 +256,7 @@ static bool BoxesMove() {
     bool any = false;
     for (int i = 0; i < PANE_BOXES; i++) if (g_boxSlide[i].on) { any = true; SlideStep(&g_boxSlide[i]); }
     if (!any) return false;
+    if (g_cardState == 2 && !CardOf(g_pane) && !g_movePane.on) CardEnter(g_pane);
     RedrawWindow(g_pane, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
     return true;
 }
@@ -285,7 +299,7 @@ static void PaintPane() {
     HDC to = BeginPaint(g_pane, &ps), dc = CreateCompatibleDC(to);
     RECT rc;
     GetClientRect(g_pane, &rc);
-    if (g_paneSlide.on && g_paneStill) {
+    if (g_paneSlide.on && g_paneStill && !g_movePane.on) {
         HGDIOBJ old = SelectObject(dc, g_paneStill);
         BitBlt(to, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
         SelectObject(dc, old);
@@ -293,7 +307,7 @@ static void PaintPane() {
         EndPaint(g_pane, &ps);
         return;
     }
-    HBITMAP bmp = CreateCompatibleBitmap(to, rc.right, rc.bottom);
+    HBITMAP bmp = CardOf(g_pane) ? MemoryPicture(to, rc.right, rc.bottom) : CreateCompatibleBitmap(to, rc.right, rc.bottom);
     int state = SaveDC(dc);
     SelectObject(dc, bmp);
     SetBkMode(dc, TRANSPARENT);
@@ -375,11 +389,12 @@ static void PaintPane() {
             PaneDetails(dc, *v, b.top + PaneTop(2) - g_paneOut[2], true);
         }
     }
-    BitBlt(to, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
+    if (!CardPut(g_pane, rc, bmp, 0, 0)) BitBlt(to, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
     RestoreDC(dc, state);
-    if (g_paneSlide.on) g_paneStill = bmp; else DeleteObject(bmp);
+    if (g_paneSlide.on && !g_movePane.on) g_paneStill = bmp; else DeleteObject(bmp);
     DeleteDC(dc);
     EndPaint(g_pane, &ps);
+    if (!g_inStep && !CardsMove()) CardShow(NULL);
 }
 
 static int PaneAt(int x, int y) {
@@ -473,7 +488,7 @@ static LRESULT CALLBACK PaneProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_PAINT: PaintPane(); return 0;
     case WM_ERASEBKGND: return 1;
-    case WM_SIZE: InvalidateRect(h, NULL, FALSE); return 0;
+    case WM_SIZE: CardLeave(h, false); InvalidateRect(h, NULL, FALSE); return 0;
     case WM_GETDLGCODE: return DLGC_WANTARROWS;
     case WM_SETFOCUS: if (g_paneAt < 0) g_paneAt = 0;    // fall through
     case WM_KILLFOCUS: InvalidateRect(h, NULL, FALSE); return 0;

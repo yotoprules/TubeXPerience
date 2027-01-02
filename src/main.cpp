@@ -718,6 +718,8 @@ static bool RunYtDlp(Job job, const Str& address, const Str& busy) {
 static void Layout();
 static void StopSlides();              // see animate.h
 static Slide g_barSlide = { 160 }, g_panelSlide = { 200 };
+static HWND g_pane;
+static Slide g_paneSlide = { 200 };    // the task pane, see pane.h. While it leaves, it still has its room, as the panel at the right
 static void WantPictures();
 static void FreePictures();
 static void CancelFeed();
@@ -3093,6 +3095,7 @@ static void OnYtDlpExit() {
     DropYtDlp();
 }
 
+#include "mover.h"
 #include "animate.h"
 
 // ---------------------------------------------------------------- window
@@ -3186,6 +3189,7 @@ static void LayoutLarge(int w, int h) {
 
 static void Layout() {
     Sized as(WINDOW);
+    CheckMovers();
     RECT rc, bar = g_barAt;
     GetClientRect(g_main, &rc);
     int w = rc.right, h = rc.bottom;

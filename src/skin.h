@@ -296,7 +296,8 @@ static void RoundButton(HDC dc, int w, int h, int kind, bool off, bool hot, bool
     GdipDeleteGraphics(g);
 }
 
-// Which of its colors Windows XP is using, or blue if it has another style.
+// Which of its colors Windows XP is using, or blue if it has another style. The Zune style goes by several names, such as
+// "Zune Final v1.0" in Windows XP Integral Edition, so its file or a folder above that only has to begin like this.
 static int WindowsSkin() {
     HRESULT (WINAPI *name)(LPWSTR, int, LPWSTR, int, LPWSTR, int) =
         Newer<HRESULT (WINAPI*)(LPWSTR, int, LPWSTR, int, LPWSTR, int)>(L"uxtheme.dll", "GetCurrentThemeName");
@@ -304,7 +305,10 @@ static int WindowsSkin() {
     if (!name || name(file, MAX_PATH, color, 64, NULL, 0) != S_OK) return SKIN_BLUE;
     const wchar_t* slash = wcsrchr(file, L'\\');
     const wchar_t* style = slash ? slash + 1 : file;
-    if (!lstrcmpiW(style, L"zune.msstyles")) return SKIN_ZUNE;
+    static wchar_t said[MAX_PATH];
+    if (lstrcmpW(said, file)) { lstrcpynW(said, file, MAX_PATH); Log(Str(L"Style of Windows: ") + file + L", " + color); }
+    for (const wchar_t* p = file; *p; p++)
+        if ((p == file || p[-1] == L'\\') && CompareStringW(LOCALE_INVARIANT, NORM_IGNORECASE, p, lstrlenW(p) < 4 ? lstrlenW(p) : 4, L"zune", 4) == CSTR_EQUAL) return SKIN_ZUNE;
     if (lstrcmpiW(style, L"luna.msstyles")) return SKIN_BLUE;
     return !lstrcmpiW(color, L"HomeStead") ? SKIN_OLIVE : !lstrcmpiW(color, L"Metallic") ? SKIN_SILVER : SKIN_BLUE;
 }

@@ -16,7 +16,7 @@
 #include <d3d11.h>
 #include <dxgi1_3.h>
 
-enum { CARD_REST = 400, CARD_MOST = 3, CARD_QUEUE = 2 };
+enum { CARD_REST = 400, CARD_LISTS = 4, CARD_MOST = 6, CARD_QUEUE = 2 };
 struct CardView {
     HWND of, h;                        // the list, and the window over it
     int w, high;
@@ -24,10 +24,24 @@ struct CardView {
     HANDLE ready;                      // counts how many pictures the card has room for. Each one needs a wait
     volatile LONG waited;              // FrameThread has done that for the next picture
     ID3D11Texture2D *now, *spare;      // what the list looks like, and room for moving it
+    ID3D11Texture2D* page;             // for the last two only, see mover.h
     bool on, due, shown;               // due: there is something new to be seen
     UINT presents, refreshes;          // for the log, see CardShow
 };
-static CardView g_cards[CARD_MOST];
+static CardView g_cards[CARD_MOST];   // those of the lists and the task pane, then those of what slides in and out
+
+// The task pane or the panel next to the video while it slides in or out, see mover.h.
+struct Mover {
+    HWND what;                         // the window that it stands for
+    CardView* v;
+    RECT area;                         // its place when all of it is there, in the main window
+    SIZE main;                         // size of the main window, for which that is right
+    bool on, again;                    // again: what it shows is new
+    int steps, longest;                // for the log, in microseconds
+    LONGLONG last;
+};
+static Mover g_movePane, g_moveSide;
+
 static ID3D11Device* g_gpu;
 static ID3D11DeviceContext* g_gpuDo;
 static volatile LONG g_cardState;      // 0 not asked for, 1 on its way, 2 ready, 3 not possible
@@ -39,6 +53,7 @@ static struct { int pictures, held; } g_cardSeen;      // for the log: shown by 
 
 static int WindowsVersion();           // see ytdlp.h
 static bool SideGoes();                // see side.h
+static void MoversEnd();               // see mover.h
 static bool OneProcessor();
 
 template <class T> static void Drop(T*& p) { if (p) p->Release(); p = NULL; }
@@ -75,7 +90,7 @@ static void CardStart(bool wanted) {
 }
 
 static CardView* CardOf(HWND list) {
-    for (int i = 0; i < CARD_MOST; i++) if (g_cards[i].on && g_cards[i].of == list) return &g_cards[i];
+    for (int i = 0; i < CARD_LISTS; i++) if (g_cards[i].on && g_cards[i].of == list) return &g_cards[i];
     return NULL;
 }
 
@@ -104,7 +119,8 @@ static void CardFails(const wchar_t* what, HRESULT hr) {
     wchar_t s[200];
     wsprintfW(s, L"The graphics card no longer moves the lists: %s, %08lX", what, hr);
     Log(s);
-    for (int i = 0; i < CARD_MOST; i++) CardLeave(g_cards[i].of);
+    for (int i = 0; i < CARD_LISTS; i++) CardLeave(g_cards[i].of);
+    MoversEnd();
 }
 
 static LRESULT CALLBACK CardProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -137,6 +153,7 @@ static HRESULT CardMake(CardView* v, int w, int high) {
     SetWindowPos(v->h, NULL, 0, 0, w, high, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
     Drop(v->now);
     Drop(v->spare);
+    Drop(v->page);
     UINT flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
     if (v->chain) hr = v->chain->ResizeBuffers(0, w, high, DXGI_FORMAT_UNKNOWN, v->ready ? flags : 0);
     else {
@@ -184,6 +201,7 @@ static HRESULT CardMake(CardView* v, int w, int high) {
     t.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     if (SUCCEEDED(hr)) hr = g_gpu->CreateTexture2D(&t, NULL, &v->now);
     if (SUCCEEDED(hr)) hr = g_gpu->CreateTexture2D(&t, NULL, &v->spare);
+    if (SUCCEEDED(hr) && v >= g_cards + CARD_LISTS) hr = g_gpu->CreateTexture2D(&t, NULL, &v->page);
     v->w = SUCCEEDED(hr) ? w : 0;
     v->high = high;
     return hr;
@@ -216,7 +234,7 @@ static void CardPrepare(HWND list) {
     RECT rc;
     GetClientRect(list, &rc);
     if (g_cardState != 2 || CardOf(list) || rc.right < 8 || rc.bottom < 8 || !IsWindowVisible(list)) return;
-    for (int i = 0; i < CARD_MOST; i++) {
+    for (int i = 0; i < CARD_LISTS; i++) {
         CardView* v = &g_cards[i];
         if (v->of && v->of != list) continue;
         v->of = list;
@@ -231,7 +249,7 @@ static void CardEnter(HWND list) {
     RECT rc, seen;
     GetClientRect(list, &rc);
     CardView* v = NULL;
-    for (int i = 0; i < CARD_MOST && !v; i++) if (!g_cards[i].of || g_cards[i].of == list) v = &g_cards[i];
+    for (int i = 0; i < CARD_LISTS && !v; i++) if (!g_cards[i].of || g_cards[i].of == list) v = &g_cards[i];
     if (!v || rc.right < 8 || rc.bottom < 8 || !IsWindowVisible(list)) return;
     HDC dc = GetDC(list), mem = CreateCompatibleDC(dc);
     // What is outside of the screen cannot be read.
@@ -283,11 +301,10 @@ static void MoveRows(HWND list, int d, bool gliding) {
 }
 
 // Hands over what is new, to be seen with the next picture of the monitor: after each step, and after a WM_PAINT if
-// nothing moves. moving: the list that does, or NULL.
-static void CardShow(HWND moving) {
-    CardView* pace = moving ? CardOf(moving) : NULL;
+// nothing moves. pace: what does, or NULL. had: that one has been shown in this step already.
+static void CardShow(CardView* pace, bool had = false) {
     if (pace && !pace->ready) pace = NULL;
-    if (pace) pace->due = true;        // also if it did not get any further, or the steps would lose the beat
+    if (pace && !had) pace->due = true;        // also if it did not get any further, or the steps would lose the beat
     for (int i = 0; i < CARD_MOST; i++) {
         CardView* v = &g_cards[i];
         if (!v->on || !v->due) continue;
@@ -316,7 +333,7 @@ static void CardShow(HWND moving) {
             v->presents = s.PresentCount;
             v->refreshes = s.PresentRefreshCount;
         }
-        SetTimer(v->h, 1, CARD_REST, NULL);
+        if (i < CARD_LISTS) SetTimer(v->h, 1, CARD_REST, NULL);
     }
     g_cardPace = pace && pace->on ? pace : NULL;
 }

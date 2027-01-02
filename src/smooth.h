@@ -27,7 +27,7 @@ static bool g_paced;                   // the steps follow the graphics card, se
 static volatile LONG g_frameAsked;     // WM_FRAME is on its way or being worked on
 static volatile LONG g_frameAfter;     // the next one not before this, in Micros()
 static int g_frameLong = 16667;        // time between two pictures of the monitor, in microseconds
-static bool ListsMove();               // see animate.h
+static bool CardsMove();               // see animate.h
 static bool g_inStep;                  // OnFrame is at work, and shows what the card has at the end of the step
 static LONGLONG g_frameTime;           // when the monitor began with the picture before this step, 0 if not known
 
@@ -410,7 +410,7 @@ static void PaintList(HWND h, Glide* list, HBRUSH page, void (*draw)(HDC, HDC, c
     }
     if (!g->on) DropStrip(g);
     EndPaint(h, &ps);
-    if (!g_inStep && !ListsMove()) CardShow(NULL);
+    if (!g_inStep && !CardsMove()) CardShow(NULL);
     g_spent.draw += (int)(drawn - start);
     g_spent.copy += (int)(Micros() - drawn);
 }
@@ -515,7 +515,8 @@ static void SlideTo(Slide* s, int to) {
 }
 
 static void SlideStep(Slide* s) {
-    LONGLONG now = Micros();
+    LONGLONG now = Micros(), from = now - g_frameTime;
+    if (g_frameTime && from < 4 * g_frameLong && from > -4 * g_frameLong) now = g_frameTime;       // see GlideStep
     if (!s->start) s->start = now;
     double way = s->to - s->from, t = way ? (double)(now - s->start) / (s->time * 1000 * (way < 0 ? -way : way)) : 1;
     if (t >= 1) { s->now = s->to; s->on = false; }

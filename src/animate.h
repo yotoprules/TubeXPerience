@@ -24,7 +24,7 @@ static void ShowBar(bool on) {
 }
 
 // Left edge of the panel, if it has all its room from x on.
-static int PanelAt(int x, int w) { return g_panelSlide.on ? x + w - (int)(w * g_panelSlide.now + 0.5) : x; }
+static int PanelAt(int x, int w) { return g_panelSlide.on && !g_moveSide.on ? x + w - (int)(w * g_panelSlide.now + 0.5) : x; }
 
 static void StopSlides() { g_barSlide.on = g_panelSlide.on = g_sideLeaving = false; }
 
@@ -77,6 +77,21 @@ static bool BoxesOnTheirWay();
 
 static bool ListsMove() { return g_glide.on || g_sideGlide.on || g_pageGlide.on; }
 
+// True if the card takes over the panel, whose slide then starts with the next step.
+static bool PanelBegins() {
+    if (g_moveSide.on || g_panelSlide.start || !g_playerView) return false;
+    RECT v, s, all;
+    GetClientRect(g_video, &v);
+    GetClientRect(g_side, &s);
+    GetClientRect(g_main, &all);
+    int x = PageOn() ? all.right - s.right : v.right, y = PageOn() ? (int)TOOL_HEIGHT : 0;
+    RECT area = { x, y, x + s.right, y + s.bottom };
+    return MoverBegin(&g_moveSide, g_side, area, g_sideLeaving);
+}
+
+// Something moves that the card shows, so whatever else is new can wait for the next step.
+static bool CardsMove() { return ListsMove() || g_movePane.on || g_moveSide.on || (BoxesOnTheirWay() && CardOf(g_pane)); }
+
 static void OnFrame() {
     LONGLONG start = Micros();
     bool videos = g_glide.on, side = g_sideGlide.on || g_pageGlide.on;
@@ -88,8 +103,9 @@ static void OnFrame() {
     GlideStep(&g_glide);
     GlideStep(&g_sideGlide);
     GlideStep(&g_pageGlide);
-    g_inStep = false;
-    CardShow(g_glide.on ? g_list : g_sideGlide.on ? g_sideList : g_pageGlide.on ? g_pageList : NULL);
+    HWND moving = g_glide.on ? g_list : g_sideGlide.on ? g_sideList : g_pageGlide.on ? g_pageList : NULL;
+    CardView* pace = moving ? CardOf(moving) : NULL;
+    CardShow(pace);
     if (videos || side) LogSteps(!videos, start);
     BarsAfterStep();
     if (side && !OneProcessor()) {     // and then more of what comes next
@@ -108,13 +124,21 @@ static void OnFrame() {
         PlaceBar();
         RedrawWindow(g_bar, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
     }
-    if (g_panelSlide.on) {
+    CheckMovers();
+    if (g_panelSlide.on && !PanelBegins()) {
         SlideStep(&g_panelSlide);
+        if (g_moveSide.on) {
+            MoverStep(&g_moveSide, (int)(g_moveSide.v->w * g_panelSlide.now + 0.5), true);
+            if (!g_panelSlide.on && !g_sideLeaving) MoverEnd(&g_moveSide, false);
+        }
         if (!g_panelSlide.on && g_sideLeaving) {
             g_sideLeaving = false;
+            g_movesLast = true;
             Layout();
+            g_movesLast = false;
+            MoverEnd(&g_moveSide);
             SetTimer(g_main, TIMER_REDRAW, 700, NULL);     // see SetFullscreen
-        } else {
+        } else if (!g_moveSide.on) {
             RECT v, s;
             GetClientRect(g_video, &v);
             GetClientRect(g_side, &s);
@@ -126,6 +150,9 @@ static void OnFrame() {
         }
     }
     BoxesMove();
+    g_inStep = false;
+    if (pace) CardShow(pace, true);
+    else CardShow(g_moveSide.on ? g_moveSide.v : g_movePane.on ? g_movePane.v : BoxesOnTheirWay() ? CardOf(g_pane) : NULL);
     bool fading = g_fading != 0;
     if (fading) FadeStep();
     if (!g_glide.on && !g_sideGlide.on && !g_pageGlide.on && !g_barSlide.on && !g_panelSlide.on && !BoxesOnTheirWay() && !g_fading) ResetEvent(g_frames);

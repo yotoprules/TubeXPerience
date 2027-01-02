@@ -153,10 +153,10 @@ Most options explain themselves. These are the ones worth knowing more about:
 | Avoid 60 fps | Helps slow PCs. YouTube has 30 fps versions of 60 fps videos only up to 480p, so they play at 480p unless you pick 720p60 or 1080p60 yourself |
 | Faster H.264 decoding | Helps slow PCs. The picture is slightly less clean |
 | Sound codec | Opus sounds best. Use AAC if you hear nothing |
-| Colors | Luna Blue, Olive Green and Silver, as in Windows XP, and the dark Zune theme. "As in Windows" takes the color that is set in Windows XP. Otherwise it is blue, or Zune if Windows 10 or 11 is set to dark. Title bars and menus keep the colors of Windows before Windows 10 |
+| Colors | Luna Blue, Olive Green and Silver, as in Windows XP, and the dark Zune theme. "As in Windows" takes the color that is set in Windows XP, also that of a Zune theme. Otherwise it is blue, or Zune if Windows 10 or 11 is set to dark. Title bars and menus keep the colors of Windows before Windows 10 |
 | Size of the interface | Everything in the window, 80% to 150%. If the screen has no room for it, it becomes a little smaller |
 | Slide panels, boxes and the full screen controls | Also for the boxes of the pane at the left. On at first |
-| Smooth scrolling | Follows the monitor's refresh rate. Off at first. On Windows 8 and newer the graphics card moves the lists; `GraphicsCard=0` in `TubeXPerience.ini` turns that off |
+| Smooth scrolling | Follows the monitor's refresh rate. Off at first. On Windows 8 and newer the graphics card moves the lists, and what slides in and out; `GraphicsCard=0` in `TubeXPerience.ini` turns that off |
 | Fade to black | When full screen begins or ends. On at first |
 | Skip sponsors automatically | Skips paid parts that users of [SponsorBlock](https://sponsor.ajay.app) have reported. With MPlayer, the last seconds can remain. Off at first |
 | Show estimated dislikes | An estimate by [Return YouTube Dislike](https://returnyoutubedislike.com), because the real number isn't public. Off at first |

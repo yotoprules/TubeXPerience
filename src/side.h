@@ -1236,6 +1236,8 @@ static void MarkPanels() {
 
 static void OpenSide(int mode) {
     if (g_sideMode == mode) mode = SIDE_NONE;
+    CardLeave(g_sideList);             // it must have drawn itself before it is a picture that slides
+    g_moveSide.again = g_moveSide.on && mode != SIDE_NONE;
     if (!g_animate || !g_playerView) g_panelSlide.on = g_sideLeaving = false;
     else if (!g_sideMode != !mode) { g_sideLeaving = !mode; SlideTo(&g_panelSlide, mode != SIDE_NONE); }
     g_sideMode = mode;
