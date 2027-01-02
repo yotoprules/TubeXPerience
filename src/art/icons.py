@@ -6,7 +6,7 @@ Needs: rsvg-convert, python3-pil, python3-numpy. The order here is the order of 
 All drawings are our own, in the style of Windows XP: light from the upper left, soft gradients, a shadow at the
 lower right. They are drawn on 48 x 48 units, as large as its largest icons.
 """
-import io, os, subprocess, sys, zlib
+import io, math, os, subprocess, sys, zlib
 import numpy as np
 from PIL import Image, ImageFilter
 
@@ -85,6 +85,16 @@ THUMB = (p("M15 21C20 18 22.6 11 23 5.4C23.4 .8 30.6 1.4 31 7.6C31.2 11.6 30.2 1
            "skin", "#8a420c", 1.5) + line("M34 25.4H41M33.6 32.2H40M33 38.6H38", "#a85414", 1.5)
          + line("M19 22C23 19 25.6 13 26 7.4", "#ffeac0", 2))
 CUFF = p("M2 20H14.6V43.6H2Z", "{}", "{}", 1.5) + p("M12.4 20H16V43H12.4Z", "#fff", "#8890b0", .8)
+KEY = (p("M31 3a13 13 0 1 1 -6.4 24.3L20.4 31.5V36H16V40.4H11.6V45H3V37.4L20 20.4A13 13 0 0 1 31 3ZM34 9.4a4.2 4.2 0 1 0 .01 0Z", "gold", "#8a5600", 1.8, 'fill-rule="evenodd"')
+       + line("M6.4 39L22.6 22.8", "#fff6b8", 2.2) + line("M21.6 15A10 10 0 0 1 30 6.2", "#fffbe0", 2.4))
+def gear(teeth, out, root, hole):
+    """All teeth are the same: a part of the circle that is a little narrower at its outer end."""
+    step, d = 2 * math.pi / teeth, []
+    for i in range(teeth):
+        for r, a in ((root, -.28), (out, -.18), (out, .18), (root, .28)):
+            a = (i + a) * step - math.pi / 2
+            d.append(f"{24 + r * math.cos(a):.2f} {24 + r * math.sin(a):.2f}")
+    return "M" + "L".join(d) + f"ZM{24 - hole} 24a{hole} {hole} 0 1 0 {2 * hole} 0a{hole} {hole} 0 1 0 {-2 * hole} 0Z"
 MIC = (line("M10 20V24C10 42 36 42 36 24V20M23 38V43", "#5a5c88", 3.4) + oval(23, 43.4, 10, 2.8, "metal", "#5a5c88", 1.2)
        + '<rect x="15" y="2" width="16" height="31" rx="8" fill="url(#metal)" stroke="#4a4c78" stroke-width="1.5"/>'
        + line("M16 11H30M16 15H30M16 19H30", "#686c98", 1.5) + p("M15.4 22H30.6V25C30.6 35 15.4 35 15.4 25Z", "violet", "#4a4c78", 1))
@@ -96,7 +106,7 @@ ICONS = [
     ("SEARCH", line("M4.6 42.4L18 29", "#7a3a04", 8.6) + line("M4.8 41.6L17.4 29", "#f0963a", 5.6) + line("M4.6 39.8L15.6 28.8", "#ffd49c", 1.8)
                + line("M16 31L20 27", "#70769c", 6, "") + oval(29.6, 17.6, 15, 15, "glass", "#8288b4", 3.6) + oval(29.6, 17.6, 13, 13, "none", "#e8ecfc", 1)
                + p("M20 16C21 9 26 6.4 32 7C28 9 23.6 11 22.4 17Z", "#fff", more='opacity=".95"')),
-    ("SIGN_IN", tile("orange", "#9a5c08", '<g transform="rotate(45 23 23)">' + oval(23, 12.6, 8, 8, "none", "#fff", 4.4) + line("M23 21V40M23 39H29M23 32.4H28", "#fff", 4.2, "") + "</g>")),
+    ("SIGN_IN", person("shirt", "#1a2878", "hair", 18, 20, 1.16) + at(KEY, 20, 21, .58)),
     ("SIGN_OUT", tile("red", "#8a1400", line("M22 11H11V35H22", "#fff", 4.4, "") + p("M17 20H27V12.6L38.4 23L27 33.4V26H17Z", "#fff"))),
     ("CANCEL", p("M5.6 2.6L12 5.6C15.6 11.4 19.4 15.8 23 19.4C28 13.6 33 9.6 39.4 6L42 9C36 13.6 31.4 18.6 27.4 23.8C32 28.6 37 33.4 43.4 37.4L41 42.6C34 39 28 34 23 29C18.4 34.6 14.6 40 11.6 44.6L4.4 42C8.4 35.6 13 30 18.2 24.2C13 18.6 8.6 11.4 5.6 2.6Z", "cross", "#8c0018", 1.2)
                + line("M8 5.8C12 12.6 17 19 22 23.6M38.6 8.6C33 12.4 28 17 24 21.6", "#ff8c9a", 1.6)),
@@ -118,8 +128,7 @@ ICONS = [
     ("SUBSCRIBED", STAR + line("M25 33.6L32 41L44 25", "#085404", 8, 'stroke-linecap="butt"') + line("M26.4 35L32 40.8L43 26.4", "#62d438", 4.6, 'stroke-linecap="butt"')),
     ("CHANNEL", person("sweater", "#145014", "fair", 32, 18, .98) + person("shirt", "#1a2878", "hair", 15, 20, 1.02)),
     ("VIDEOS", PAGE + FILM),
-    ("OPTIONS", p("M19 2H27L28.4 7.6L33.6 9.8L38.6 6.8L44 12.2L41.2 17.2L43.2 22.4V27L40.4 30.6L42 36L36.6 41.4L31.4 38.6L27 40.4L25.6 45.4H18.4L16.8 40L11.8 38L6.6 40.8L1.6 35.6L4.6 30.4L2.4 25.6V19L7 17L4 11.6L9.4 6.4L14.4 9.4L17.6 7.8Z", "violet", "#44468c", 1.6)
-                + oval(23, 23.6, 8.6, 9.2, "#e4e8fa", "#44468c", 1.8) + line("M8.6 14C11 11 15 10.4 20.6 9.6", "#eceeff", 1.8)),
+    ("OPTIONS", p(gear(8, 22, 16.6, 7.4), "violet", "#44468c", 1.5, 'fill-rule="evenodd"') + oval(24, 24, 12.4, 12.4, "none", "#f0f0ff", 2, 'opacity=".55"')),
     ("INFO", p(BUBBLE, "cloud", "#4878bc", 1.8) + oval(24, 9.6, 3.6, 3.4, "#0c2c90") + p("M18.6 14.6H27V28H30V31H18V28H21V17.6H18.6Z", "#0c2c90")),
     ("OK", p("M4 25L11 19L18.6 28C24 18 31 10 41 3L44 7C34 16 27 27 20.6 43H17C13 35.6 9 30 4 25Z", "green", "#085404", 1.7) + line("M11 22L18.6 31.4C24 21 31 12.6 39 6.6", "#c8f8a4", 1.7)),
     ("SKIP", arrow("M3 6L20 23L3 40Z") + arrow("M19 6L36 23L19 40Z") + arrow("M36 6H43V40H36Z") + line("M5.4 11.6L15 21M21.4 11.6L31 21M38.4 8.6V36", "#d0fab0", 1.7)),
@@ -139,14 +148,26 @@ ICONS = [
     ("SUBTITLES", monitor(p("M10 19.6H38V28.6H10Z", "#101828") + line("M13 22.4H35M17 26H31", "#fff", 2.2, ""))),
 ]
 
-def draw(body, size):
-    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">' + defs() + body + "</svg>"
+def render(body, size, place=""):
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">{defs()}<g transform="{place}">{body}</g></svg>'
     png = subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size)], input=svg.encode(), stdout=subprocess.PIPE, check=True).stdout
-    im = Image.open(io.BytesIO(png)).convert("RGBA")
+    return Image.open(io.BytesIO(png)).convert("RGBA")
+
+ROOM = (.6, .6, 43.6, 43.2)            # for the drawing itself. The rest is for its shadow, which must not be cut off
+
+def draw(body, size):
+    # Where the drawing begins and ends, also outside of the 48 x 48 units
+    k = 480 / 96
+    l, t, r, b = render(body, 480, "translate(12 12) scale(.5)").getchannel("A").point(lambda a: 255 if a > 20 else 0).getbbox()
+    l, t, r, b = [(v / k / 2 - 12) * 2 for v in (l, t, r, b)]
+    scale = min(1, (ROOM[2] - ROOM[0]) / (r - l), (ROOM[3] - ROOM[1]) / (b - t))
+    x = min(max(l * scale, ROOM[0]), ROOM[2] - (r - l) * scale) - l * scale
+    y = min(max(t * scale, ROOM[1]), ROOM[3] - (b - t) * scale) - t * scale
+    im = render(body, size, f"translate({x:.3f} {y:.3f}) scale({scale:.4f})")
     # The soft shadow at the lower right that all of Windows XP's icons have
     dark = Image.new("L", im.size, 0)
-    dark.paste(im.getchannel("A"), (size // 24, size // 20))
-    dark = dark.filter(ImageFilter.GaussianBlur(size / 36)).point(lambda a: a * 46 // 100)
+    dark.paste(im.getchannel("A"), (size // 30, size // 26))
+    dark = dark.filter(ImageFilter.GaussianBlur(size / 48)).point(lambda a: a * 48 // 100)
     under = Image.merge("RGBA", [Image.new("L", im.size, 12)] * 2 + [Image.new("L", im.size, 30), dark])
     return Image.alpha_composite(under, im)
 

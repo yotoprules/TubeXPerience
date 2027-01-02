@@ -1050,6 +1050,9 @@ static void WantPanel() {
     WantComments(top, rc.bottom, g_sideAll);
 }
 
+static void DrawSide(HDC dc, HDC mem, const RECT& c);
+static void DrawPage(HDC dc, HDC mem, const RECT& c);          // see page.h
+
 // Unpacks the pictures that are about to come into view, see UnpackAhead.
 static void SideAhead() {
     Sized as(CONTENT);
@@ -1070,7 +1073,7 @@ static void SideAhead() {
         if (!here || !p->grey) continue;
         p->grey = false;
         RECT r = { 0, y - g_sideScroll, rc.right, y + h - g_sideScroll };
-        DrawAgain(&g_sideGlide, g_sideList, &r);
+        RedrawPart(&g_sideGlide, g_sideList, r, BrushOf(SHADE_PAGE), DrawSide);
     }
 }
 
@@ -1091,7 +1094,7 @@ static void PageAhead() {
         if (!here || !c.photo.grey) continue;
         c.photo.grey = false;
         RECT r = { 0, c.y + g_pageComments - g_pageScroll, rc.right, c.y + c.h + g_pageComments - g_pageScroll };
-        DrawAgain(&g_pageGlide, g_pageList, &r);
+        RedrawPart(&g_pageGlide, g_pageList, r, BrushOf(SHADE_PAGE), DrawPage);
     }
 }
 
@@ -1227,7 +1230,7 @@ static void MarkPanels() {
 
 static void OpenSide(int mode) {
     if (g_sideMode == mode) mode = SIDE_NONE;
-    if (!g_animate || !g_playerView || PageOn()) g_panelSlide.on = g_sideLeaving = false;
+    if (!g_animate || !g_playerView) g_panelSlide.on = g_sideLeaving = false;
     else if (!g_sideMode != !mode) { g_sideLeaving = !mode; SlideTo(&g_panelSlide, mode != SIDE_NONE); }
     g_sideMode = mode;
     MarkPanels();

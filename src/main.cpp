@@ -3121,8 +3121,9 @@ static void LayoutLists(int left, int top, int right, int bottom) {
 static void LayoutPage(int left, int top, int right, int bottom) {
     int all = right - left, side = MulDiv(all, 34, 100), edge = S(10);
     side = side > SIDE_WIDTH ? (int)SIDE_WIDTH : side < S(280) ? S(280) : side;
-    g_sideHidden = g_sideMode && all - side < S(330);
-    if (!g_sideMode || g_sideHidden) side = 0;
+    bool there = g_sideMode || g_sideLeaving;
+    g_sideHidden = there && all - side < S(330);
+    if (!there || g_sideHidden) side = 0;
     int w = all - side - 2 * edge, head = High(16) + S(36);
     bool button = w > T(330);
     MoveWindow(g_watchHead, left + edge, top, w - (button ? T(112) : 0), head, TRUE);
@@ -3146,7 +3147,9 @@ static void LayoutPage(int left, int top, int right, int bottom) {
     for (int i = 0; i < 3; i++) ShowWindow(c[i], g_writeOpen ? SW_SHOW : SW_HIDE);
     if (!g_writeOpen) ShowWindow(g_noReply, SW_HIDE);
     MoveWindow(g_pageList, left + edge, y, w + edge - S(2), end - y > 0 ? end - y : 0, TRUE);
-    if (side) LayoutSide(right - side, top, side, bottom - top);
+    int x = PanelAt(right - side, side);
+    if (side && g_sideLeaving) MoveWindow(g_side, x, top, side, bottom - top, TRUE);
+    else if (side) LayoutSide(x, top, side, bottom - top);
     ShowWindow(g_side, side ? SW_SHOW : SW_HIDE);
 }
 

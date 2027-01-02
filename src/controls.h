@@ -285,7 +285,7 @@ static void PaintMain(HDC dc) {
     GetClientRect(g_main, &rc);
     int top = g_toolsShown ? (int)TOOL_HEIGHT : 0;
     RECT page = { 0, top, rc.right, rc.bottom };
-    if (g_playerView && g_panelSlide.on) {             // what the panel is about to cover, or has just left
+    if (g_playerView && g_panelSlide.on && !PageOn()) {             // what the panel is about to cover, or has just left
         RECT v;
         GetClientRect(g_video, &v);
         RECT gap = { v.right, 0, rc.right, v.bottom };

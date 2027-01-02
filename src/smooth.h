@@ -50,7 +50,49 @@ static int FrameMicros() {
     return 1000000 / (hz < 30 ? 60 : hz > 500 ? 500 : hz);     // 0 and 1 mean that it is not known
 }
 
+// The moment when the monitor has shown a picture and begins with the next, from the driver of the graphics card. DwmFlush
+// waits for Windows to put the windows together instead, which comes at odd times next to a video: some steps then
+// shared one picture of the monitor, and the next picture had none. Since Windows Vista.
+static bool g_vblank;                  // it is used
+struct VBlank {
+    struct Open { HDC dc; UINT adapter; LUID id; UINT source; };
+    struct Wait { UINT adapter, device, source; };
+    LONG (WINAPI *open)(Open*);
+    LONG (WINAPI *wait)(const Wait*);
+    LONG (WINAPI *close)(const UINT*);
+    Wait at;
+    HMONITOR monitor;
+    VBlank() : at(), monitor(NULL) {
+        HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
+        open = (LONG (WINAPI*)(Open*))(void*)GetProcAddress(gdi, "D3DKMTOpenAdapterFromHdc");
+        wait = (LONG (WINAPI*)(const Wait*))(void*)GetProcAddress(gdi, "D3DKMTWaitForVerticalBlankEvent");
+        close = (LONG (WINAPI*)(const UINT*))(void*)GetProcAddress(gdi, "D3DKMTCloseAdapter");
+    }
+    void End() { if (at.adapter) close(&at.adapter); at.adapter = 0; monitor = NULL; }
+    // For the monitor that the window is on. hz: how many pictures it shows in a second
+    bool Begin(int* hz) {
+        if (!open || !wait || !close) return false;
+        HMONITOR m = MonitorFromWindow(g_main, MONITOR_DEFAULTTONEAREST);
+        MONITORINFOEXW mi;
+        mi.cbSize = sizeof mi;
+        if (!GetMonitorInfoW(m, &mi)) return false;
+        HDC dc = CreateDCW(NULL, mi.szDevice, NULL, NULL);
+        if (!dc) return false;
+        *hz = GetDeviceCaps(dc, VREFRESH);
+        if (m != monitor || !at.adapter) {
+            End();
+            Open o;
+            ZeroMemory(&o, sizeof o);
+            o.dc = dc;
+            if (open(&o) >= 0) { at.adapter = o.adapter; at.source = o.source; monitor = m; }
+        }
+        DeleteDC(dc);
+        return at.adapter != 0;
+    }
+};
+
 static DWORD WINAPI FrameThread(void*) {
+    static VBlank blank;
     HMODULE dwm = LoadLibraryW(L"dwmapi.dll");                 // since Vista
     HRESULT (WINAPI *flush)() = dwm ? (HRESULT (WINAPI*)())(void*)GetProcAddress(dwm, "DwmFlush") : NULL;
     HRESULT (WINAPI *enabled)(BOOL*) = dwm ? (HRESULT (WINAPI*)(BOOL*))(void*)GetProcAddress(dwm, "DwmIsCompositionEnabled") : NULL;
@@ -70,16 +112,22 @@ static DWORD WINAPI FrameThread(void*) {
             LONGLONG us = (LONGLONG)info.qpcRefreshPeriod * 1000000 / f.QuadPart;
             if (us >= 2000 && us <= 40000) frame = (int)us;
         }
+        int hz = 0;
+        bool direct = monitor && blank.Begin(&hz);
+        if (direct && hz >= 30 && hz <= 500 && abs(1000000 / hz - frame) > 500) frame = 1000000 / hz;      // another monitor
+        g_vblank = direct;
         g_frameLong = frame;
         LONGLONG clock = 0;
         timeBeginPeriod(1);
         LONGLONG next = Micros();
         while (WaitForSingleObject(g_frames, 0) == WAIT_OBJECT_0) {
             LONGLONG before = Micros();
-            if (monitor && flush() == S_OK) {
+            if (direct && blank.wait(&blank.at) < 0) { blank.End(); direct = g_vblank = false; }      // the monitor has changed
+            if (monitor && (direct || flush() == S_OK)) {
                 // It must not run without a pause if Windows does not really wait.
                 quick = Micros() - before < 1000 ? quick + 1 : 0;
-                if (quick > 3) monitor = false;
+                if (quick > 3 && direct) { direct = g_vblank = false; quick = 0; }
+                else if (quick > 3) monitor = false;
                 next = Micros();
                 clock = MonitorTime(clock, next, frame);
             } else {
@@ -126,6 +174,10 @@ struct Glide {
     HBITMAP strip = NULL;              // the part of the list that is about to come into view
     int stripW = 0, stripH = 0;        // size of that picture
     int left = 0, top = 0, bottom = 0; // what is in it: from which column on, and which rows of the list
+    int base = 0;                      // the row of the list that its first one stands for. Some can still be empty
+    HWND window = NULL;                // for StripAhead: whose list it is, and how it is drawn
+    HBRUSH page = NULL;
+    void (*draw)(HDC, HDC, const RECT&) = NULL;
 };
 
 // Where the list is, or will be in a moment.
@@ -199,7 +251,7 @@ static void RedrawPart(Glide* g, HWND h, const RECT& r, HBRUSH page, void (*draw
         HDC back = CreateCompatibleDC(NULL), mem = CreateCompatibleDC(NULL);
         int state = SaveDC(back);
         SelectObject(back, g->strip);
-        SetWindowOrgEx(back, s.left, s.top, NULL);
+        SetWindowOrgEx(back, s.left, g->base - *g->pos, NULL);
         IntersectClipRect(back, x.left, x.top, x.right, x.bottom);
         FillRect(back, &x, page);
         SetBkMode(back, TRANSPARENT);
@@ -211,29 +263,39 @@ static void RedrawPart(Glide* g, HWND h, const RECT& r, HBRUSH page, void (*draw
     InvalidateRect(h, &r, FALSE);
 }
 
-// Draws the rows of a list from one place to another, for a part that begins at left and is w wide.
-static void FillStrip(HDC dc, Glide* g, int left, int w, int from, int to, HBRUSH page, void (*draw)(HDC, HDC, const RECT&)) {
-    int pos = *g->pos;
-    if (g->strip && (g->stripW != w || g->stripH < to - from)) DropStrip(g);
+// Draws the rows from one place to another into the strip, which has room for them.
+static void StripRows(HDC dc, Glide* g, int from, int to) {
+    HDC back = CreateCompatibleDC(dc), mem = CreateCompatibleDC(dc);
+    int state = SaveDC(back), pos = *g->pos;
+    SelectObject(back, g->strip);
+    SetWindowOrgEx(back, g->left, g->base - pos, NULL);
+    RECT part = { g->left, from - pos, g->left + g->stripW, to - pos };
+    IntersectClipRect(back, part.left, part.top, part.right, part.bottom);
+    FillRect(back, &part, g->page);
+    SetBkMode(back, TRANSPARENT);
+    g->draw(back, mem, part);
+    RestoreDC(back, state);
+    DeleteDC(mem);
+    DeleteDC(back);
+}
+
+// Draws the rows of a list from one place to another, for a part that begins at left and is w wide. most: room for so
+// many rows, so that more can follow: below them, or above them if the list is on its way up.
+static void FillStrip(HDC dc, Glide* g, int left, int w, int from, int to, HBRUSH page, void (*draw)(HDC, HDC, const RECT&), int most = 0) {
+    if (most < to - from) most = to - from;
+    if (g->strip && (g->stripW != w || g->stripH < most)) DropStrip(g);
     if (!g->strip) {
-        g->strip = MemoryPicture(dc, w, to - from);
+        g->strip = MemoryPicture(dc, w, most);
         g->stripW = w;
-        g->stripH = to - from;
+        g->stripH = most;
     }
     g->left = left;
     g->top = from;
     g->bottom = to;
-    HDC back = CreateCompatibleDC(dc), mem = CreateCompatibleDC(dc);
-    int state = SaveDC(back);
-    SelectObject(back, g->strip);
-    RECT all = { 0, 0, w, to - from }, part = { left, from - pos, left + w, to - pos };
-    FillRect(back, &all, page);
-    SetWindowOrgEx(back, part.left, part.top, NULL);
-    SetBkMode(back, TRANSPARENT);
-    draw(back, mem, part);
-    RestoreDC(back, state);
-    DeleteDC(mem);
-    DeleteDC(back);
+    g->base = g->on && g->to < *g->pos ? to - g->stripH : from;
+    g->page = page;
+    g->draw = draw;
+    StripRows(dc, g, from, to);
 }
 
 // Before a step to y: draws what will come into view, up to where the list is going. If this came after the list
@@ -245,6 +307,20 @@ static void DrawAhead(HWND h, Glide* g, int y, HBRUSH page, void (*draw)(HDC, HD
     if (!g->on || !d || d >= rc.bottom || -d >= rc.bottom || rc.right <= 0) return;
     int from = d > 0 ? pos + rc.bottom : y, to = d > 0 ? y + rc.bottom : pos;
     if (g->strip && !g->left && g->stripW == rc.right && from >= g->top && to <= g->bottom) return;
+    if (!OneProcessor()) {
+        // Only what this step needs, and behind what is there already, if there is room. The rest comes after the step.
+        LONGLONG start = Micros();
+        HDC dc = GetDC(h);
+        g->window = h;
+        bool fits = g->strip && !g->left && g->stripW == rc.right;
+        if (fits && d > 0 && from >= g->top && from <= g->bottom && to <= g->base + g->stripH) { StripRows(dc, g, g->bottom, to); g->bottom = to; }
+        else if (fits && d < 0 && to <= g->bottom && to >= g->top && from >= g->base) { StripRows(dc, g, from, g->top); g->top = from; }
+        else FillStrip(dc, g, 0, rc.right, from, to, page, draw, rc.bottom);
+        ReleaseDC(h, dc);
+        g_spent.draw += (int)(Micros() - start);
+        g_spent.parts++;
+        return;
+    }
     if (d > 0 && more > 0) to += more < most ? more : most;
     if (d < 0 && more < 0) from -= -more < most ? -more : most;
     LONGLONG start = Micros();
@@ -262,7 +338,8 @@ static void PaintList(HWND h, Glide* list, HBRUSH page, void (*draw)(HDC, HDC, c
     GetClientRect(h, &rc);
     // A single picture must not take the place of what was drawn ahead over the whole width.
     Glide small = *list, *g = list;
-    if (c.left || c.right != rc.right) { g = &small; g->strip = NULL; g->on = false; }
+    bool there = list->strip && !list->left && list->stripW == rc.right && c.top + *list->pos >= list->top && c.bottom + *list->pos <= list->bottom;
+    if (c.left || c.right != rc.right || (list->on && list->strip && !there && !OneProcessor())) { g = &small; g->strip = NULL; g->on = false; }
     LONGLONG start = Micros(), drawn = start;
     int w = c.right - c.left, pos = *g->pos, top = c.top + pos, bottom = c.bottom + pos;
     if (w > 0 && bottom > top) {
@@ -276,7 +353,7 @@ static void PaintList(HWND h, Glide* list, HBRUSH page, void (*draw)(HDC, HDC, c
         int state = SaveDC(back);
         SelectObject(back, g->strip);
         drawn = Micros();
-        BitBlt(dc, c.left, c.top, w, bottom - top, back, 0, top - g->top, SRCCOPY);
+        BitBlt(dc, c.left, c.top, w, bottom - top, back, 0, top - g->base, SRCCOPY);
         RestoreDC(back, state);
         DeleteDC(back);
     }
@@ -284,6 +361,33 @@ static void PaintList(HWND h, Glide* list, HBRUSH page, void (*draw)(HDC, HDC, c
     EndPaint(h, &ps);
     g_spent.draw += (int)(drawn - start);
     g_spent.copy += (int)(Micros() - drawn);
+}
+
+// After a step, while there is time: draws more of what the next ones bring into view, a little at a time.
+static void StripAhead(Glide* g, LONGLONG start, int time) {
+    if (!g->on || !g->strip || !g->window || g->left) return;
+    RECT rc;
+    GetClientRect(g->window, &rc);
+    int pos = *g->pos, part = S(40);
+    HDC dc = GetDC(g->window);
+    while (Micros() - start < time) {
+        if (g->to > pos) {
+            int last = g->to + rc.bottom, end = g->base + g->stripH, to = g->bottom + part;
+            to = to > last ? last : to;
+            to = to > end ? end : to;
+            if (to <= g->bottom) break;
+            StripRows(dc, g, g->bottom, to);
+            g->bottom = to;
+        } else {
+            int from = g->top - part;
+            from = from < g->to ? g->to : from;
+            from = from < g->base ? g->base : from;
+            if (from >= g->top) break;
+            StripRows(dc, g, from, g->top);
+            g->top = from;
+        }
+    }
+    ReleaseDC(g->window, dc);
 }
 
 // How hard the target pulls: a larger number is quicker. A PC that only manages a few steps cannot show the
