@@ -122,16 +122,25 @@ These need you to be signed in, and use the channel you picked at the top right.
 
 ## Website sign-in
 
-Writing in most live chats, and the whole watch history for some accounts, need the sign-in of YouTube's website. It also helps when YouTube takes TubeXPerience for a robot ("Sign in to confirm you're not a bot"): then the video is asked for again with these cookies, or, without them, with the sign-in with a code. Videos that play without your account are still asked for without it. TubeXPerience can use the one of a browser, if you copy its cookies over once.
+Writing in most live chats, and the whole watch history for some accounts, need the sign-in of YouTube's website. It also helps when YouTube takes TubeXPerience for a robot ("Sign in to confirm you're not a bot"): then the video is asked for again with these cookies, or, without them, with the sign-in with a code. Videos that play without your account are still asked for without it. TubeXPerience can use the one of a browser, which is in its cookies.
 
-**Whoever gets these cookies can use your account.** Choose an add-on that keeps them on your PC, and never send the file to anyone.
+**Whoever gets these cookies can use your account.** Never send them to anyone.
 
-1. On any PC with a current browser, install an add-on that saves cookies as a `cookies.txt` file, and allow it in private windows.
+**With Firefox, Mypal 68 or Firefox for Windows 7 REWORK on the same PC:**
+
+1. In that browser, sign in at youtube.com with the same account as in TubeXPerience. Use a normal window, because cookies of a private one are not saved.
+2. In TubeXPerience, click your name, choose **Website sign-in** and press **Take from Firefox or Mypal**. If there is more than one sign-in, pick one from the menu. Only YouTube's cookies are taken, and only when you press the button.
+
+The browser can stay open. If it is a portable one, press **Open file** instead and pick `cookies.sqlite` in its profile folder. The address `about:support` in the browser shows where that is. Chrome and Edge lock their cookies against other programs, so they need the other way.
+
+**With any other browser, on any PC:**
+
+1. Install an add-on that saves cookies as a `cookies.txt` file, and allow it in private windows. Choose one that keeps them on your PC.
 2. Open a private window and sign in at youtube.com with the same account as in TubeXPerience.
 3. Save the cookies of youtube.com with the add-on. Then close the private window without signing out, because signing out can end these cookies.
 4. In TubeXPerience, click your name, choose **Website sign-in**, press **Open file** and pick the file. Then delete the file.
 
-The cookies are encrypted by Windows and only sent to YouTube. If they stop working after some time, copy them again. **Remove** and **Sign out** delete them from this PC. To end that sign-in at Google too, open [myaccount.google.com/device-activity](https://myaccount.google.com/device-activity).
+The cookies are encrypted by Windows and only sent to YouTube. If they stop working after some time, take new ones the same way. **Remove** and **Sign out** delete them from this PC. To end that sign-in at Google too, open [myaccount.google.com/device-activity](https://myaccount.google.com/device-activity).
 
 ## Options
 

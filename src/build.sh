@@ -13,7 +13,7 @@ FLAGS="-march=pentium4 -mtune=pentium4 -ffunction-sections -fdata-sections
   -Imbedtls/include -Imbedtls/tf-psa-crypto/include -Imbedtls/tf-psa-crypto/drivers/builtin/include -I."
 sh toolbar/build.sh "$OBJ"
 $T-windres -I . -I "$OBJ" app.rc "$OBJ/res.o"
-for f in main net crypto relay account website watch livechat channel download unpack playlist; do
+for f in main net crypto relay account website browser watch livechat channel download unpack playlist; do
   $T-g++ -std=c++17 -Os $FLAGS -Wall -Wextra -fno-rtti -fno-exceptions -fno-threadsafe-statics -c $f.cpp -o "$OBJ/$f.o" &
 done
 # mbed TLS 4.1.2, only the files that a client for TLS 1.2 and 1.3 needs. Its code is unchanged. psa_crypto_driver_wrappers

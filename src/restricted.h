@@ -108,7 +108,7 @@ static Str WhyRefused(int tried, const Refusal& r) {
     if (!r.now) return Str();
     if (r.age) return tried ? L"YouTube does not show this age-restricted video to your account. Is its age confirmed at youtube.com?" :
         L"This video is age-restricted. To watch it, sign in with an account that has its age confirmed.";
-    if (r.oldCookies) return L"YouTube takes TubeXPerience for a robot, and the cookies of the website sign-in have run out. Please copy them again.";
+    if (r.oldCookies) return L"YouTube takes TubeXPerience for a robot, and the cookies of the website sign-in have run out. Please take new ones.";
     if (!tried) return L"YouTube takes TubeXPerience for a robot. Sign in, and it is asked again with your account.";
     return WebsiteSignedIn() ? L"YouTube takes TubeXPerience for a robot, also with your account. Please try again later." :
         L"YouTube takes TubeXPerience for a robot. The website sign-in, in the menu of your name, may help.";

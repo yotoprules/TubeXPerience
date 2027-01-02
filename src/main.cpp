@@ -20,6 +20,7 @@
 #include "watch.h"
 #include "livechat.h"
 #include "website.h"
+#include "browser.h"
 #include "playlist.h"
 #include "resource.h"
 #include "channel.h"
