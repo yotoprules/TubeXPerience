@@ -161,7 +161,7 @@ static void PaintBands() {
         g_spent.copy += (int)(Micros() - start);
     }
     EndPaint(g_list, &ps);
-    if (!g_inStep) CardShow();
+    if (!g_inStep && !ListsMove()) CardShow(NULL);
     if (!g_glide.on) SetTimer(g_list, TIMER_BANDS, 15, NULL);
 }
 

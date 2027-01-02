@@ -54,7 +54,7 @@ static void LogSteps(bool side, LONGLONG start) {
     wchar_t s[900];
     wsprintfW(s, L"Smooth scrolling, %s: %d steps, %d us for one (scroll bar %d and at most %d, move %d, draw %d, copy %d), at most %d ms. "
               L"%d of them after more than one picture of the monitor (%d us, %s), at most %d ms apart. %d pictures unpacked, %d us for one. %d us ahead, %d parts late, %d uneven%s. Windows composes %d to %d us after the monitor, steps begin %d to %d after", side ? L"side panel" : L"videos", n, l.all / n,
-              g_spent.bar / n, g_spent.barMost, g_spent.move / n, g_spent.draw / n, g_spent.copy / n, l.longest / 1000, l.late, g_frameLong, g_frameTime ? g_vblank ? L"with the monitor" : L"in step" : L"by the clock", l.gap / 1000,
+              g_spent.bar / n, g_spent.barMost, g_spent.move / n, g_spent.draw / n, g_spent.copy / n, l.longest / 1000, l.late, g_frameLong, g_paced ? L"in step with the card" : g_frameTime ? g_vblank ? L"with the monitor" : L"in step" : L"by the clock", l.gap / 1000,
               g_spent.unpacked, g_spent.unpacked ? g_spent.unpack / g_spent.unpacked : 0, g_spent.ahead / n, g_spent.parts, l.uneven, g_started ? L", next to a video" : L"",
               g_composed.least, g_composed.most, g_stepped.least, g_stepped.most);
     Log(s);
@@ -75,29 +75,33 @@ static void BarsAfterStep() {
 static bool BoxesMove();                // see pane.h
 static bool BoxesOnTheirWay();
 
+static bool ListsMove() { return g_glide.on || g_sideGlide.on || g_pageGlide.on; }
+
 static void OnFrame() {
     LONGLONG start = Micros();
     bool videos = g_glide.on, side = g_sideGlide.on || g_pageGlide.on;
     // XP lets a thread run for up to a tenth of a second before one of the same rank gets its turn, and those
     // that fetch the pictures have a lot to decrypt. Not next to a video, where the player needs its turn too.
     static bool first;
-    if (videos && !first) first = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    if ((videos || (side && !OneProcessor())) && !first) first = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     g_inStep = true;
     GlideStep(&g_glide);
     GlideStep(&g_sideGlide);
     GlideStep(&g_pageGlide);
     g_inStep = false;
-    CardShow();
+    CardShow(g_glide.on ? g_list : g_sideGlide.on ? g_sideList : g_pageGlide.on ? g_pageList : NULL);
     if (videos || side) LogSteps(!videos, start);
     BarsAfterStep();
     if (side && !OneProcessor()) {     // and then more of what comes next
         LONGLONG from = Micros();
-        StripAhead(&g_sideGlide, from, g_frameLong / 4);
-        StripAhead(&g_pageGlide, from, g_frameLong / 4);
+        // Where the card keeps a picture in hand, more of it can be drawn now, and less is left for the steps.
+        int time = g_cardPace ? g_frameLong * 2 / 5 : g_frameLong / 4;
+        StripAhead(&g_sideGlide, from, time);
+        StripAhead(&g_pageGlide, from, time);
         g_spent.ahead += (int)(Micros() - from);
     }
     if (videos && UseBands()) AfterStep();
-    if (first && !g_glide.on) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL); first = false; }
+    if (first && !ListsMove()) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL); first = false; }
     if (g_barSlide.on) {
         SlideStep(&g_barSlide);
         if (!g_barSlide.on && !g_barShown) ShowWindow(g_bar, SW_HIDE);
@@ -129,4 +133,5 @@ static void OnFrame() {
     bool busy = g_started && !g_paused && !g_mpv;
     InterlockedExchange(&g_frameAfter, (LONG)(end + (!OneProcessor() ? 0 : fading ? (end - start) / 3 : busy ? end - start : (end - start) / 2)));
     InterlockedExchange(&g_frameAsked, 0);
+    SetEvent(g_frameDone);
 }

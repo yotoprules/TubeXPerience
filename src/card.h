@@ -7,17 +7,22 @@
 // (CardPut), and what ScrollWindowEx would move there, the card moves (MoveRows). A moment after the last step the list
 // draws itself as usual and the window over it goes away.
 //
+// The card has room for two pictures that wait for their turn, so a step that is late by less than that is not seen. While
+// the lists move, it is the card that says when the next step is due, see FrameThread: each picture of the monitor gets
+// exactly one step, and what changes in between is shown together with the next one.
+//
 // Since Windows 8, with more than two processors. Everywhere else, or if anything fails, all stays as it was.
 
 #include <d3d11.h>
 #include <dxgi1_3.h>
 
-enum { CARD_REST = 400, CARD_MOST = 3 };
+enum { CARD_REST = 400, CARD_MOST = 3, CARD_QUEUE = 2 };
 struct CardView {
     HWND of, h;                        // the list, and the window over it
     int w, high;
     IDXGISwapChain1* chain;
-    HANDLE ready;                      // set when the card takes the next picture
+    HANDLE ready;                      // counts how many pictures the card has room for. Each one needs a wait
+    volatile LONG waited;              // FrameThread has done that for the next picture
     ID3D11Texture2D *now, *spare;      // what the list looks like, and room for moving it
     bool on, due, shown;               // due: there is something new to be seen
     UINT presents, refreshes;          // for the log, see CardShow
@@ -26,6 +31,7 @@ static CardView g_cards[CARD_MOST];
 static ID3D11Device* g_gpu;
 static ID3D11DeviceContext* g_gpuDo;
 static volatile LONG g_cardState;      // 0 not asked for, 1 on its way, 2 ready, 3 not possible
+static CardView* volatile g_cardPace;  // whose card says when the next step is due, NULL for none
 static bool g_cardLeaves;              // WM_PAINT is for the window alone, nothing looks different
 static wchar_t g_cardName[128];
 static HRESULT g_cardWhy;
@@ -46,7 +52,7 @@ static DWORD WINAPI CardThread(void*) {
     IDXGIDevice1* dxgi = NULL;
     IDXGIAdapter* adapter = NULL;
     if (SUCCEEDED(hr)) hr = g_gpu->QueryInterface(__uuidof(IDXGIDevice1), (void**)&dxgi);
-    if (SUCCEEDED(hr)) { dxgi->SetMaximumFrameLatency(1); hr = dxgi->GetAdapter(&adapter); }
+    if (SUCCEEDED(hr)) { dxgi->SetMaximumFrameLatency(CARD_QUEUE); hr = dxgi->GetAdapter(&adapter); }
     DXGI_ADAPTER_DESC d;
     if (SUCCEEDED(hr)) hr = adapter->GetDesc(&d);
     if (SUCCEEDED(hr)) {
@@ -79,6 +85,7 @@ static void CardLeave(HWND list, bool draw = true) {
     if (!v) return;
     if (draw) UpdateWindow(list);      // what is new since the last step
     v->on = v->due = v->shown = false;
+    if (g_cardPace == v) g_cardPace = NULL;
     KillTimer(v->h, 1);
     InvalidateRect(list, NULL, FALSE);
     g_cardLeaves = true;
@@ -155,7 +162,7 @@ static HRESULT CardMake(CardView* v, int w, int high) {
             hr = factory->CreateSwapChainForHwnd(g_gpu, v->h, &d, NULL, NULL, &v->chain);
             IDXGISwapChain2* chain = NULL;
             if (SUCCEEDED(hr) && SUCCEEDED(v->chain->QueryInterface(__uuidof(IDXGISwapChain2), (void**)&chain))) {
-                chain->SetMaximumFrameLatency(1);
+                chain->SetMaximumFrameLatency(CARD_QUEUE);
                 v->ready = chain->GetFrameLatencyWaitableObject();
                 Drop(chain);
             } else if (FAILED(hr)) {                   // Windows 8 does not know that flag yet
@@ -275,9 +282,12 @@ static void MoveRows(HWND list, int d, bool gliding) {
     InvalidateRect(list, &r, FALSE);
 }
 
-// Hands over what is new, to be seen with the next picture of the monitor. After each step, and after a WM_PAINT between
-// two steps.
-static void CardShow() {
+// Hands over what is new, to be seen with the next picture of the monitor: after each step, and after a WM_PAINT if
+// nothing moves. moving: the list that does, or NULL.
+static void CardShow(HWND moving) {
+    CardView* pace = moving ? CardOf(moving) : NULL;
+    if (pace && !pace->ready) pace = NULL;
+    if (pace) pace->due = true;        // also if it did not get any further, or the steps would lose the beat
     for (int i = 0; i < CARD_MOST; i++) {
         CardView* v = &g_cards[i];
         if (!v->on || !v->due) continue;
@@ -285,7 +295,7 @@ static void CardShow() {
         ID3D11Texture2D* back = NULL;
         HRESULT hr = v->chain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&back);
         if (SUCCEEDED(hr)) {
-            if (v->ready) WaitForSingleObject(v->ready, 50);
+            if (v->ready && !InterlockedExchange(&v->waited, 0)) WaitForSingleObject(v->ready, 50);
             g_gpuDo->CopyResource(back, v->now);
             Drop(back);
             hr = v->chain->Present(1, 0);
@@ -308,4 +318,5 @@ static void CardShow() {
         }
         SetTimer(v->h, 1, CARD_REST, NULL);
     }
+    g_cardPace = pace && pace->on ? pace : NULL;
 }

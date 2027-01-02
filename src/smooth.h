@@ -22,9 +22,12 @@ static LONGLONG Micros() {
 // ---------------------------------------------------------------- the steps
 
 static HANDLE g_frames;                // set while something moves
+static HANDLE g_frameDone;             // set when a step is done
+static bool g_paced;                   // the steps follow the graphics card, see card.h
 static volatile LONG g_frameAsked;     // WM_FRAME is on its way or being worked on
 static volatile LONG g_frameAfter;     // the next one not before this, in Micros()
 static int g_frameLong = 16667;        // time between two pictures of the monitor, in microseconds
+static bool ListsMove();               // see animate.h
 static bool g_inStep;                  // OnFrame is at work, and shows what the card has at the end of the step
 static LONGLONG g_frameTime;           // when the monitor began with the picture before this step, 0 if not known
 
@@ -136,6 +139,27 @@ static DWORD WINAPI FrameThread(void*) {
         LONGLONG next = Micros();
         while (WaitForSingleObject(g_frames, 0) == WAIT_OBJECT_0) {
             LONGLONG before = Micros();
+            // The graphics card has room for another picture. Every step is one picture of the monitor further than the
+            // last, whenever it gets its turn.
+            CardView* pace = g_cardPace;
+            if (pace && g_frameAsked) { WaitForSingleObject(g_frameDone, 100); continue; }     // the last step uses up its wait first
+            if (pace && (pace->waited || WaitForSingleObject(pace->ready, 100) == WAIT_OBJECT_0)) {
+                InterlockedExchange(&pace->waited, 1);
+                if (WaitForSingleObject(g_frames, 0) != WAIT_OBJECT_0) break;
+                if (g_cardPace != pace) continue;
+                next = Micros();
+                clock = clock ? clock + frame : next;
+                // After pictures that were missed, it catches up little by little.
+                int late = next - clock > 6 * frame || clock - next > 6 * frame ? 1 << 30 : (int)(next - clock);
+                if (late == 1 << 30) clock = next;
+                else if (late > frame * 3 / 2) clock += frame / 8;
+                else if (late < -frame * 3 / 2) clock -= frame / 8;
+                g_frameTime = clock;
+                g_paced = true;
+                InterlockedExchange(&g_frameAsked, 1);
+                if (!PostMessageW(g_main, WM_FRAME, 0, 0)) InterlockedExchange(&g_frameAsked, 0);
+                continue;
+            }
             if (direct && blank.wait(&blank.at) < 0) { blank.End(); direct = g_vblank = false; }      // the monitor has changed
             if (monitor && (direct || flush() == S_OK)) {
                 // It must not run without a pause if Windows does not really wait.
@@ -163,6 +187,7 @@ static DWORD WINAPI FrameThread(void*) {
             }
             // Half a millisecond early is not early: neither clock is that exact.
             if (g_frameAsked || (LONG)((ULONG)Micros() - (ULONG)g_frameAfter) < -500) continue;
+            g_paced = false;
             g_frameTime = clock;       // nobody reads it now, see OnFrame
             InterlockedExchange(&g_frameAsked, 1);
             if (!PostMessageW(g_main, WM_FRAME, 0, 0)) InterlockedExchange(&g_frameAsked, 0);
@@ -174,6 +199,7 @@ static DWORD WINAPI FrameThread(void*) {
 static void StartFrames() {
     if (!g_frames) {
         g_frames = CreateEventW(NULL, TRUE, FALSE, NULL);
+        g_frameDone = CreateEventW(NULL, FALSE, FALSE, NULL);
         HANDLE th = CreateThread(NULL, 0, FrameThread, NULL, 0, NULL);
         if (th) { SetThreadPriority(th, THREAD_PRIORITY_ABOVE_NORMAL); CloseHandle(th); }
     }
@@ -384,7 +410,7 @@ static void PaintList(HWND h, Glide* list, HBRUSH page, void (*draw)(HDC, HDC, c
     }
     if (!g->on) DropStrip(g);
     EndPaint(h, &ps);
-    if (!g_inStep) CardShow();
+    if (!g_inStep && !ListsMove()) CardShow(NULL);
     g_spent.draw += (int)(drawn - start);
     g_spent.copy += (int)(Micros() - drawn);
 }
@@ -427,7 +453,7 @@ static void GlideStep(Glide* g) {
     if (!g->on) return;
     if (*g->pos != g->at) { g->on = false; g->move(*g->pos); return; }
     LONGLONG now = Micros();
-    if (g_frameTime && now - g_frameTime < 2 * g_frameLong) now = g_frameTime;
+    if (g_frameTime && now - g_frameTime < (g_paced ? 8 : 2) * g_frameLong) now = g_frameTime;
     double t = (double)(now - g->when) / 1000000, away = g->x - g->to;
     g->when = now;
     if (t < 0) t = 0;
