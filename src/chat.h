@@ -276,6 +276,7 @@ static void OnChatMark(Fetch* f) {
     Log(!f->ok ? L"No answer about the live chat: " + FromUtf8(f->error) : g_chatMark.empty() ? Str(L"No live chat") : Str(L"Has a live chat"));
     if (g_chatMark.empty()) { SideChanged(); return; }
     SetWindowTextW(g_commentsButton, L"Live chat");
+    if (PageOn()) Layout();            // its button comes into the bar
     if (g_sideMode == SIDE_COMMENTS) SetSideMode(SIDE_CHAT);
 }
 
@@ -331,7 +332,7 @@ static void PlaceChatNote() {
 
 static void ShowChatWriting() {
     Str name = Plain(FromUtf8(AccountChannel().name));
-    Str s = !g_chatNote.empty() ? g_chatNote : !AccountSignedIn() ? Str(L"To chat, press Back and sign in.") :
+    Str s = !g_chatNote.empty() ? g_chatNote : !AccountSignedIn() ? Str(L"To chat, sign in first.") :
             name.empty() ? Str(L"Write in the chat") : L"Write as " + name;
     SetWindowTextW(g_chatText, s.c_str());
     SetWindowTextW(g_chatSend, g_chatSending ? L"Sending..." : g_chatWeb ? L"Set up..." : L"Send");

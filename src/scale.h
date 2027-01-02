@@ -5,7 +5,9 @@
 // newer that the window follows the screen that it is on, and Vista to 8.1 that it uses the one scaling
 // that they have. So Windows never stretches it, which is what made it blurry.
 
-static int g_dpi = 96;                 // of the screen that the window is on
+static int g_dpi = 96;                 // of the screen that the window is on, with the user's zoom
+static int g_screenDpi = 96;           // without it
+static int g_zoom = 100;               // in percent, see zoom.h
 static int g_systemDpi = 96;           // what Windows' own fonts and sizes are given for
 
 static int S(int n) { return MulDiv(n, g_dpi, 96); }
@@ -32,17 +34,18 @@ static void ReadScale(HWND h) {
     ReleaseDC(NULL, dc);
     UINT (WINAPI *ofWindow)(HWND) = Newer<UINT (WINAPI*)(HWND)>(L"user32.dll", "GetDpiForWindow");     // Windows 10
     int dpi = ofWindow ? (int)ofWindow(h) : 0;
-    g_dpi = dpi ? dpi : g_systemDpi;
+    g_screenDpi = dpi ? dpi : g_systemDpi;
+    g_dpi = MulDiv(g_screenDpi, g_zoom, 100);
 }
 
 // One of Windows' own sizes, which it gives for the main screen.
-static int SystemSize(int what) { return MulDiv(GetSystemMetrics(what), g_dpi, g_systemDpi); }
+static int SystemSize(int what) { return MulDiv(GetSystemMetrics(what), g_screenDpi, g_systemDpi); }
 
 // How large a window must be for its contents to have the size in r.
 static void AddFrame(RECT* r, DWORD style, DWORD ex) {
     BOOL (WINAPI *forDpi)(RECT*, DWORD, BOOL, DWORD, UINT) =
         Newer<BOOL (WINAPI*)(RECT*, DWORD, BOOL, DWORD, UINT)>(L"user32.dll", "AdjustWindowRectExForDpi");
-    if (!forDpi || !forDpi(r, style, FALSE, ex, g_dpi)) AdjustWindowRectEx(r, style, FALSE, ex);
+    if (!forDpi || !forDpi(r, style, FALSE, ex, g_screenDpi)) AdjustWindowRectEx(r, style, FALSE, ex);
 }
 
 // Makes a square picture larger or smaller, each new dot being the average of what it covers.

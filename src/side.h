@@ -60,6 +60,14 @@ static int g_sideScroll, g_sideWheel, g_sideAll, g_sideMeasured;
 static int g_textH;                   // of a line of the normal font
 
 static void SideChanged();
+
+// Of the video page, see page.h.
+static HWND g_pageList, g_watchHead;
+static int g_pageScroll, g_pageComments;       // g_pageComments: where the comments begin
+static bool g_pageWhole, g_writeOpen;  // the whole description is shown, the box for a comment is open
+static void PageChanged();
+static void ScrollPage(int y);
+static Glide g_pageGlide = { ScrollPage, &g_pageScroll };
 static void SideFailed(SideAsk* a, const Str& why);
 static void AskWatch();
 static HWND SideChild(const wchar_t* cls, const wchar_t* text, DWORD style, int id, DWORD ex = 0);
@@ -190,7 +198,8 @@ static void ResetSide() {
     g_replyTo.clear();
     g_replyName.clear();
     g_writeNote.clear();
-    g_sideScroll = 0;
+    g_sideScroll = g_pageScroll = 0;
+    g_pageWhole = g_writeOpen = false;
     SetWindowTextW(g_write, L"");
     ShowRating();
     FillSide();
@@ -222,9 +231,10 @@ static void AskReplies(size_t i) {
 
 // Gets what the open panel needs and does not have yet.
 static void FillSide() {
-    if (g_sideMode == SIDE_NONE) return;
+    if (g_sideMode == SIDE_NONE && !PageOn()) return;
+    if (PageOn() && !g_started && !g_ended) return;    // the video comes first, and SideTick calls this again
     AskWatch();
-    if (g_sideMode == SIDE_COMMENTS && g_watchHere && !g_commentsHere) AskComments(g_newest ? g_watch.newest : g_watch.top);
+    if ((g_sideMode == SIDE_COMMENTS || PageOn()) && g_watchHere && !g_commentsHere) AskComments(g_newest ? g_watch.newest : g_watch.top);
 }
 
 // Called every second. What the like buttons show is only asked for once the video runs, because
@@ -234,7 +244,7 @@ static void CheckRating();
 static void SideTick() {
     if (g_rateCheckAt && (int)(GetTickCount() - g_rateCheckAt) >= 0) CheckRating();
     if (!g_started || !g_playerView) return;
-    if (g_sideError.empty()) AskWatch();
+    if (g_sideError.empty()) { AskWatch(); if (PageOn()) FillSide(); }
     ChatTick();
 }
 
@@ -250,7 +260,7 @@ static Str SignedInText(const std::string& json) {
 
 static bool NeedSignIn(const wchar_t* what) {
     if (AccountSignedIn()) return false;
-    MessageBoxW(g_main, (Str(L"You need to be signed in to ") + what + L".\n\nPress Back, then Sign in at the top right.").c_str(),
+    MessageBoxW(g_main, (Str(L"You need to be signed in to ") + what + L".\n\nPress " + (g_toolsShown ? L"" : L"Back, then ") + L"Sign in at the top right.").c_str(),
                 L"TubeXPerience", MB_OK | MB_ICONINFORMATION);
     return true;
 }
@@ -330,7 +340,7 @@ static void ShowWriting() {
     bool reply = !g_replyTo.empty(), can = AccountSignedIn() && g_commentsHere;
     Str s;
     if (!g_writeNote.empty()) s = g_writeNote;
-    else if (!AccountSignedIn()) s = L"To write comments, press Back and sign in.";
+    else if (!AccountSignedIn()) s = L"To write comments, sign in first.";
     else if (reply) s = L"Reply to " + g_replyName;
     else {
         Str name = Plain(FromUtf8(AccountChannel().name));
@@ -340,7 +350,7 @@ static void ShowWriting() {
     SetWindowTextW(g_send, g_writing ? L"Sending..." : reply ? L"Reply" : L"Comment");
     EnableWindow(g_send, can && !g_writing);
     EnableWindow(g_write, can && !g_writing);
-    ShowWindow(g_noReply, reply && !g_writing ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_noReply, (reply || PageOn()) && !g_writing && (g_writeOpen || g_sideMode == SIDE_COMMENTS) ? SW_SHOW : SW_HIDE);
 }
 
 // Replies to replies. YouTube only gives one list with all replies to a comment, the oldest first. Asked
@@ -386,6 +396,7 @@ static void WantReplies(size_t i) {
     AskReplies(more);
 }
 
+static void OpenWriting(bool on);       // see page.h
 static void ReplyTo(size_t i) {
     const Comment& c = g_comments[i];
     if (g_writing) return;
@@ -397,11 +408,13 @@ static void ReplyTo(size_t i) {
         SetWindowTextW(g_write, (c.name + L" ").c_str());
         SendMessageW(g_write, EM_SETSEL, c.name.size() + 1, c.name.size() + 1);
     }
+    if (PageOn()) OpenWriting(true);
     ShowWriting();
     SetFocus(g_write);
 }
 
 static void CancelReply() {
+    if (PageOn()) OpenWriting(false);
     g_replyTo.clear();
     g_replyName.clear();
     g_writeNote.clear();
@@ -455,6 +468,7 @@ static void OnWritten(SideAsk* a, Written w, const std::string& id, const Str& w
     g_replyTo.clear();
     g_replyName.clear();
     g_writeNote = reply ? L"Your reply was posted." : L"Your comment was posted.";
+    if (PageOn()) { Status(g_writeNote); OpenWriting(false); }
     ShowWriting();
     g_sideMeasured = 0;
     if (!reply) g_sideScroll = 0;
@@ -462,6 +476,9 @@ static void OnWritten(SideAsk* a, Written w, const std::string& id, const Str& w
 }
 
 // ---------------------------------------------------------------- liking comments
+
+// Something about the comments looks different now, but nothing has moved.
+static void CommentsAgain();
 
 static Comment* FindComment(const std::string& id) {
     for (size_t i = 0; i < g_comments.size(); i++) if (g_comments[i].id == id) return &g_comments[i];
@@ -476,7 +493,7 @@ static void ShowCommentLike(Comment* c, bool like) {
         int n = _wtoi(c->likes.c_str()) + (like ? 1 : -1);
         c->likes = n > 0 && n < 1000 ? Num(n) : n > 0 ? c->likes : Str();
     }
-    DrawAgain(&g_sideGlide, g_sideList, NULL);
+    CommentsAgain();
 }
 
 static void PressCommentLike(size_t i) {
@@ -523,6 +540,7 @@ static void OnSidePicture(Fetch* f) {
     }
     if (again) WantSide();
     if (g_sideMode != SIDE_CHAT) DrawAgain(&g_sideGlide, g_sideList, NULL);
+    if (PageOn()) { CommentsAgain(); InvalidateRect(g_watchHead, NULL, FALSE); }
 }
 
 static void AddSimilar(const std::string& json) {
@@ -882,16 +900,12 @@ static int SimilarRow() {
     return text > picture ? text : picture;
 }
 
-// Works out how high everything is. The texts are only measured again if the width has changed.
-static void MeasureSide() {
-    static int measuredWidth;
-    int w = SideWidth();
-    if (ShowsNext()) { FillNext(); g_sideAll = S(8) + (int)g_next.size() * SimilarRow(); return; }
-    if (g_sideMode == SIDE_INFO) { g_sideAll = MeasureInfo(w); return; }
-    if (g_sideMode == SIDE_CHAT) { g_sideAll = w < S(100) ? 0 : MeasureChat(w); return; }
-    if (g_sideMode != SIDE_COMMENTS || w < S(100)) { g_sideAll = 0; return; }
-    if (g_sideMeasured && measuredWidth == w) return;
-    HDC dc = GetDC(g_sideList);
+// Works out how high the comments are in a window, and where each of them is. Returns how high all are together. The
+// texts are only measured again if the width has changed.
+static int MeasureComments(HWND window, int w) {
+    static int measuredWidth, all;
+    if (g_sideMeasured && measuredWidth == w) return all;
+    HDC dc = GetDC(window);
     int state = SaveDC(dc), y = 0;
     SelectObject(dc, g_font);
     for (size_t i = 0; i < g_comments.size(); i++) {
@@ -912,10 +926,19 @@ static void MeasureSide() {
         y += c.h;
     }
     RestoreDC(dc, state);
-    ReleaseDC(g_sideList, dc);
-    g_sideAll = y;
+    ReleaseDC(window, dc);
     measuredWidth = w;
     g_sideMeasured = 1;
+    return all = y;
+}
+
+static void MeasureSide() {
+    int w = SideWidth();
+    if (ShowsNext()) { FillNext(); g_sideAll = S(8) + (int)g_next.size() * SimilarRow(); return; }
+    if (g_sideMode == SIDE_INFO) { g_sideAll = MeasureInfo(w); return; }
+    if (g_sideMode == SIDE_CHAT) { g_sideAll = w < S(100) ? 0 : MeasureChat(w); return; }
+    if (g_sideMode != SIDE_COMMENTS || w < S(100)) { g_sideAll = 0; return; }
+    g_sideAll = MeasureComments(g_sideList, w);
 }
 
 static void WantSidePicture(Picture* p) {
@@ -943,9 +966,28 @@ static void WantSidePicture(Picture* p) {
 }
 
 // Fetches what is on screen or just below, and lets go of unpacked pictures that are far away.
+static void WantPagePictures();
+static void WantPanel();
 static void WantSide() {
-    if (g_sideMode == SIDE_NONE || !g_playerView) return;
+    if (!g_playerView || (g_sideMode == SIDE_NONE && !PageOn())) return;
     DropSidePictures();
+    WantPagePictures();
+    WantPanel();
+}
+
+// The same for the comments alone. top: what of them is at the upper edge of the window, which is high.
+static void WantComments(int top, int high, int all) {
+    int bottom = top + high, soon = bottom + (g_smooth ? S(360) : S(120));
+    for (size_t i = 0; i < g_comments.size(); i++) {
+        Comment& c = g_comments[i];
+        if (c.y + c.h < top - high || c.y > bottom + high) FreePicture(&c.photo);
+        if (c.y + c.h >= top && c.y < soon && !c.id.empty()) WantSidePicture(&c.photo);
+    }
+    if (bottom + S(200) > all && !g_commentsMore.empty() && g_comments.size() < MOST_COMMENTS) AskComments(g_commentsMore);
+}
+
+static void WantPanel() {
+    if (g_sideMode == SIDE_NONE) return;
     RECT rc;
     GetClientRect(g_sideList, &rc);
     int top = g_sideScroll, bottom = g_sideScroll + rc.bottom, soon = bottom + (g_smooth ? S(360) : S(120));
@@ -982,12 +1024,7 @@ static void WantSide() {
         }
         return;
     }
-    for (size_t i = 0; i < g_comments.size(); i++) {
-        Comment& c = g_comments[i];
-        if (c.y + c.h < top - rc.bottom || c.y > bottom + rc.bottom) FreePicture(&c.photo);
-        if (c.y + c.h >= top && c.y < soon && !c.id.empty()) WantSidePicture(&c.photo);
-    }
-    if (bottom + S(200) > g_sideAll && !g_commentsMore.empty() && g_comments.size() < MOST_COMMENTS) AskComments(g_commentsMore);
+    WantComments(top, rc.bottom, g_sideAll);
 }
 
 // Unpacks the pictures that are about to come into view, see UnpackAhead.
@@ -1013,13 +1050,33 @@ static void SideAhead() {
     }
 }
 
+// The same for the comments on the page.
+static void PageAhead() {
+    KillTimer(g_pageList, TIMER_AHEAD);
+    if (!g_smooth || !PageOn()) return;
+    RECT rc;
+    GetClientRect(g_pageList, &rc);
+    int top = g_pageScroll - g_pageComments - S(300), bottom = top + rc.bottom + S(700);
+    for (size_t i = 0; i < g_comments.size(); i++) {
+        Comment& c = g_comments[i];
+        if (c.y + c.h < top || c.y > bottom || c.photo.state != PIC_HERE || c.photo.bitmap) continue;
+        int a = c.depth ? (int)SMALL_AVATAR : (int)AVATAR;
+        bool here = Unpacked(&c.photo, a, a, a / 2, ColorOf(SHADE_PAGE));
+        if (!here && !g_unpacked) return;
+        if (!here || !c.photo.grey) continue;
+        c.photo.grey = false;
+        RECT r = { 0, c.y + g_pageComments - g_pageScroll, rc.right, c.y + c.h + g_pageComments - g_pageScroll };
+        DrawAgain(&g_pageGlide, g_pageList, &r);
+    }
+}
+
 static void OnUnpacked(Unpacking* u) {
     g_unpacking = false;
     g_unpacked = u;
     g_spent.unpack += u->took;
     g_spent.unpacked++;
     for (int i = 0; i < 2 && !g_unpacking; i++) {      // the second time for those before the one that was ready
-        if (!g_playerView) UnpackAhead(); else SideAhead();
+        if (!g_playerView) UnpackAhead(); else { SideAhead(); if (!g_unpacking) PageAhead(); }
         if (!g_unpacked) continue;
         DeleteObject(g_unpacked->bitmap);      // its picture has gone in the meantime
         delete g_unpacked;
@@ -1068,6 +1125,7 @@ static void SideBy(int d) {
 
 // The contents, the width or the kind of the panel are new.
 static void SideChanged() {
+    PageChanged();
     if (!g_side || g_sideMode == SIDE_NONE) return;
     Str title = g_sideMode == SIDE_INFO ? L"About this video" :
                 g_sideMode == SIDE_CHAT ? L"Live chat" : ShowsNext() ? L"Up next" : L"Comments";
@@ -1083,12 +1141,12 @@ static void SideChanged() {
 }
 
 // Puts what is needed for writing at the bottom of the panel. Returns how much room it takes.
-static int LayoutWriting(int w, int bottom) {
+static int LayoutWriting(int x, int w, int bottom) {
     int all = High(16) + S(88), top = bottom - all;
-    MoveWindow(g_writeText, T(10), top + S(5), w - T(20), High(16), TRUE);
-    MoveWindow(g_write, T(8), bottom - S(81), w - T(16), S(50), TRUE);
-    MoveWindow(g_send, w - T(100), bottom - S(28), T(92), S(23), TRUE);
-    MoveWindow(g_noReply, w - T(184), bottom - S(28), T(80), S(23), TRUE);
+    MoveWindow(g_writeText, x + T(10), top + S(5), w - T(20), High(16), TRUE);
+    MoveWindow(g_write, x + T(8), bottom - S(81), w - T(16), S(50), TRUE);
+    MoveWindow(g_send, x + w - T(100), bottom - S(28), T(92), S(23), TRUE);
+    MoveWindow(g_noReply, x + w - T(184), bottom - S(28), T(80), S(23), TRUE);
     return all;
 }
 
@@ -1104,15 +1162,18 @@ static void LayoutSide(int x, int y, int w, int h) {
     for (int i = 0; i < 2; i++) ShowWindow(n[i], ShowsNext() ? SW_SHOW : SW_HIDE);
     MoveWindow(g_sideClose, w - T(32), S(5), T(24), S(23), TRUE);
     int top = SIDE_HEAD + (ShowsNext() ? High(16) + S(8) : 0);
-    if (comments) h -= LayoutWriting(w, h);
+    if (comments) h -= LayoutWriting(0, w, h);
     if (chat) h -= LayoutChat(w, h);
     HWND t[] = { g_chatText, g_chatWrite, g_chatSend, g_chatAllButton };
     for (int i = 0; i < 4; i++) ShowWindow(t[i], chat ? SW_SHOW : SW_HIDE);
     if (g_sideMode == SIDE_INFO) top += LayoutInfoButtons(top, w);
     for (int i = 0; i < INFO_BUTTONS; i++) ShowWindow(g_infoTools[i], g_sideMode == SIDE_INFO ? SW_SHOW : SW_HIDE);
-    HWND c[] = { g_writeText, g_write, g_send, g_sort };
-    for (int i = 0; i < 4; i++) ShowWindow(c[i], comments ? SW_SHOW : SW_HIDE);
-    if (!comments) ShowWindow(g_noReply, SW_HIDE);
+    ShowWindow(g_sort, comments ? SW_SHOW : SW_HIDE);
+    if (!PageOn()) {
+        HWND c[] = { g_writeText, g_write, g_send };
+        for (int i = 0; i < 3; i++) ShowWindow(c[i], comments ? SW_SHOW : SW_HIDE);
+        if (!comments) ShowWindow(g_noReply, SW_HIDE);
+    }
     MoveWindow(g_sideList, 0, top, w, h - top, TRUE);
     PlaceChatNote();
 }
@@ -1129,21 +1190,26 @@ static void SetSideMode(int mode) {
     SideChanged();
 }
 
+// The buttons show which panel is open.
+static void MarkPanels() {
+    SendMessageW(g_commentsButton, BM_SETCHECK, g_sideMode == SIDE_COMMENTS || g_sideMode == SIDE_CHAT ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g_nextButton, BM_SETCHECK, g_sideMode == SIDE_NEXT ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g_infoButton, BM_SETCHECK, g_sideMode == SIDE_INFO ? BST_CHECKED : BST_UNCHECKED, 0);
+}
+
 static void OpenSide(int mode) {
     if (g_sideMode == mode) mode = SIDE_NONE;
-    if (!g_animate || !g_playerView) g_panelSlide.on = g_sideLeaving = false;
+    if (!g_animate || !g_playerView || PageOn()) g_panelSlide.on = g_sideLeaving = false;
     else if (!g_sideMode != !mode) { g_sideLeaving = !mode; SlideTo(&g_panelSlide, mode != SIDE_NONE); }
     g_sideMode = mode;
-    SendMessageW(g_commentsButton, BM_SETCHECK, mode == SIDE_COMMENTS || mode == SIDE_CHAT ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(g_nextButton, BM_SETCHECK, mode == SIDE_NEXT ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(g_infoButton, BM_SETCHECK, mode == SIDE_INFO ? BST_CHECKED : BST_UNCHECKED, 0);
+    MarkPanels();
     g_sideScroll = 0;
     g_sideMeasured = 0;
     if (mode == SIDE_NONE) {
         FreeOwnerPhotos();
         DropSidePictures();
         for (size_t i = 0; i < g_next.size(); i++) FreePicture(&g_next[i].thumb);
-        for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
+        if (!PageOn()) for (size_t i = 0; i < g_comments.size(); i++) FreePicture(&g_comments[i].photo);
     }
     if (mode == SIDE_CHAT) StartChat(); else StopChat();
     FillSide();
@@ -1161,9 +1227,19 @@ static void PressSort() {
     SendMessageW(g_sort, BM_SETCHECK, g_newest ? BST_CHECKED : BST_UNCHECKED, 0);
     ClearComments();
     g_sideScroll = 0;
+    if (PageOn()) g_pageScroll = 0;
     g_sideMeasured = 0;
     FillSide();
     SideChanged();
+}
+
+// What is said below the comments, or instead of them.
+static Str CommentsNote() {
+    if (!g_sideError.empty()) return g_sideError + L"  Click here to try again.";
+    if (g_watchHere && g_watch.top.empty() && !g_chatWhy.empty()) return g_chatWhy;
+    if (g_watchHere && g_watch.top.empty()) return L"This video has no comments, or they are turned off.";
+    if (!g_commentsHere || g_commentsAsked) return L"Loading...";
+    return g_comments.empty() ? Str(L"No comments yet.") : Str();
 }
 
 // What is said below the last entry, or instead of the entries.
@@ -1176,10 +1252,7 @@ static Str SideNote() {
         return g_watch.description.empty() ? Str(L"This video has no description.") : Str();
     }
     if (g_sideMode == SIDE_CHAT) return ChatPanelNote();
-    if (g_watchHere && g_watch.top.empty() && !g_chatWhy.empty()) return g_chatWhy;
-    if (g_watchHere && g_watch.top.empty()) return L"This video has no comments, or they are turned off.";
-    if (!g_commentsHere || g_commentsAsked) return L"Loading...";
-    return g_comments.empty() ? Str(L"No comments yet.") : Str();
+    return CommentsNote();
 }
 
 // Where a video from the queue has its Remove, counted from the top of its row.
@@ -1224,7 +1297,7 @@ static void DrawComment(HDC dc, HDC mem, Comment& c, int y, int w) {
     COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY), link = ColorOf(SHADE_LINK);
     if (!c.id.empty()) {
         int a = p.photo.right - p.photo.left;
-        DrawPicture(dc, mem, &c.photo, p.photo.left, p.photo.top, a, a, a / 2, ColorOf(SHADE_PAGE), g_sideGlide.on);
+        DrawPicture(dc, mem, &c.photo, p.photo.left, p.photo.top, a, a, a / 2, ColorOf(SHADE_PAGE), g_sideGlide.on || g_pageGlide.on);
         if (!c.badge.empty()) {
             RECT b = p.name;
             OffsetRect(&b, 0, -g_lineH);
@@ -1266,7 +1339,7 @@ static void DrawSide(HDC dc, HDC mem, const RECT& c) {
             int y = S(8) + i * SimilarRow() - g_sideScroll;
             if (y < c.bottom && y + SimilarRow() > c.top) DrawSimilar(dc, mem, i, y, width);
         }
-    } else if (g_sideMode == SIDE_INFO) DrawInfo(dc, mem, width, c);
+    } else if (g_sideMode == SIDE_INFO) DrawInfo(dc, mem, width, c, -g_sideScroll);
     else if (g_sideMode == SIDE_CHAT) for (size_t i = 0; i < g_chat.size(); i++) {
         int y = g_chat[i].y - g_sideScroll;
         if (y < c.bottom && y + g_chat[i].h > c.top) DrawChatLine(dc, mem, g_chat[i], y, width);
@@ -1284,6 +1357,50 @@ static void DrawSide(HDC dc, HDC mem, const RECT& c) {
 static void PaintSide() {
     if (g_sideMode == SIDE_NONE) ValidateRect(g_sideList, NULL);      // it is sliding out, with what was in it
     else PaintList(g_sideList, &g_sideGlide, BrushOf(SHADE_PAGE), DrawSide);
+}
+
+// Finds what is at a point of the comments, counted from the first one. See SideAt.
+static bool CommentsAt(HWND window, int x, int y, int w, bool press) {
+    for (size_t i = 0; i < g_comments.size(); i++) {
+        Comment& c = g_comments[i];
+        if (y < c.y || y >= c.y + c.h) continue;
+        HDC dc = GetDC(window);
+        int state = SaveDC(dc);
+        CommentParts p = PartsOf(dc, c, w);
+        SIZE nameWidth;
+        SelectObject(dc, g_bold);
+        GetTextExtentPoint32W(dc, c.name.c_str(), (int)c.name.size(), &nameWidth);
+        RestoreDC(dc, state);
+        ReleaseDC(window, dc);
+        POINT at = { x, y - c.y };
+        // The name is all that YouTube says about who wrote it.
+        RECT name = p.name;
+        if (name.left + nameWidth.cx < name.right) name.right = name.left + nameWidth.cx;
+        if (c.name.size() > 1 && c.name[0] == L'@' && (PtInRect(&p.photo, at) || PtInRect(&name, at))) {
+            if (press) OpenChannelByHandle(c.name);
+            return true;
+        }
+        if (PtInRect(&p.more, at)) {
+            if (press) { c.whole = true; g_sideMeasured = 0; SideChanged(); }
+            return true;
+        }
+        if (PtInRect(&p.like, at)) { if (press) PressCommentLike(i); return true; }
+        if (PtInRect(&p.reply, at)) { if (press) ReplyTo(i); return true; }
+        if (PtInRect(&p.replies, at)) {
+            if (press && c.open) CloseReplies(i);
+            else if (press) { if (c.waiting) WantReplies(i); else AskReplies(i); CommentsAgain(); }
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+#include "page.h"
+
+static void CommentsAgain() {
+    DrawAgain(&g_sideGlide, g_sideList, NULL);
+    if (PageOn()) DrawAgain(&g_pageGlide, g_pageList, NULL);
 }
 
 // Finds what is at a point, and does what a click there does if press is set. False if nothing is there.
@@ -1315,39 +1432,7 @@ static bool SideAt(int x, int y, bool press) {
         if (press) { if (remove) Unqueue(id); else PlayFromPanel(id); }
         return true;
     }
-    for (size_t i = 0; i < g_comments.size(); i++) {
-        Comment& c = g_comments[i];
-        if (y < c.y || y >= c.y + c.h) continue;
-        HDC dc = GetDC(g_sideList);
-        int state = SaveDC(dc);
-        CommentParts p = PartsOf(dc, c, SideWidth());
-        SIZE nameWidth;
-        SelectObject(dc, g_bold);
-        GetTextExtentPoint32W(dc, c.name.c_str(), (int)c.name.size(), &nameWidth);
-        RestoreDC(dc, state);
-        ReleaseDC(g_sideList, dc);
-        POINT at = { x, y - c.y };
-        // The name is all that YouTube says about who wrote it.
-        RECT name = p.name;
-        if (name.left + nameWidth.cx < name.right) name.right = name.left + nameWidth.cx;
-        if (c.name.size() > 1 && c.name[0] == L'@' && (PtInRect(&p.photo, at) || PtInRect(&name, at))) {
-            if (press) OpenChannelByHandle(c.name);
-            return true;
-        }
-        if (PtInRect(&p.more, at)) {
-            if (press) { c.whole = true; g_sideMeasured = 0; SideChanged(); }
-            return true;
-        }
-        if (PtInRect(&p.like, at)) { if (press) PressCommentLike(i); return true; }
-        if (PtInRect(&p.reply, at)) { if (press) ReplyTo(i); return true; }
-        if (PtInRect(&p.replies, at)) {
-            if (press && c.open) CloseReplies(i);
-            else if (press) { if (c.waiting) WantReplies(i); else AskReplies(i); DrawAgain(&g_sideGlide, g_sideList, NULL); }
-            return true;
-        }
-        return false;
-    }
-    return false;
+    return CommentsAt(g_sideList, x, y, SideWidth(), press);
 }
 
 static LRESULT CALLBACK SideListProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -1406,6 +1491,7 @@ static LRESULT CALLBACK SideProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_TIMER && wp == TIMER_COPIED) {
         KillTimer(h, TIMER_COPIED);
         SetWindowTextW(g_infoTools[1], L"Copy link");
+        PageChanged();
         return 0;
     }
     if (LRESULT brush = ControlColor(m, wp, SHADE_PAGE)) return brush;
@@ -1416,16 +1502,27 @@ static LRESULT CALLBACK SideProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
+// Whether the video page has Up next beside it is remembered.
+static void KeepNext() {
+    if (!PageOn() || (g_sideMode != SIDE_NONE) == g_pageNext) return;
+    g_pageNext = g_sideMode != SIDE_NONE;
+    WritePrivateProfileStringW(L"Window", L"UpNext", g_pageNext ? L"1" : L"0", g_ini.c_str());
+}
+
+static void SetBigVideo(bool on);      // see main.cpp
+
 static bool SideCommand(int id) {
     switch (id) {
     case IDC_LIKE: PressRating(RATE_LIKE); break;
     case IDC_DISLIKE: PressRating(RATE_DISLIKE); break;
-    case IDC_COMMENTS: OpenSide(g_chatMark.empty() ? SIDE_COMMENTS : SIDE_CHAT); return true;
+    case IDC_COMMENTS: OpenSide(g_chatMark.empty() ? SIDE_COMMENTS : SIDE_CHAT); KeepNext(); return true;
     case IDC_ABOUT: OpenSide(SIDE_INFO); return true;
-    case IDC_NEXT: OpenSide(SIDE_NEXT); return true;
+    case IDC_NEXT: OpenSide(SIDE_NEXT); KeepNext(); return true;
     case IDC_PLAY_NEXT: PressNext(); break;
     case IDC_PLAY_ON: PressPlayOn(); break;
-    case IDC_SIDECLOSE: OpenSide(SIDE_NONE); return true;
+    case IDC_SIDECLOSE: OpenSide(SIDE_NONE); KeepNext(); return true;
+    case IDC_PREVIOUS: PressPrevious(); break;
+    case IDC_LARGE: SetBigVideo(!g_bigVideo); break;
     case IDC_SORT: PressSort(); break;
     case IDC_SEND: SendComment(); return true;
     case IDC_NOREPLY: CancelReply(); return true;
@@ -1446,13 +1543,24 @@ static bool OverSide(POINT p) {
     return at != g_write && (at == g_side || IsChild(g_side, at));
 }
 
+// The page, and what stands around the video on it.
+static bool OverPage(POINT p) {
+    HWND at = WindowFromPoint(p);
+    return at == g_pageList || at == g_watchHead || at == g_headSubscribe;
+}
+
 // The wheel scrolls the panel when the pointer is on it. The drivers of old touchpads do not turn a wheel but send
 // the messages of one, or of a scroll bar, to the window that has the keyboard, and do not always say where the
 // pointer is. So the message loop calls this for the wheel, and the video and the window for whatever reaches them.
 static bool SideScrolls(UINT m, WPARAM wp, LPARAM lp) {
-    if (!g_playerView || g_sideMode == SIDE_NONE) return false;
+    if (!g_playerView || (g_sideMode == SIDE_NONE && !PageOn())) return false;
     POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }, now;
     if (m == WM_VSCROLL && lp) return false;           // from a control, not from a driver
+    if (PageOn() && ((m == WM_MOUSEWHEEL && OverPage(p)) || (GetCursorPos(&now) && OverPage(now)))) {
+        SendMessageW(g_pageList, m, wp, lp);
+        return true;
+    }
+    if (g_sideMode == SIDE_NONE) return false;
     if (!(m == WM_MOUSEWHEEL && OverSide(p)) && !(GetCursorPos(&now) && OverSide(now))) return false;
     SendMessageW(g_sideList, m, wp, lp);
     return true;
@@ -1508,4 +1616,5 @@ static void CreateSide() {
     g_chatNew = SideChild(L"BUTTON", L"Newest messages", WS_TABSTOP, IDC_CHAT_NEW);
     g_chatAllButton = SideChild(L"BUTTON", L"All messages", push, IDC_CHAT_ALL);
     g_sideList = SideChild(L"TxpSideList", L"", WS_VISIBLE | WS_VSCROLL, 0);
+    CreatePage();
 }

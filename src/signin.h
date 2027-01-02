@@ -89,6 +89,7 @@ static void ShowAccount() {
     InvalidateRect(g_account, NULL, FALSE);
     ShowSubscribe();
     ShowPages();
+    Layout();
 }
 
 static void UseChannel(const Channel& c) {
@@ -149,6 +150,7 @@ static void SignOut() {
 
 static void PressSignIn() {
     if (g_signing) { CancelSignIn(); return; }
+    LeaveVideo();
     if (!AccountSignedIn()) { StartSignIn(); return; }
     if (MessageBoxW(g_main, L"Sign out of YouTube on this PC?", L"TubeXPerience",
                     MB_YESNO | MB_ICONQUESTION) != IDYES) return;
@@ -454,8 +456,10 @@ static void PaintAccount() {
     RECT rc;
     GetClientRect(g_account, &rc);
     int state = SaveDC(dc), x = PHOTO + S(8), w = rc.right - x, line = g_lineH ? g_lineH : S(14);
-    COLORREF back = ColorOf(SHADE_FACE);
-    FillRect(dc, &rc, BrushOf(SHADE_FACE));
+    COLORREF a = Look().tool[0], b = Look().tool[1];
+    COLORREF back = RGB((GetRValue(a) + GetRValue(b)) / 2, (GetGValue(a) + GetGValue(b)) / 2, (GetBValue(a) + GetBValue(b)) / 2);
+    PaintBehind(dc, g_account, rc.right, rc.bottom);
+    w -= S(16);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, ColorOf(SHADE_LABEL));
     if (AccountSignedIn()) {
@@ -466,12 +470,15 @@ static void PaintAccount() {
         Text(dc, name.empty() ? L"YouTube account" : name, x, top, w, line, DT_SINGLELINE);
         SelectObject(dc, g_font);
         SetTextColor(dc, ColorOf(SHADE_SIGNED));
-        Text(dc, g_channels.size() > 1 ? L"Signed in, switch..." : L"Signed in", x, top + line, w, line, DT_SINGLELINE);
-    } else {
-        Picture none = NewPicture("");
-        DrawPicture(dc, mem, &none, 0, S(2), PHOTO, PHOTO, PHOTO / 2, back);
-        SelectObject(dc, g_font);
-        Text(dc, L"Not signed in", x, 0, w, rc.bottom, DT_SINGLELINE | DT_VCENTER);
+        Text(dc, L"Signed in", x, top + line, w, line, DT_SINGLELINE);
+        if (w > 0) {                   // the arrow that says that there is a menu
+            int mx = rc.right - S(8), my = rc.bottom / 2;
+            POINT p[] = { { mx - S(4), my - S(2) }, { mx + S(4), my - S(2) }, { mx, my + S(2) } };
+            SelectObject(dc, GetStockObject(DC_BRUSH));
+            SelectObject(dc, GetStockObject(NULL_PEN));
+            SetDCBrushColor(dc, ColorOf(SHADE_LABEL));
+            Polygon(dc, p, 3);
+        }
     }
     RestoreDC(dc, state);
     DeleteDC(mem);
@@ -480,7 +487,7 @@ static void PaintAccount() {
 
 static void PickChannel() {
     if (!AccountSignedIn()) return;
-    enum { WEBSITE = 9999 };
+    enum { WEBSITE = 9999, LEAVE };
     HMENU menu = CreatePopupMenu();
     for (size_t i = 0; g_channels.size() > 1 && i < g_channels.size(); i++) {
         Str name = Plain(FromUtf8(g_channels[i].name)), safe;
@@ -489,11 +496,14 @@ static void PickChannel() {
     }
     if (g_channels.size() > 1) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING | (WebsiteSignedIn() ? MF_CHECKED : 0), WEBSITE, L"Website sign-in...");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING, LEAVE, L"Sign out");
     RECT rc;
     GetWindowRect(g_account, &rc);
     size_t i = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, rc.left, rc.bottom, 0, g_main, NULL);
     DestroyMenu(menu);
     if (i == WEBSITE) { OpenCookies(); return; }
+    if (i == LEAVE) { PressSignIn(); return; }
     // The list can have changed while the menu was open.
     if (!i || i > g_channels.size() || g_channels[i - 1].page == AccountChannel().page) return;
     Channel c = g_channels[i - 1];
@@ -504,6 +514,7 @@ static void PickChannel() {
     DropEdits(L"you changed the channel");
     g_sideStale = true;
     UseChannel(c);
+    LeaveVideo();
     OpenPage(g_page < 0 || g_channelOpen ? (int)PAGE_RECOMMENDED : g_page);
 }
 

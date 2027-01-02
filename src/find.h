@@ -37,7 +37,7 @@ struct OpenedChannel {
     Picture photo = NewPicture(""), banner = NewPicture("");
 };
 static OpenedChannel g_ch;
-static HWND g_find, g_head, g_headBack, g_subscribe, g_tabs[TAB_COUNT];
+static HWND g_find, g_head, g_subscribe, g_tabs[TAB_COUNT];
 static int g_channelTries, g_frontTries, g_aboutTries, g_tabTries;
 static int g_channelSerial;                // grows with every channel, so late answers are ignored
 struct HeadSpot { RECT at; Str address; }; // a link above the videos. Without an address it opens About
@@ -110,7 +110,8 @@ static void CloseChannel() {
 static void FindChannels() {
     Str q = WindowText(g_query);
     size_t a = q.find_first_not_of(L" \t"), b = q.find_last_not_of(L" \t");
-    if (a == Str::npos) { SetFocus(g_query); return; }
+    if (a == Str::npos) { SetFocus(g_query); Status(L"Type the name of a channel first."); return; }
+    LeaveVideo();
     NavSound();
     CancelSignIn();
     g_notice.clear();
@@ -847,16 +848,16 @@ static void OnSubscribed(Fetch* f) {
 // ---------------------------------------------------------------- what it looks like
 
 static void DrawChannel(HDC dc, HDC mem, Video& v, const RECT& r) {
-    int y = r.top + (THUMB_H - CHANNEL_PHOTO) / 2 + S(10);
-    DrawPicture(dc, mem, &v.thumb, r.left + (THUMB_W - CHANNEL_PHOTO) / 2, y, CHANNEL_PHOTO, CHANNEL_PHOTO, CHANNEL_PHOTO / 2);
+    int y = r.top + (g_thumbH - CHANNEL_PHOTO) / 2 + S(10);
+    DrawPicture(dc, mem, &v.thumb, r.left + (g_thumbW - CHANNEL_PHOTO) / 2, y, CHANNEL_PHOTO, CHANNEL_PHOTO, CHANNEL_PHOTO / 2);
     y += CHANNEL_PHOTO + S(10);
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, g_bold);
     SetTextColor(dc, ColorOf(SHADE_TEXT));
-    Text(dc, v.title, r.left, y, THUMB_W, g_lineH, DT_SINGLELINE | DT_CENTER);
+    Text(dc, v.title, r.left, y, g_thumbW, g_lineH, DT_SINGLELINE | DT_CENTER);
     SelectObject(dc, g_font);
     SetTextColor(dc, ColorOf(SHADE_GREY));
-    Text(dc, v.channel, r.left, y + g_lineH, THUMB_W, g_lineH, DT_SINGLELINE | DT_CENTER);
+    Text(dc, v.channel, r.left, y + g_lineH, g_thumbW, g_lineH, DT_SINGLELINE | DT_CENTER);
 }
 
 static void PaintHead() {
@@ -865,13 +866,13 @@ static void PaintHead() {
     RECT rc;
     GetClientRect(g_head, &rc);
     int state = SaveDC(dc), x = g_ch.own ? 0 : HEAD_PHOTO + S(10), w = rc.right - x, line = g_lineH ? g_lineH : S(14);
-    COLORREF back = ColorOf(SHADE_FACE);
-    FillRect(dc, &rc, BrushOf(SHADE_FACE));
+    COLORREF back = ColorOf(SHADE_PAGE);
+    FillRect(dc, &rc, BrushOf(SHADE_PAGE));
     SetBkMode(dc, TRANSPARENT);
     if (!g_ch.own) DrawPicture(dc, mem, &g_ch.photo, 0, (rc.bottom - HEAD_PHOTO) / 2, HEAD_PHOTO, HEAD_PHOTO, HEAD_PHOTO / 2, back);
     int top = (rc.bottom - 2 * line) / 2;
     SelectObject(dc, g_bold);
-    SetTextColor(dc, ColorOf(SHADE_LABEL));
+    SetTextColor(dc, ColorOf(SHADE_TEXT));
     Text(dc, g_ch.name, x, top, w, line, DT_SINGLELINE);
     SelectObject(dc, g_font);
     Str s = Plain(FromUtf8(g_ch.page.info));
@@ -889,13 +890,12 @@ static LRESULT CALLBACK HeadProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 }
 
 // Returns how much of the height it takes, starting at y.
-static int LayoutChannel(int y, int w) {
+static int LayoutChannel(int left, int y, int w) {
     bool show = g_channelOpen && !g_playerView && !g_signing;
     if (show) {
-        MoveWindow(g_headBack, T(8), y + S(10), T(84), S(24), TRUE);
-        MoveWindow(g_subscribe, w - T(8) - T(114), y + S(10), T(114), S(24), TRUE);
-        MoveWindow(g_head, T(102), y, w - T(102) - T(8) - T(114) - T(10), CHANNEL_HEAD - S(2), TRUE);
-        int wide[TAB_COUNT], all = 0, count = 0, x = T(8);
+        MoveWindow(g_subscribe, left + w - T(8) - T(114), y + S(10), T(114), S(24), TRUE);
+        MoveWindow(g_head, left + T(10), y, w - T(10) - T(8) - T(114) - T(10), CHANNEL_HEAD - S(2), TRUE);
+        int wide[TAB_COUNT], all = 0, count = 0, x = left + T(8);
         HDC dc = GetDC(g_main);
         HGDIOBJ old = SelectObject(dc, g_font);
         for (int t = 0; t < TAB_COUNT; t++) {
@@ -916,7 +916,6 @@ static int LayoutChannel(int y, int w) {
         }
     }
     for (int t = 0; t < TAB_COUNT; t++) ShowWindow(g_tabs[t], show && g_ch.tabs[t].here ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_headBack, show ? SW_SHOW : SW_HIDE);
     ShowWindow(g_head, show ? SW_SHOW : SW_HIDE);
     ShowWindow(g_subscribe, show && !g_ch.own ? SW_SHOW : SW_HIDE);
     return !show ? 0 : g_ch.own ? CHANNEL_HEAD : CHANNEL_HEAD + TAB_ROW;
@@ -931,7 +930,6 @@ static void CreateFind() {
     wc.lpszClassName = L"TxpHead";
     RegisterClassW(&wc);
     g_find = Child(L"BUTTON", L"Channels", WS_TABSTOP, IDC_FIND);
-    g_headBack = Child(L"BUTTON", L"Back", WS_TABSTOP, IDC_HEADBACK);
     g_head = Child(L"TxpHead", L"", 0, 0);
     g_subscribe = Child(L"BUTTON", L"Subscribe", WS_TABSTOP, IDC_SUBSCRIBE);
     for (int t = 0; t < TAB_COUNT; t++)
@@ -946,7 +944,6 @@ static bool FindCommand(int id) {
     }
     switch (id) {
     case IDC_FIND: FindChannels(); return true;
-    case IDC_HEADBACK: GoBack(); return true;
     case IDC_SUBSCRIBE: PressSubscribe(); return true;
     }
     return false;
@@ -957,7 +954,6 @@ static bool FindKey(WPARAM key, HWND focus) {
     if (g_channelOpen && !g_signing && (key == VK_ESCAPE || (key == VK_BACK && focus == g_list))) { GoBack(); return true; }
     if (key != VK_RETURN) return false;
     if (focus == g_find) return FindCommand(IDC_FIND);
-    if (focus == g_headBack) return FindCommand(IDC_HEADBACK);
     if (focus == g_subscribe) return FindCommand(IDC_SUBSCRIBE);
     for (int t = 0; t < TAB_COUNT; t++) if (focus == g_tabs[t]) return FindCommand(IDC_TAB + t);
     return false;

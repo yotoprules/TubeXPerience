@@ -34,8 +34,8 @@ static int BandAt(int y) {
 static int BandColumn(int c, int w) {  // its left edge, in the middle between two videos
     if (c <= 0) return 0;
     if (c >= g_columns) return w;
-    int gap = (w - g_columns * THUMB_W) / (g_columns + 1);
-    return gap + c * (THUMB_W + gap) - gap / 2;
+    int gap = (w - g_columns * g_thumbW) / (g_columns + 1);
+    return gap + c * (g_thumbW + gap) - gap / 2;
 }
 
 static void CheckBands(int w) {

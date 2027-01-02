@@ -1,7 +1,7 @@
-// The pages of someone who is signed in, and the row of buttons that opens them.
+// The pages of someone who is signed in. The task pane, see pane.h, has a line for each of them.
 // Part of the window, included once, by main.cpp, before signin.h.
 //
-// To add a page: a number in enum PageId and a line in PAGES, in the same order. Its button gets the
+// To add a page: a number in enum PageId and a line in PAGES, in the same order. Its line gets the
 // icon that BUTTON_ICONS in icons.h has for that text.
 
 // Takes the videos out of an answer and adds them to g_videos. start: false for a further part of the list.
@@ -18,7 +18,7 @@ static void PageEnded(size_t before);   // nothing further comes. before: how ma
 
 enum PageId { PAGE_NONE = -1, PAGE_RECOMMENDED, PAGE_SUBSCRIPTIONS, PAGE_LATER, PAGE_PLAYLISTS, PAGE_HISTORY, PAGE_COUNT };
 struct Page {
-    const wchar_t* button;
+    const wchar_t* button;             // what its line says
     const char* browse;                // YouTube's name for it
     const char* mask;                  // what we want of the first answer, see account.h
     const char* more;                  // and of the further ones
@@ -38,51 +38,19 @@ static const Page PAGES[PAGE_COUNT] = {
       L"Your watch history is empty. YouTube may have it paused for your account.", ReadHistory },
 };
 
-static const Px PAGE_ROW = { 28 };
+static const Px PAGE_ROW = { 30 };      // the filters, and the row for a channel
 enum { IDC_PAGE = 220 };    // IDC_PAGE: and the numbers after it
 static int g_page = PAGE_NONE;             // the one in the grid, PAGE_NONE for search results and without a sign-in
-static HWND g_pages[PAGE_COUNT];
-static bool g_pagesShown;
-static int g_pagesRight;                    // where the row ends
-
-static int PagesRight() { return g_pagesRight; }
-
 // A channel can lie over a page, and its list is read like the start page.
 static const Page* OwnPage();               // the playlist that was opened from a page, or NULL. See lists.h
 static const Page& PageNow() { return OwnPage() ? *OwnPage() : PAGES[g_channelOpen || g_page < 0 ? 0 : g_page]; }
 
 static const wchar_t* PageBusy() { return PageNow().busy; }
 
-static void CreatePages() {
-    for (int i = 0; i < PAGE_COUNT; i++)
-        g_pages[i] = Child(L"BUTTON", PAGES[i].button, BS_CHECKBOX | BS_PUSHLIKE | WS_TABSTOP, IDC_PAGE + i);
-}
-
-static bool PagesWanted() { return AccountSignedIn() && !g_channelOpen && !g_playerView && !g_signing; }
-
-// Returns how much of the height it takes, starting at y.
-static int LayoutPages(int y) {
-    g_pagesShown = PagesWanted();
-    HDC dc = GetDC(g_main);
-    HGDIOBJ old = SelectObject(dc, g_font);
-    for (int i = 0, x = S(8); i < PAGE_COUNT; i++) {
-        SIZE s;
-        GetTextExtentPoint32W(dc, PAGES[i].button, lstrlenW(PAGES[i].button), &s);
-        MoveWindow(g_pages[i], x, y, s.cx + S(42), S(24), TRUE);     // with room for the icon
-        x += s.cx + S(46);
-        g_pagesRight = x;
-        ShowWindow(g_pages[i], g_pagesShown ? SW_SHOW : SW_HIDE);
-    }
-    SelectObject(dc, old);
-    ReleaseDC(g_main, dc);
-    return g_pagesShown ? PAGE_ROW : 0;
-}
+static void PaneCheck();                // see pane.h
 
 // Call it when g_page has changed, or the account.
-static void ShowPages() {
-    for (int i = 0; i < PAGE_COUNT; i++) SendMessageW(g_pages[i], BM_SETCHECK, i == g_page ? BST_CHECKED : BST_UNCHECKED, 0);
-    if (PagesWanted() != g_pagesShown) Layout();
-}
+static void ShowPages() { PaneCheck(); }
 
 static void SetPage(int page) { g_page = page; ShowPages(); }
 
@@ -97,17 +65,15 @@ static void OpenPage(int page) {
     WhenTokenReady(WAIT_HOME);
 }
 
+static void LeaveVideo();              // see main.cpp
+
 static bool PageCommand(int id) {
     if (id < IDC_PAGE || id >= IDC_PAGE + PAGE_COUNT) return false;
+    LeaveVideo();
     NavSound();
     OpenPage(id - IDC_PAGE);
     SetFocus(g_list);
     return true;
-}
-
-static bool PageKey(HWND focus) {
-    for (int i = 0; i < PAGE_COUNT; i++) if (focus == g_pages[i]) return PageCommand(IDC_PAGE + i);
-    return false;
 }
 
 // Nothing came. The account's own start page has a public one to fall back on, the others say why.

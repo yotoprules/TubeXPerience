@@ -25,19 +25,6 @@ static void ShowBar(bool on) {
 // Left edge of the panel, if it has all its room from x on.
 static int PanelAt(int x, int w) { return g_panelSlide.on ? x + w - (int)(w * g_panelSlide.now + 0.5) : x; }
 
-// The place that the panel is about to take or has just left.
-static bool ErasePanelGap(HDC dc) {
-    if (!g_playerView || !g_panelSlide.on) return false;
-    RECT rc, v;
-    GetClientRect(g_main, &rc);
-    FillRect(dc, &rc, BrushOf(SHADE_FACE));
-    GetClientRect(g_video, &v);
-    rc.left = v.right;
-    rc.bottom = v.bottom;
-    FillRect(dc, &rc, (HBRUSH)GetStockObject(BLACK_BRUSH));
-    return true;
-}
-
 static void StopSlides() { g_barSlide.on = g_panelSlide.on = g_sideLeaving = false; }
 
 // Says in the log how well scrolling goes on this PC, now and then, for the videos and for the side panel.
@@ -52,7 +39,7 @@ static void LogSteps(bool side, LONGLONG start) {
         was = side;
     }
     int gap = l.last ? (int)(start - l.last) : 0;
-    l.last = g_glide.on || g_sideGlide.on ? start : 0;
+    l.last = g_glide.on || g_sideGlide.on || g_pageGlide.on ? start : 0;
     l.steps++;
     l.all += took;
     if (took > l.longest) l.longest = took;
@@ -72,13 +59,14 @@ static void LogSteps(bool side, LONGLONG start) {
 
 static void OnFrame() {
     LONGLONG start = Micros();
-    bool videos = g_glide.on, side = g_sideGlide.on;
+    bool videos = g_glide.on, side = g_sideGlide.on || g_pageGlide.on;
     // XP lets a thread run for up to a tenth of a second before one of the same rank gets its turn, and those
     // that fetch the pictures have a lot to decrypt. Not next to a video, where the player needs its turn too.
     static bool first;
     if (videos && !first) first = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     GlideStep(&g_glide);
     GlideStep(&g_sideGlide);
+    GlideStep(&g_pageGlide);
     if (videos || side) LogSteps(!videos, start);
     if (videos && UseBands()) AfterStep();
     if (first && !g_glide.on) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL); first = false; }
@@ -105,7 +93,7 @@ static void OnFrame() {
     }
     bool fading = g_fading != 0;
     if (fading) FadeStep();
-    if (!g_glide.on && !g_sideGlide.on && !g_barSlide.on && !g_panelSlide.on && !g_fading) ResetEvent(g_frames);
+    if (!g_glide.on && !g_sideGlide.on && !g_pageGlide.on && !g_barSlide.on && !g_panelSlide.on && !g_fading) ResetEvent(g_frames);
     LONGLONG end = Micros();
     bool busy = g_started && !g_paused && !g_mpv;
     InterlockedExchange(&g_frameAfter, (LONG)(end + (!OneProcessor() ? 0 : fading ? (end - start) / 3 : busy ? end - start : (end - start) / 2)));

@@ -9,6 +9,8 @@
 // A new window needs three things: DressButtons(window) once its controls are there, ControlColor() for the
 // messages that ask for colors, and SetBar() and BarTrack() if it draws itself and has a scroll bar.
 
+#include "skin.h"
+
 enum Shade {
     SHADE_PAGE,                        // behind videos, comments and the other lists
     SHADE_FACE,                        // behind the buttons
@@ -24,25 +26,25 @@ enum Shade {
     SHADE_COUNT };
 
 static const struct { int system; COLORREF light, dark; } SHADES[SHADE_COUNT] = {
-    { -1, RGB(255, 255, 255), RGB(24, 24, 24) },
+    { -1, RGB(255, 255, 255), RGB(22, 22, 22) },
     { COLOR_BTNFACE, 0, RGB(32, 32, 32) },
     { -1, RGB(15, 15, 15), RGB(241, 241, 241) },
     { -1, RGB(96, 96, 96), RGB(170, 170, 170) },
-    { -1, RGB(6, 95, 212), RGB(92, 172, 255) },
+    { -1, RGB(6, 95, 212), RGB(255, 158, 70) },
     { COLOR_BTNTEXT, 0, RGB(241, 241, 241) },
     { COLOR_GRAYTEXT, 0, RGB(128, 128, 128) },
     { -1, RGB(0, 112, 0), RGB(108, 200, 108) },
     { -1, RGB(229, 229, 229), RGB(60, 60, 60) },
     { -1, RGB(190, 190, 190), RGB(110, 110, 110) },
-    { -1, RGB(204, 0, 0), RGB(255, 40, 40) },
+    { -1, RGB(204, 0, 0), RGB(240, 110, 20) },
     { -1, RGB(150, 150, 150), RGB(150, 150, 150) },
     { COLOR_WINDOW, 0, RGB(45, 45, 45) },
     { COLOR_BTNSHADOW, 0, RGB(92, 92, 92) },
     { COLOR_BTNFACE, 0, RGB(55, 55, 55) },
     { COLOR_BTNFACE, 0, RGB(72, 72, 72) },
-    { COLOR_HIGHLIGHT, 0, RGB(38, 84, 130) },
+    { COLOR_HIGHLIGHT, 0, RGB(150, 74, 18) },
     { COLOR_BTNSHADOW, 0, RGB(104, 104, 104) },
-    { COLOR_HIGHLIGHT, 0, RGB(92, 172, 255) },
+    { COLOR_HIGHLIGHT, 0, RGB(255, 158, 70) },
 };
 
 static bool g_dark, g_themeDue;        // due: Windows or the user may have changed it
@@ -93,9 +95,8 @@ static bool DarkParts() { return g_allowWindow && g_setAppMode; }
 // Whether the scroll bars are drawn here.
 static bool OwnBars() { return g_dark && !DarkParts(); }
 
-static bool WantDark() {
-    Str t = Ini(L"Window", L"Theme", L"auto");
-    if (t == L"dark" || t == L"light") return t == L"dark";
+// Whether Windows 10 or 11 is set to dark for apps.
+static bool WindowsDark() {
     HIGHCONTRASTW hc;
     hc.cbSize = sizeof hc;
     if (!g_build || (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON))) return false;
@@ -107,11 +108,21 @@ static bool WantDark() {
     return !e && type == REG_DWORD && !light;
 }
 
+// Before 0.22 there were only "light" and "dark", which are still understood.
+static int WantSkin() {
+    Str t = Ini(L"Window", L"Theme", L"auto");
+    for (int i = 0; i < SKIN_COUNT; i++) if (t == SKINS[i].name) return i;
+    if (t == L"dark") return SKIN_ZUNE;
+    if (t == L"light") return SKIN_BLUE;
+    return WindowsDark() ? (int)SKIN_ZUNE : WindowsSkin();
+}
+
 // Decides which one it is. ApplyTheme, in main.cpp, then changes what is there already.
 static void PickTheme() {
     static bool looked;
     if (!looked) { looked = true; FindDarkParts(); }
-    g_dark = WantDark();
+    g_skin = WantSkin();
+    g_dark = g_skin == SKIN_ZUNE;
     if (!DarkParts()) return;
     g_setAppMode(g_build < 18362 ? (int)g_dark : g_dark ? 2 : 3);      // 2: always dark, 3: always light
     if (g_rereadColors) g_rereadColors();

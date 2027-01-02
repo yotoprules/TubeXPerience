@@ -67,8 +67,7 @@ static int BufferX(const SeekPlace& p) {
 
 // The part of the line from one chapter to the next.
 static void DrawSeekPart(HDC dc, RECT r, int red, int grey) {
-    FillRect(dc, &r, BrushOf(SHADE_FIELD));
-    FrameRect(dc, &r, BrushOf(SHADE_LINE));
+    Plain(dc, r, Look().groove);
     RECT part = r;
     part.right = grey < r.right ? grey : r.right;
     if (part.right > part.left) FillRect(dc, &part, BrushOf(SHADE_BUFFERED));
@@ -77,19 +76,10 @@ static void DrawSeekPart(HDC dc, RECT r, int red, int grey) {
 }
 
 static void DrawThumb(HWND h, HDC dc, const RECT& t) {
-    bool off = !IsWindowEnabled(h);
-    if (g_dark) {
-        SelectObject(dc, GetStockObject(DC_BRUSH));
-        SelectObject(dc, GetStockObject(NULL_PEN));
-        SetDCBrushColor(dc, ColorOf(off ? SHADE_THUMB : SHADE_TEXT));
-        RoundRect(dc, t.left, t.top, t.right + 1, t.bottom + 1, S(4), S(4));
-        return;
-    }
-    RECT r = t;
-    if (HTHEME theme = OpenThemeData(h, L"TrackBar")) {
-        DrawThemeBackground(theme, dc, TKP_THUMB, off ? TUS_DISABLED : g_dragging ? TUS_PRESSED : g_seekHot ? TUS_HOT : TUS_NORMAL, &r, NULL);
-        CloseThemeData(theme);
-    } else DrawFrameControl(dc, &r, DFC_BUTTON, DFCS_BUTTONPUSH | (off ? DFCS_INACTIVE : 0));
+    bool off = !IsWindowEnabled(h), hot = h == g_seek && g_seekHot;
+    int x = (t.left + t.right) / 2, y = (t.top + t.bottom) / 2;
+    RECT r = { x - S(4), y - S(8), x + S(5), y + S(8) };
+    RoundGrade(dc, r, S(4), off ? Look().groove : RGB(255, 255, 255), off ? Look().groove : hot ? Look().buttonHot : RGB(206, 206, 206), Look().groove);
 }
 
 static void PaintSeek(HWND h) {
@@ -100,7 +90,7 @@ static void PaintSeek(HWND h) {
     HBITMAP bmp = CreateCompatibleBitmap(to, rc.right, rc.bottom);
     int state = SaveDC(dc);
     SelectObject(dc, bmp);
-    FillRect(dc, &rc, BrushOf(SHADE_FACE));
+    PaintBehind(dc, h, rc.right, rc.bottom);
     SeekPlace p = FindSeek(h);
     int red = g_live ? 0 : (p.thumb.left + p.thumb.right) / 2, grey = BufferX(p), gap = S(2);
     RECT part = p.line;

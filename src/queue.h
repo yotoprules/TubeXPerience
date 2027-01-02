@@ -262,7 +262,7 @@ static bool PlayFromPanel(const Str& id) {
 
 // Nothing that is being written may get lost.
 static bool Writing() {
-    return (g_sideMode == SIDE_COMMENTS && (g_writing || !WindowText(g_write).empty())) ||
+    return ((g_sideMode == SIDE_COMMENTS || g_writeOpen) && (g_writing || !WindowText(g_write).empty())) ||
            (g_sideMode == SIDE_CHAT && !WindowText(g_chatWrite).empty());
 }
 

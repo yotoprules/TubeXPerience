@@ -19,7 +19,8 @@ static const Choice SOUNDS[] = {
     { L"251,234,233", L"Opus (best sound)" }, { L"234,233", L"AAC" },
     { L"233,234", L"AAC, low quality (less data)" }, { NULL, NULL } };
 static const Choice THEMES[] = {
-    { L"auto", L"As in Windows" }, { L"light", L"Light" }, { L"dark", L"Dark" }, { NULL, NULL } };
+    { L"auto", L"As in Windows" }, { L"blue", L"Luna Blue" }, { L"olive", L"Luna Olive Green" }, { L"silver", L"Luna Silver" },
+    { L"zune", L"Zune (dark)" }, { NULL, NULL } };
 
 // The first one stands for none in particular. See subtitles.h, which also takes the names from here.
 static const Choice LANGUAGES[] = {
