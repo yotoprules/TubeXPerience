@@ -12,7 +12,7 @@ A new look, like Windows XP and its media player, with a video page as on the we
 - You can search and open other lists while a video is on the screen.
 - When YouTube takes TubeXPerience for a robot, the video is asked for again with your sign-in, if there is one.
 - On the sign-in page, a click on the address opens it, and a click on the code copies it.
-- **Website sign-in** can take YouTube's cookies from Firefox, Mypal 68 and Firefox for Windows 7 REWORK at the press of a button. A cookies.txt file still works.
+- **Website sign-in** can take YouTube's cookies from Firefox, Mypal 68 and Firefox for Windows 7 REWORK at the press of a button. A cookies.txt file still works. You can also sign in with only these cookies, without a code.
 - More videos fit into the window, because their pictures follow its width.
 
 **To install:** download and run `TubeXPerience-0.22-setup.exe`. It needs no administrator. If you prefer no installer, extract `TubeXPerience-0.22.zip` to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or the player is missing, TubeXPerience offers to download them, 35 to 55 MB together with the helpers. TubeXPerience 0.14 and newer offer this update themselves.

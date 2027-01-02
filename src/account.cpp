@@ -3,6 +3,7 @@
 #include <shlobj.h>
 #include "json.h"
 #include "account.h"
+#include "website.h"
 
 // What YouTube's own TV app says it is. These are in the script that it sends to every TV.
 #define CLIENT_ID "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com"
@@ -13,6 +14,7 @@ static std::string g_access;       // made from it, works for an hour, never wri
 static DWORD g_accessTime, g_accessLife;
 static std::string g_device;       // the hidden half of the code
 static Channel g_channel;
+static bool g_cookiesOnly;        // g_refresh is empty then
 
 // ---------------------------------------------------------------- keeping the sign-in
 
@@ -64,7 +66,7 @@ std::string ReadSecret(const wchar_t* file) {
 void ForgetSecret(const wchar_t* file) { DeleteFileW(KeepFile(file, false).c_str()); }
 
 static bool Save() {
-    return KeepSecret(L"account.dat", "1\n" + OneLine(g_refresh) + "\n" + OneLine(g_channel.name) + "\n" +
+    return KeepSecret(L"account.dat", (g_cookiesOnly ? "2\n" : "1\n") + OneLine(g_refresh) + "\n" + OneLine(g_channel.name) + "\n" +
                       OneLine(g_channel.photo) + "\n" + OneLine(g_channel.page) + "\n");
 }
 
@@ -77,14 +79,21 @@ void AccountLoad() {
         line[i] = s.substr(p, e - p);
         p = e + 1;
     }
-    if (line[0] != "1") return;
+    if (line[0] != "1" && line[0] != "2") return;
+    g_cookiesOnly = line[0] == "2";
     g_refresh = line[1];
     g_channel.name = line[2];
     g_channel.photo = line[3];
     g_channel.page = line[4];
 }
 
-bool AccountSignedIn() { return !g_refresh.empty(); }
+bool AccountByCookies() { return g_cookiesOnly && WebsiteSignedIn(); }
+bool AccountSignedIn() { return !g_refresh.empty() || AccountByCookies(); }
+
+void AccountUseCookies() {
+    AccountForget();
+    g_cookiesOnly = true;
+}
 const Channel& AccountChannel() { return g_channel; }
 
 bool AccountKeep(const Channel& c) {
@@ -98,6 +107,7 @@ void AccountForget() {
     g_refresh.clear();
     g_access.clear();
     g_device.clear();
+    g_cookiesOnly = false;
     g_channel = Channel();
     ForgetSecret(L"account.dat");
 }
@@ -168,7 +178,7 @@ TokenAnswer ReadToken(const std::string& json, bool polling, std::string* error)
             g_refresh = refresh;
             if (!polling) Save();
         }
-        if (polling) g_device.clear();
+        if (polling) { g_device.clear(); g_cookiesOnly = false; }
         return TOKEN_OK;
     }
     *error = OneLine(JsonString(JsonGet(p, "error")));
@@ -182,6 +192,7 @@ TokenAnswer ReadToken(const std::string& json, bool polling, std::string* error)
 
 // Counts with Windows' running time, because the clock of an old PC may be wrong.
 bool TokenFresh() {
+    if (AccountByCookies()) return true;
     return !g_access.empty() && (GetTickCount() - g_accessTime) / 1000 + 300 < g_accessLife;
 }
 
@@ -194,13 +205,16 @@ void TokenDrop() { g_access.clear(); }
 static Request TvRequest(const char* path, const std::string& country, const std::string& what, bool page, bool second,
                          bool account = true) {
     Request r;
-    r.host = second ? "www.youtube.com" : "youtubei.googleapis.com";
+    // Cookies are for the website's own address only. It takes them from a TV too.
+    bool cookies = account && AccountByCookies();
+    r.host = second || cookies ? "www.youtube.com" : "youtubei.googleapis.com";
     r.path = std::string("/youtubei/v1/") + path + "?prettyPrint=false";
-    if (account && AccountSignedIn()) r.headers = "Authorization: Bearer " + g_access + "\r\n";
+    if (cookies) r.headers = WebsiteHeaders();
+    else if (account && AccountSignedIn()) r.headers = "Authorization: Bearer " + g_access + "\r\n";
     r.headers += "User-Agent: Mozilla/5.0 (Linux armeabi-v7a; Android 7.1.2; Fire OS 6.0) Cobalt/22.lts.3.306369-gold "
         "(unlike Gecko) v8/8.8.278.8-jit gles Starboard/13, Amazon_ATV_mediatek8695_2019/NS6294 "
-        "(Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0\r\n"
-        "Referer: https://www.youtube.com/tv\r\n";
+        "(Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0\r\n";
+    if (!cookies) r.headers += "Referer: https://www.youtube.com/tv\r\n";
     if (page && account && !g_channel.page.empty()) r.headers += "X-Goog-PageId: " + OneLine(g_channel.page) + "\r\n";
     r.json = "{\"context\":{\"client\":{\"clientName\":\"TVHTML5\",\"clientVersion\":\"7.20260901.15.00\","
         "\"tvAppInfo\":{\"appQuality\":\"TV_APP_QUALITY_FULL_ANIMATION\",\"zylonLeftNav\":true},"
@@ -209,6 +223,8 @@ static Request TvRequest(const char* path, const std::string& country, const std
 }
 
 Request ChannelsRequest(bool second) {
+    // As the website, because its answer also says if the cookies have run out.
+    if (AccountByCookies()) return second ? WebsiteCheckRequest("US") : WebsiteAsk("account/accounts_list", "US", "", false);
     return TvRequest("account/accounts_list", "US", "\"accountReadMask\":{\"returnOwner\":true,"
         "\"returnBrandAccounts\":true,\"returnPersonaAccounts\":false}", false, second);
 }
@@ -233,6 +249,19 @@ std::vector<Channel> ReadChannels(const std::string& json) {
             if (!id.empty()) c.page = id;
         }
         all.push_back(c);
+    }
+    // The website's menu only has the channel that it was asked for.
+    static const char mark[] = "\"activeAccountHeaderRenderer\":";
+    const char* p = all.empty() ? strstr(json.c_str(), mark) : NULL;
+    if (p) {
+        p += sizeof mark - 1;
+        Channel c;
+        c.name = JsonText(JsonGet(p, "accountName"));
+        c.page = g_channel.page;
+        c.selected = true;
+        for (const char* t = JsonFirst(JsonGet(JsonGet(p, "accountPhoto"), "thumbnails")); t; t = JsonNext(t))
+            c.photo = JsonString(JsonGet(t, "url"));
+        if (!c.name.empty()) all.push_back(c);
     }
     return all;
 }

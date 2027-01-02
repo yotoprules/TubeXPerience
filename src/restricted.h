@@ -99,7 +99,7 @@ static Via NextVia(int tried, const Refusal& r) {
     Via order[] = { VIA_CODE, VIA_WEBSITE };
     if (r.robot && !r.age) { order[0] = VIA_WEBSITE; order[1] = VIA_CODE; }
     for (int i = 0; i < 2; i++)
-        if (!(tried & 1 << order[i]) && (order[i] == VIA_CODE ? AccountSignedIn() : WebsiteSignedIn())) return order[i];
+        if (!(tried & 1 << order[i]) && (order[i] == VIA_CODE ? AccountSignedIn() && !AccountByCookies() : WebsiteSignedIn())) return order[i];
     return VIA_NOBODY;
 }
 

@@ -98,14 +98,20 @@ static bool TakeFromFirefox(HWND d) {
 }
 
 static void CreateCookieControls(HWND d) {
-    static const wchar_t* const texts[] = {
+    bool only = AccountByCookies() || !AccountSignedIn();
+    const wchar_t* texts[] = { only ?
+        L"TubeXPerience can use the sign-in of a browser, which is in its cookies. Then you need no code, and everything that "
+        L"needs YouTube's website works too. But a sign-in like this can run out sooner than one with a code. Cookies are "
+        L"as good as your password. TubeXPerience keeps them encrypted for your Windows user, and sends them only to YouTube.\n\n"
+        L"With Firefox, Mypal or Firefox for Windows 7 REWORK on this PC: sign in at youtube.com there, in a normal window. "
+        L"Then press this button. Only YouTube's cookies are taken." :
         L"YouTube allows some things, " WEBSITE_USES L", only with the sign-in of its website. TubeXPerience can use "
         L"the one of a browser, which is in its cookies. Cookies are as good as your password. TubeXPerience keeps them "
         L"encrypted for your Windows user, and sends them only to YouTube.\n\n"
         L"With Firefox, Mypal or Firefox for Windows 7 REWORK on this PC: sign in at youtube.com there, in a normal window "
         L"and with the account that you use here. Then press this button. Only YouTube's cookies are taken.",
         L"With any other browser, on any PC:\n\n"
-        L"1. Open a private window and sign in at youtube.com with the account that you use here.\n"
+        L"1. Open a private window and sign in at youtube.com with the account that you want to use here.\n"
         L"2. Save the cookies of that page as a cookies.txt file with a browser add-on.\n"
         L"3. Close the private window without signing out, and open the file here or paste its text. Delete the file afterwards." };
     const int edge = S(12), w = T(530);
@@ -144,7 +150,7 @@ static INT_PTR CALLBACK CookiesProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
     if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     switch (m) {
     case WM_INITDIALOG:
-        SetWindowTextW(d, WebsiteSignedIn() ? L"Website sign-in (saved)" : L"Website sign-in");
+        SetWindowTextW(d, !AccountSignedIn() ? L"Sign in with cookies" : WebsiteSignedIn() ? L"Website sign-in (saved)" : L"Website sign-in");
         CreateCookieControls(d);
         SendMessageW(d, DM_SETDEFID, IDOK, 0);
         SetFocus(GetDlgItem(d, IDC_COOKIES_FIREFOX));
@@ -168,11 +174,14 @@ static void OpenCookies() {
     empty.t.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
     INT_PTR pressed = DialogBoxIndirectParamW(g_inst, &empty.t, g_main, CookiesProc, 0);
     if (pressed == IDC_COOKIES_REMOVE) {
-        WebsiteForget();
+        bool all = AccountByCookies();
+        if (all) { LeaveVideo(); SignOut(); } else WebsiteForget();
         Log(L"Website sign-in removed");
+        if (all) OpenHome();
         Status(L"The website sign-in was removed from this PC.");
     }
     if (pressed == IDC_COOKIES_BROWSER) ChatInBrowser();
-    if (pressed == IDOK) CheckWebsite();
+    // Without a sign-in with a code, they are the sign-in.
+    if (pressed == IDOK) { if (AccountByCookies() || !AccountSignedIn()) SignInWithCookies(); else CheckWebsite(); }
     if (pressed == IDOK || pressed == IDC_COOKIES_REMOVE) WebsiteChanged();
 }

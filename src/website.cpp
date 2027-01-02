@@ -131,14 +131,14 @@ std::string WebsiteHeaders() {
         "\r\nOrigin: " ORIGIN "\r\nX-Origin: " ORIGIN "\r\nReferer: " ORIGIN "/\r\nX-Goog-AuthUser: 0\r\n";
 }
 
-Request WebsiteAsk(const std::string& path, const std::string& country, const std::string& what) {
+Request WebsiteAsk(const std::string& path, const std::string& country, const std::string& what, bool channel) {
     static const char version[] = "2.20260708.00.00";
     Request r;
     r.host = "www.youtube.com";
     r.path = "/youtubei/v1/" + path + "?prettyPrint=false";
     r.headers = WebsiteHeaders() + "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0\r\n"
         "X-YouTube-Client-Name: 1\r\nX-YouTube-Client-Version: " + version + "\r\n";
-    std::string page = AccountChannel().page, user;
+    std::string page = channel ? AccountChannel().page : std::string(), user;
     if (!page.empty() && page.find_first_not_of("0123456789") == std::string::npos) {
         r.headers += "X-Goog-PageId: " + page + "\r\n";
         user = ",\"user\":{\"onBehalfOfUser\":\"" + page + "\"}";

@@ -91,6 +91,8 @@ The first such video can take almost a minute to start on a Pentium 4, because a
 
 Press **Sign in**, open the address it shows on a phone or another PC, type in the code and allow access. To do it on this PC, click the address to open it in your browser, and click the code to copy it. Google calls TubeXPerience "YouTube on TV". You never type a password into TubeXPerience.
 
+You can also sign in without a code: press **Sign in** and then **Sign in with a browser's cookies instead**, and take them from Firefox or Mypal, or from a file, as under [Website sign-in](#website-sign-in). Then everything uses these cookies. They can run out sooner than a sign-in with a code, and then TubeXPerience asks you to sign in again.
+
 If your account has more than one channel, click your name to switch. **Sign out** is in the same menu. Searching doesn't use your account.
 
 The sign-in is encrypted by Windows for your Windows user, so each PC needs its own. **Sign out** removes it from this PC. To end it at Google too, open [myaccount.google.com/connections](https://myaccount.google.com/connections). That may also sign out your TVs.

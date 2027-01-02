@@ -148,9 +148,15 @@ static const wchar_t* MpvNoBox(const Str& exe) {
     return part[0] || part[1] >= 40 ? L" --media-controls=no" : L"";
 }
 
+// On Intel's graphics, Windows can give the video a layer of its own in the picture of the monitor, and then the rest of
+// the window may scroll badly, although all of our steps are in time. Without "flip" the video is a part of the window.
+static const wchar_t* MpvLayer() {
+    return g_card.find(L"Intel") != Str::npos ? L"--d3d11-flip=no " : L"";
+}
+
 static Str MpvOptions() {
     // Less work for the graphics card, which also has to show the window while it scrolls. It cannot be seen.
-    return Str(L"--cscale=bilinear --sigmoid-upscaling=no --linear-downscaling=no --hdr-compute-peak=no ") + Ini(L"Playback", L"MpvOptions", L"--hwdec=auto-safe") + (OptionOn(L"GraphicsCard") ? L"" : L" --hwdec=no") +
+    return Str(L"--cscale=bilinear --sigmoid-upscaling=no --linear-downscaling=no --hdr-compute-peak=no ") + MpvLayer() + Ini(L"Playback", L"MpvOptions", L"--hwdec=auto-safe") + (OptionOn(L"GraphicsCard") ? L"" : L" --hwdec=no") +
         // The sound of a live video may begin with a later piece than the picture. Their own times tell.
         (g_live ? L" --rebase-start-time=no" : L"") +
         L" --no-config --load-scripts=no --ytdl=no --idle=no --keep-open=no --osc=no --osd-level=0 --input-default-bindings=no"
