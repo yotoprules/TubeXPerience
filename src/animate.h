@@ -4,7 +4,14 @@
 // makes room before the panel comes and takes the room back after the panel has gone, and in between what is
 // not covered is black. The panel never covers the video, because MPlayer would paint over it.
 
-// The controls in full screen. They grow from the lower edge, because there can be another monitor below.
+static bool g_barWhole;                // for the log
+
+// Whether the controls in full screen can come up from below the screen with their whole size. That is much less work for
+// Windows than another size with each step, but not without composition, where what comes into view has to be drawn, and
+// not with another monitor below, where they would be seen.
+static bool BarMoves(const RECT& below) { return GlassOn() && !MonitorFromRect(&below, MONITOR_DEFAULTTONULL); }
+
+// The controls in full screen. Where they cannot move, they grow from the lower edge.
 static void PlaceBar() {
     Sized as(WINDOW);
     RECT rc;
@@ -13,6 +20,9 @@ static void PlaceBar() {
     if (h < 1) h = 1;
     POINT p = { 0, rc.bottom - h };
     ClientToScreen(g_main, &p);
+    RECT below = { p.x, p.y + h, p.x + g_barWidth, p.y + h + BAR_HEIGHT };
+    g_barWhole = g_barSlide.on && BarMoves(below);
+    if (g_barWhole) h = BAR_HEIGHT;
     SetWindowPos(g_bar, NULL, p.x, p.y, g_barWidth, h, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
 }
 
@@ -25,6 +35,23 @@ static void ShowBar(bool on) {
 
 // Left edge of the panel, if it has all its room from x on.
 static int PanelAt(int x, int w) { return g_panelSlide.on && !g_moveSide.on ? x + w - (int)(w * g_panelSlide.now + 0.5) : x; }
+
+// For the log, now and then: how evenly the controls came or went.
+static void LogBar() {
+    static int steps, longest;
+    static LONGLONG last;
+    static DWORD said;
+    LONGLONG now = Micros();
+    if (steps && now - last > longest) longest = (int)(now - last);
+    last = now;
+    steps++;
+    if (g_barSlide.on) return;
+    if (!said || GetTickCount() - said > 10000) {
+        said = GetTickCount();
+        Log(L"The controls slid in " + Num(steps) + (g_barWhole ? L" steps as a whole" : L" steps, growing") + L", at most " + Num(longest / 1000) + L" ms apart");
+    }
+    steps = longest = 0;
+}
 
 static void StopSlides() { g_barSlide.on = g_panelSlide.on = g_sideLeaving = false; }
 
@@ -120,6 +147,7 @@ static void OnFrame() {
     if (first && !ListsMove()) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL); first = false; }
     if (g_barSlide.on) {
         SlideStep(&g_barSlide);
+        LogBar();
         if (!g_barSlide.on && !g_barShown) ShowWindow(g_bar, SW_HIDE);
         PlaceBar();
         RedrawWindow(g_bar, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
