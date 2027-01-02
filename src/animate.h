@@ -58,6 +58,12 @@ static void LogSteps(bool side, LONGLONG start) {
     l.steps = 0;
 }
 
+// The scroll bars of the lists next to and below the video, which could wait until now.
+static void BarsAfterStep() {
+    Glide* all[] = { &g_sideGlide, &g_pageGlide };
+    for (int i = 0; i < 2; i++) if (all[i]->barOf) SetBar(all[i], all[i]->barOf, all[i]->barNext, true);
+}
+
 static bool BoxesMove();                // see pane.h
 static bool BoxesOnTheirWay();
 
@@ -72,6 +78,7 @@ static void OnFrame() {
     GlideStep(&g_sideGlide);
     GlideStep(&g_pageGlide);
     if (videos || side) LogSteps(!videos, start);
+    BarsAfterStep();
     if (videos && UseBands()) AfterStep();
     if (first && !g_glide.on) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL); first = false; }
     if (g_barSlide.on) {

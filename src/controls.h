@@ -1,7 +1,8 @@
 // The toolbar at the top and the player's bar below the video: where their buttons are, and what is drawn here because
 // Windows has nothing that looks like it. Included once, by main.cpp, after everything that makes those buttons.
 
-static HWND g_previous, g_forward, g_tip;
+static HWND g_previous, g_forward, g_mute, g_early, g_late, g_tip;
+static int g_loud;                     // the volume before the sound was switched off, or 0
 
 // ---------------------------------------------------------------- the names of buttons without a text
 
@@ -22,6 +23,8 @@ static Str TipOf(HWND h) {
     if (h == g_forward) return L"Next video (N)";
     if (h == g_previous) return L"Previous video";
     if (h == g_pause) return s + L" (space bar)";
+    if (h == g_early) return s + L" (left arrow)";
+    if (h == g_late) return s + L" (right arrow)";
     if (h == g_infoButton) return L"About this video";
     return s;
 }
@@ -71,7 +74,9 @@ static LRESULT CALLBACK TimeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     PaintBehind(dc, h, rc.right, rc.bottom);
     SelectObject(dc, g_font);
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, Look().barText);
+    // A black display with bright figures
+    RoundGrade(dc, rc, S(9), 0, 0, g_dark ? RGB(0x50, 0x50, 0x50) : Look().bar[0]);
+    SetTextColor(dc, Look().lit[0]);
     DrawTextW(dc, WindowText(h).c_str(), -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
     BitBlt(to, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
     RestoreDC(dc, state);
@@ -100,6 +105,7 @@ static LRESULT CALLBACK VolumeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m != WM_PAINT) {
         LRESULT r = CallWindowProcW(g_volumeProc, h, m, wp, lp);
         if (m == TBM_SETPOS || m == WM_MOUSEMOVE || m == WM_SIZE || m == WM_ENABLE || m == WM_KEYDOWN) InvalidateRect(h, NULL, FALSE);
+        if (g_mute && (m == TBM_SETPOS || m == WM_MOUSEMOVE || m == WM_KEYDOWN)) SetWindowTextW(g_mute, CallWindowProcW(g_volumeProc, h, TBM_GETPOS, 0, 0) ? L"Mute" : L"Sound on");
         return r;
     }
     PAINTSTRUCT ps;
@@ -111,10 +117,12 @@ static LRESULT CALLBACK VolumeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     SelectObject(dc, bmp);
     PaintBehind(dc, h, rc.right, rc.bottom);
     SeekPlace p = FindSeek(h);
-    RECT line = { p.line.left, p.line.top + S(1), p.line.right, p.line.bottom - S(1) };
-    Plain(dc, line, Look().groove);
-    line.right = (p.thumb.left + p.thumb.right) / 2;
-    Plain(dc, line, Look().keyText == Look().barText ? ColorOf(SHADE_PLAYED) : Look().key[1]);
+    // A wedge that gets higher to the right
+    int y = (p.line.top + p.line.bottom) / 2 + S(4), l = p.line.left, r = p.line.right, at = (p.thumb.left + p.thumb.right) / 2, up = S(9);
+    for (int x = l; x < r; x++) {
+        RECT part = { x, y - S(2) - (up - S(2)) * (x - l) / (r - l), x + 1, y };
+        if (x < at) Grade(dc, part, Look().lit[0], Look().lit[1]); else Plain(dc, part, Look().groove);
+    }
     DrawThumb(h, dc, p.thumb);
     BitBlt(to, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
     RestoreDC(dc, state);
@@ -124,20 +132,11 @@ static LRESULT CALLBACK VolumeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return 0;
 }
 
-static void DrawSpeaker(HDC dc, int x, int y, COLORREF color) {        // y: its middle
-    HPEN pen = CreatePen(PS_SOLID, S(1) > 1 ? S(1) : 1, color);
-    HGDIOBJ p = SelectObject(dc, pen), b = SelectObject(dc, GetStockObject(DC_BRUSH));
-    SetDCBrushColor(dc, color);
-    POINT body[] = { { x, y - S(2) }, { x + S(3), y - S(2) }, { x + S(7), y - S(6) }, { x + S(7), y + S(6) }, { x + S(3), y + S(2) }, { x, y + S(2) } };
-    Polygon(dc, body, 6);
-    Arc(dc, x + S(5), y - S(4), x + S(12), y + S(4) + 1, x + S(10), y + S(6), x + S(10), y - S(6));
-    Arc(dc, x + S(5), y - S(7), x + S(16), y + S(7) + 1, x + S(13), y + S(8), x + S(13), y - S(8));
-    SelectObject(dc, p);
-    SelectObject(dc, b);
-    DeleteObject(pen);
+static void PressMute() {
+    int v = (int)SendMessageW(g_volume, TBM_GETPOS, 0, 0), to = v ? 0 : g_loud ? g_loud : 50;
+    g_loud = v;
+    SetVolume(to);
 }
-
-static int g_speakerX;                 // in the bar
 
 // ---------------------------------------------------------------- the player's bar
 
@@ -153,7 +152,7 @@ static int TextWide(const Str& s, HFONT font = NULL) {
 
 static int TimeWide() {
     Str s = g_live || g_length <= 0 ? Str(L"0:00 / 0:00") : Clock(g_length) + L" / " + Clock(g_length);
-    return TextWide(s) + S(10);
+    return TextWide(s) + S(16);
 }
 
 static void Put(HWND h, int x, int y, int w, int height, bool show = true) {
@@ -169,7 +168,7 @@ static void LayoutBar(int x, int y, int w, bool withBack) {
         { g_commentsButton, 0, 28, !PageOn() || !g_chatMark.empty() }, { g_infoButton, 0, 28, !PageOn() },
         { g_nextButton, 0, 28, !PageOn() || !g_sideMode || g_sideHidden || g_sideMode == SIDE_CHAT }, { g_largeButton, 0, 28, !g_fullscreen }, { g_full, 0, 28, true } };
     enum { LIKE, DISLIKE, DOWNLOAD, SUBTITLES, QUALITY, SPEED, COMMENTS, INFO, NEXT, LARGE, FULL, KEYS };
-    int gap = S(3), loud = T(72), time = TimeWide(), left = S(8) + (withBack ? S(34) : 0) + S(30 + 42 + 30 + 6) + S(8);
+    int gap = S(3), loud = T(72), time = TimeWide(), edge = withBack ? S(49) : 0, left = edge + S(withBack ? 140 : 138);
     g_timeWide = time;
     bool full = false;
     for (int level = 0; !full; level++) {
@@ -189,23 +188,31 @@ static void LayoutBar(int x, int y, int w, bool withBack) {
         if (level >= 9) loud = 0;
         if (level >= 10) keys[LIKE].want = false;
         if (level >= 11) time = 0;
-        int all = left + (loud ? S(22) + loud : 0) + time + S(8);
+        int all = left + (loud ? S(34) + loud : 0) + S(28);
         for (int i = 0; i < KEYS; i++) if (keys[i].want) all += keys[i].wide + gap;
         full = all <= w || level >= 11;
     }
-    Put(g_seek, x + S(4), y + S(5), w - S(8), S(20));
-    int at = x + S(8), mid = y + S(49);
-    if (withBack) { Put(g_back, at, mid - S(14), S(28), S(28)); at += S(34); }
-    Put(g_previous, at, mid - S(15), S(30), S(30));
-    at += S(33);
-    Put(g_pause, at, mid - S(21), S(42), S(42));
-    at += S(45);
-    Put(g_forward, at, mid - S(15), S(30), S(30));
-    at += S(38);
-    g_speakerX = loud ? at - x : -1;
-    Put(g_volume, at + S(17), mid - S(11), loud, S(22), loud > 0);
-    at += loud ? S(20) + loud : 0;
-    Put(g_time, at, mid - S(10), time, S(20), time > 0);
+    int at = x + edge + S(withBack ? 70 : 68), mid = y + S(51), row = y + S(14);
+    if (withBack) Put(g_back, x + S(6), mid - S(14), S(28), S(28));
+    Put(g_pause, x + edge + (withBack ? S(13) : S(11)), y + S(14), S(50), S(50));
+    int end = x + w - S(8) - time;
+    Put(g_time, end, row - S(10), time, S(20), time > 0);
+    end -= time ? S(6) : 0;
+    Put(g_early, at, row - S(10), S(20), S(20));
+    Put(g_late, end - S(20), row - S(10), S(20), S(20));
+    Put(g_seek, at + S(20), row - S(10), end - at - S(40), S(20));
+    Put(g_previous, at, mid - S(10), S(30), S(21));
+    Put(g_forward, at + S(34), mid - S(10), S(30), S(21));
+    at += S(70);
+    Put(g_mute, at, mid - S(10), S(30), S(21), loud > 0);
+    Put(g_volume, at + S(32), mid - S(11), loud, S(22), loud > 0);
+    at += loud ? S(34) + loud : 0;
+    BarShape shape = { w, edge, at - x };
+    if (memcmp(&shape, &g_barShape, sizeof shape)) {
+        g_barShape = shape;
+        RECT all = { x, y, x + w, y + BAR_HEIGHT };
+        RedrawWindow(GetParent(g_seek), &all, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
     at = x + w - S(8);
     for (int i = KEYS; i-- > 0; ) {
         if (!keys[i].want) { ShowWindow(keys[i].h, SW_HIDE); continue; }
@@ -220,8 +227,7 @@ static void LayoutBar(int x, int y, int w, bool withBack) {
 static void PaintBar(HDC dc, const RECT& r) {
     int state = SaveDC(dc);
     SetViewportOrgEx(dc, r.left, r.top, NULL);
-    BarBack(dc, 0, r.right - r.left);
-    if (g_speakerX >= 0) DrawSpeaker(dc, g_speakerX, S(49), Look().barText);
+    BarBack(dc, 0, 0, r.right - r.left);
     RestoreDC(dc, state);
 }
 
@@ -308,6 +314,9 @@ static void CreateBar() {
     g_time = Child(L"TxpTime", L"", 0, IDC_TIME);
     g_previous = Child(L"BUTTON", L"Previous video", WS_TABSTOP, IDC_PREVIOUS);
     g_forward = Child(L"BUTTON", L"Next video", WS_TABSTOP, IDC_PLAY_NEXT);
+    g_mute = Child(L"BUTTON", L"Mute", WS_TABSTOP, IDC_MUTE);
+    g_early = Child(L"BUTTON", L"10 seconds back", 0, IDC_EARLY);
+    g_late = Child(L"BUTTON", L"10 seconds on", 0, IDC_LATE);
     g_largeButton = Child(L"BUTTON", L"Large", WS_TABSTOP, IDC_LARGE);
     g_volumeProc = (WNDPROC)(INT_PTR)SetWindowLongW(g_volume, GWL_WNDPROC, (LONG)(INT_PTR)VolumeProc);
 }
@@ -315,7 +324,8 @@ static void CreateBar() {
 static void DressBar() {
     Dress(g_pause, LOOK_ROUND, true);
     Dress(g_previous, LOOK_ROUND, true);
-    Dress(g_forward, LOOK_ROUND, true);
+    HWND more[] = { g_forward, g_mute, g_early, g_late };
+    for (int i = 0; i < 4; i++) Dress(more[i], LOOK_ROUND, true);
 }
 
 // ---------------------------------------------------------------- from one way to watch to the other

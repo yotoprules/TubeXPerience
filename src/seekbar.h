@@ -1,4 +1,4 @@
-// The line under the video: red for what has been watched, grey for what is on this PC already, with a gap where a
+// The line under the video: green for what has been watched, pale for what is on this PC already, with a gap where a
 // new chapter begins. Included once, by main.cpp.
 //
 // It is still Windows' own slider, which knows where its thumb is and moves it. Only the drawing is done here, for
@@ -46,7 +46,7 @@ static SeekPlace FindSeek(HWND h) {
     RECT c;
     Slider(h, TBM_GETCHANNELRECT, 0, (LPARAM)&c);
     Slider(h, TBM_GETTHUMBRECT, 0, (LPARAM)&p.thumb);
-    int wide = p.thumb.right - p.thumb.left, y = (p.thumb.top + p.thumb.bottom) / 2, high = S(6);
+    int wide = p.thumb.right - p.thumb.left, y = (p.thumb.top + p.thumb.bottom) / 2, high = S(5);
     SetRect(&p.line, c.left, y - high / 2, c.right, y - high / 2 + high);
     p.start = c.left + wide / 2;
     p.span = c.right - c.left - wide;
@@ -70,16 +70,40 @@ static void DrawSeekPart(HDC dc, RECT r, int red, int grey) {
     Plain(dc, r, Look().groove);
     RECT part = r;
     part.right = grey < r.right ? grey : r.right;
-    if (part.right > part.left) FillRect(dc, &part, BrushOf(SHADE_BUFFERED));
+    if (part.right > part.left) Plain(dc, part, g_dark ? ColorOf(SHADE_BUFFERED) : Look().bar[0]);
     part.right = red < r.right ? red : r.right;
-    if (part.right > part.left) FillRect(dc, &part, BrushOf(SHADE_PLAYED));
+    if (part.right > part.left) Grade(dc, part, Look().lit[0], Look().lit[1]);
 }
 
+// Like a drop of silver, pointed at its lower end.
 static void DrawThumb(HWND h, HDC dc, const RECT& t) {
+    using namespace Gdiplus;
+    using namespace Gdiplus::DllExports;
     bool off = !IsWindowEnabled(h), hot = h == g_seek && g_seekHot;
-    int x = (t.left + t.right) / 2, y = (t.top + t.bottom) / 2;
-    RECT r = { x - S(4), y - S(8), x + S(5), y + S(8) };
-    RoundGrade(dc, r, S(4), off ? Look().groove : RGB(255, 255, 255), off ? Look().groove : hot ? Look().buttonHot : RGB(206, 206, 206), Look().groove);
+    GpGraphics* g = NULL;
+    if (GdipCreateFromHDC(dc, &g) != Ok) return;
+    GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
+    REAL u = S(100) / 100.0f, x = (t.left + t.right) / 2 + .5f, y = (t.top + t.bottom) / 2 + .5f, r = 4.5f * u;
+    GpPath* path = NULL;
+    GdipCreatePath(FillModeAlternate, &path);
+    GdipAddPathArc(path, x - r, y - 8 * u, 2 * r, 6 * u, 180, 180);
+    GdipAddPathLine(path, x + r, y - 5 * u, x + r, y + 3 * u);
+    GdipAddPathLine(path, x + r, y + 3 * u, x, y + 9 * u);
+    GdipAddPathLine(path, x, y + 9 * u, x - r, y + 3 * u);
+    GdipClosePathFigure(path);
+    GpLineGradient* grade = NULL;
+    RectF all(x - r - 1, y - 9 * u, 2 * r + 2, 19 * u);
+    Color from(255, 255, 255), to(hot ? 250 : 168, hot ? 200 : 176, hot ? 110 : 196);
+    GdipCreateLineBrushFromRect(&all, from.GetValue(), to.GetValue(), LinearGradientModeHorizontal, WrapModeTileFlipXY, &grade);
+    GpPen* pen = NULL;
+    GdipCreatePen1(Color(off ? 90 : 255, 56, 64, 92).GetValue(), u, UnitPixel, &pen);
+    if (!off) GdipFillPath(g, grade, path);
+    GdipDrawPath(g, pen, path);
+    GdipDeletePen(pen);
+    GdipDeleteBrush(grade);
+    GdipDeletePath(path);
+    GdipDeleteGraphics(g);
 }
 
 static void PaintSeek(HWND h) {

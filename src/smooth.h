@@ -121,6 +121,8 @@ struct Glide {
     LONGLONG when = 0;                 // of the last step
     int bar = 0;                       // the place that the scroll bar shows
     int pull = 0;                      // see GlideTo
+    HWND barOf = NULL;                 // a scroll bar that is still to be drawn, and what it will show
+    SCROLLINFO barNext = {};
     HBITMAP strip = NULL;              // the part of the list that is about to come into view
     int stripW = 0, stripH = 0;        // size of that picture
     int left = 0, top = 0, bottom = 0; // what is in it: from which column on, and which rows of the list
@@ -133,22 +135,33 @@ static int GlideEnd(const Glide& g) { return g.on && *g.pos == g.at ? g.to : *g.
 // ahead: next to the steps, for later ones. parts: what a step had to draw itself, see bands.h.
 static struct { int bar, barMost, move, draw, copy, unpack, unpacked, ahead, parts; } g_spent;
 
-// Drawing the scroll bar can take longer than all the rest. On the way it is then only drawn now and then.
-static void SetBar(Glide* g, HWND h, const SCROLLINFO& si) {
-    static LONGLONG drawn, cost;       // when, and how long it took
+// Drawing the scroll bar can take longer than all the rest. On the way it is then only drawn now and then, and with more
+// than two processors only after the step, when the monitor has what it needs.
+static void SetBar(Glide* g, HWND h, const SCROLLINFO& si, bool after = false) {
+    static LONGLONG drawn, cost;       // when, and how long it took, at worst in the last times
+    if (g->on && !after && !OneProcessor()) { g->barOf = h; g->barNext = si; return; }
+    g->barOf = NULL;
     if (g->on) {
         int moved = si.nPos > g->bar ? si.nPos - g->bar : g->bar - si.nPos;
         // Where a step must be done sooner than that, each time would be seen.
-        int rare = !OneProcessor() && cost > g_frameLong / 2 ? 300000 : 100000;
+        int rare = !OneProcessor() && cost > g_frameLong / 4 ? 300000 : 100000;
         if (MulDiv(moved, si.nPage, si.nMax + 1) < 1 || (cost > 1000 && Micros() - drawn < rare)) return;
     }
     LONGLONG start = Micros();
     SetBar(h, &si);
     drawn = Micros();
-    cost = drawn - start;
-    g_spent.bar += (int)cost;
-    if (cost > g_spent.barMost) g_spent.barMost = (int)cost;
+    int took = (int)(drawn - start);
+    cost = OneProcessor() || took > cost * 7 / 8 ? took : cost * 7 / 8;
+    g_spent.bar += took;
+    if (took > g_spent.barMost) g_spent.barMost = took;
     g->bar = si.nPos;
+}
+
+// How much of a list is drawn ahead at once. A fast PC shows every picture of the monitor, and has to be done with each
+// in time, so there it is less. An old one draws as seldom as it can.
+static int AheadMost(int height) {
+    int part = height / 6, least = S(90);
+    return OneProcessor() ? height / 2 : part > least ? part : least;
 }
 
 static void DropStrip(Glide* g) {
@@ -228,7 +241,7 @@ static void FillStrip(HDC dc, Glide* g, int left, int w, int from, int to, HBRUS
 static void DrawAhead(HWND h, Glide* g, int y, HBRUSH page, void (*draw)(HDC, HDC, const RECT&)) {
     RECT rc;
     GetClientRect(h, &rc);
-    int pos = *g->pos, d = y - pos, most = rc.bottom / 2, more = g->to - y;
+    int pos = *g->pos, d = y - pos, most = AheadMost(rc.bottom), more = g->to - y;
     if (!g->on || !d || d >= rc.bottom || -d >= rc.bottom || rc.right <= 0) return;
     int from = d > 0 ? pos + rc.bottom : y, to = d > 0 ? y + rc.bottom : pos;
     if (g->strip && !g->left && g->stripW == rc.right && from >= g->top && to <= g->bottom) return;
@@ -254,7 +267,7 @@ static void PaintList(HWND h, Glide* list, HBRUSH page, void (*draw)(HDC, HDC, c
     int w = c.right - c.left, pos = *g->pos, top = c.top + pos, bottom = c.bottom + pos;
     if (w > 0 && bottom > top) {
         if (!g->strip || g->left != c.left || g->stripW != w || top < g->top || bottom > g->bottom) {
-            int from = top, to = bottom, more = g->on ? g->to - pos : 0, most = rc.bottom / 2;
+            int from = top, to = bottom, more = g->on ? g->to - pos : 0, most = AheadMost(rc.bottom);
             if (more > 0 && c.bottom == rc.bottom) to += more < most ? more : most;
             if (more < 0 && !c.top) from -= -more < most ? -more : most;
             FillStrip(dc, g, c.left, w, from, to, page, draw);

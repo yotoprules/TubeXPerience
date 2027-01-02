@@ -136,6 +136,14 @@ static std::string SizedUrl(const std::string& url, int px) {
     return url.substr(0, s) + "=s" + b + "-c-k-c0x00ffffff-no-rj";
 }
 
+// How wide a picture is, as far as its address says. 0 if it does not.
+static int PictureSize(const std::string& url) {
+    static const struct { const char* name; int wide; } THUMBS[] = { { "/mqdefault.jpg", 320 }, { "/hqdefault.jpg", 480 }, { "/hq720.jpg", 1280 } };
+    for (int i = 0; i < 3; i++) if (url.find(THUMBS[i].name) != std::string::npos) return THUMBS[i].wide;
+    size_t s = url.find("=s");
+    return s == std::string::npos ? 0 : atoi(url.c_str() + s + 2);
+}
+
 // The wide picture of a channel, which says how wide it is in its address: "...=w1060-fcrop64=..."
 static std::string WideUrl(const std::string& url, int normal) {
     char b[24];

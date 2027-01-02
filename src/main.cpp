@@ -51,7 +51,7 @@ enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_CHAT_WRITE, IDC_CHAT_SEND, IDC_CHAT_ALL, IDC_CHAT_NEW,
        IDC_INFO_SUBSCRIBE, IDC_INFO_COPY, IDC_INFO_SAVE,
        IDC_FIND, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS, IDC_DOWNLOAD, IDC_NEXT, IDC_PLAY_NEXT, IDC_PLAY_ON,
-       IDC_SUBTITLES, IDC_PREVIOUS, IDC_LARGE };
+       IDC_SUBTITLES, IDC_PREVIOUS, IDC_LARGE, IDC_MUTE, IDC_EARLY, IDC_LATE };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
        WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED,
        WM_SAVING_LINE, WM_SAVING_EXIT, WM_SUGGESTED, WM_MEDIA };
@@ -1804,6 +1804,11 @@ static void OnFetched(Fetch* f) {
     if (f->kind == FETCH_WEB_MORE) { OnWebMore(f); delete f; return; }
     if (!list) {
         Picture& p = f->kind == FETCH_THUMB ? g_videos[f->item].thumb : g_videos[f->item].avatar;
+        if (p.url.size() < f->path.size() || p.url.compare(p.url.size() - f->path.size(), f->path.size(), f->path) != 0) {
+            delete f;                  // it was asked for before a zoom, and another size is needed now
+            WantPictures();
+            return;
+        }
         if (f->ok) { p.data.swap(f->body); p.state = PIC_HERE; }
         else if (f->status == 404 && NextUrl(&p.url)) p.state = PIC_NONE;
         else {
@@ -2068,13 +2073,21 @@ static HBITMAP Unpack(const std::string& data, int w, int h, int round, COLORREF
     return bmp;
 }
 
+static void FreePicture(Picture* p) { if (p->bitmap) { DeleteObject(p->bitmap); p->bitmap = NULL; } }
+
+// After a zoom, a picture still has its last size, and is drawn larger or smaller until it is unpacked again.
+static bool g_refit;                   // the lists have such pictures
+static bool Fits(const Picture* p, int w) {
+    BITMAP b;
+    return p->bitmap && GetObjectW(p->bitmap, sizeof b, &b) && b.bmWidth == w;
+}
+
 static void UnpackPicture(Picture* p, int w, int h, int round, COLORREF back) {
-    if (p->state != PIC_HERE || p->bitmap) return;
+    if (p->state != PIC_HERE || Fits(p, w)) return;
+    FreePicture(p);
     p->bitmap = Unpack(p->data, w, h, round, back);
     if (!p->bitmap) p->state = PIC_FAILED;
 }
-
-static void FreePicture(Picture* p) { if (p->bitmap) { DeleteObject(p->bitmap); p->bitmap = NULL; } }
 
 // Lets go of the JPEG too. It is fetched again when it is needed.
 static void ForgetPicture(Picture* p) {
@@ -2108,6 +2121,7 @@ static bool Unpacked(Picture* p, int w, int h, int round, COLORREF back) {
     if (g_unpacked) {
         Unpacking* u = g_unpacked;
         if (u->w != w || u->h != h || u->round != round || u->back != back || u->data != p->data) return false;
+        FreePicture(p);
         p->bitmap = u->bitmap;
         if (!p->bitmap) p->state = PIC_FAILED;
         g_unpacked = NULL;
@@ -2146,7 +2160,7 @@ static void RedrawPicture(int i, bool thumb) {
 static void UnpackAhead() {
     Sized as(CONTENT);
     KillTimer(g_list, TIMER_AHEAD);
-    if (g_playerView || !g_smooth || !g_itemH) return;
+    if (g_playerView || !(g_smooth || g_refit) || !g_itemH) return;
     RECT rc;
     GetClientRect(g_list, &rc);
     int first = ((g_scroll - g_headH - GAP) / g_itemH - 1) * g_columns, last = ((g_scroll - g_headH + rc.bottom) / g_itemH + 2) * g_columns;
@@ -2160,8 +2174,8 @@ static void UnpackAhead() {
         int i = begin + n < last ? begin + n : first + begin + n - last;
         Video& v = g_videos[i];
         if (v.isChannel) continue;
-        bool thumb = v.thumb.state == PIC_HERE && !v.thumb.bitmap;
-        if (!thumb && (v.avatar.state != PIC_HERE || v.avatar.bitmap)) continue;
+        bool thumb = v.thumb.state == PIC_HERE && !Fits(&v.thumb, g_thumbW);
+        if (!thumb && (v.avatar.state != PIC_HERE || Fits(&v.avatar, AVATAR))) continue;
         Picture* p = thumb ? &v.thumb : &v.avatar;
         bool here = thumb ? Unpacked(p, g_thumbW, g_thumbH, 0, ColorOf(SHADE_PAGE))
                           : Unpacked(p, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE));
@@ -2169,6 +2183,7 @@ static void UnpackAhead() {
         if (here) n--;                 // its other picture
         else if (!g_unpacked) return;  // the thread has something to do, and says when it is done
     }
+    g_refit = false;
 }
 
 // Fetches the pictures that are on screen and those just below, in reading order, and lets go of
@@ -2299,13 +2314,13 @@ static void LayoutGrid() {
         g_itemH = 0;
     }
     // As many columns as have room at about three quarters of the full size or more. They then share the width.
-    int room = rc.right - S(16), columns = (room * 100 / S(330) + 62) / 100;
+    int room = rc.right - S(16), columns = (room * 100 / S(330) + 65) / 100;
     if (columns < 1) columns = 1;
     int wide = room / columns - S(16), least = S(160);
     wide = wide > THUMB_W ? (int)THUMB_W : wide < least ? least : wide;
     if (wide != THUMB_W) wide &= ~7;   // so that a small change of the window does not unpack every picture again
     if (wide != g_thumbW || !g_itemH) {
-        if (wide != g_thumbW) for (size_t i = 0; i < g_videos.size(); i++) if (!g_videos[i].isChannel) FreePicture(&g_videos[i].thumb);
+        g_refit = true;
         int was = g_itemH;
         g_thumbW = wide;
         g_thumbH = wide * 9 / 16;
@@ -2384,13 +2399,30 @@ static void PlaySelected() {
     OpenVideo(g_videos[g_selected]);
 }
 
+static void RefitSoon();
+
+// True if the picture in one of the lists is there in another size. The thread then unpacks it again, see UnpackAhead.
+static bool Refits(const Picture* p, int w) {
+    if (!p->bitmap || Fits(p, w)) return false;
+    if (p->state != PIC_HERE) return true;
+    g_refit = true;
+    RefitSoon();
+    return true;
+}
+
 static void DrawPicture(HDC dc, HDC mem, Picture* p, int x, int y, int w, int h, int round,
                         COLORREF back = ColorOf(SHADE_PAGE), bool later = false) {
     if (!later) UnpackPicture(p, w, h, round, back);
-    p->grey = !p->bitmap;
+    BITMAP b = {};
+    if (p->bitmap) GetObjectW(p->bitmap, sizeof b, &b);
+    p->grey = b.bmWidth != w;
     if (p->bitmap) {
         HGDIOBJ old = SelectObject(mem, p->bitmap);
-        BitBlt(dc, x, y, w, h, mem, 0, 0, SRCCOPY);
+        if (!p->grey) BitBlt(dc, x, y, w, h, mem, 0, 0, SRCCOPY);
+        else {
+            SetStretchBltMode(dc, COLORONCOLOR);
+            StretchBlt(dc, x, y, w, h, mem, 0, 0, b.bmWidth, b.bmHeight, SRCCOPY);
+        }
         SelectObject(mem, old);
         return;
     }
@@ -2456,7 +2488,7 @@ static void DrawVideo(HDC dc, HDC mem, Video& v, const RECT& r, bool picked) {
     bool later = Scrolling();
     SetBkMode(dc, TRANSPARENT);
     if (RectVisible(dc, &picture)) {
-        DrawPicture(dc, mem, &v.thumb, x, y, g_thumbW, g_thumbH, 0, ColorOf(SHADE_PAGE), later);
+        DrawPicture(dc, mem, &v.thumb, x, y, g_thumbW, g_thumbH, 0, ColorOf(SHADE_PAGE), later || Refits(&v.thumb, g_thumbW));
         if (!v.duration.empty()) DrawLength(dc, v.duration, x + g_thumbW, y + g_thumbH - (WatchedPercent(v) ? S(4) : 0));
         DrawWatched(dc, v, x, y + g_thumbH, g_thumbW);
     }
@@ -2472,7 +2504,7 @@ static void DrawVideo(HDC dc, HDC mem, Video& v, const RECT& r, bool picked) {
             round = CreateEllipticRgn(x - at.x, y - at.y, x - at.x + AVATAR + 1, y - at.y + AVATAR + 1);
             ExtSelectClipRgn(dc, round, RGN_AND);
         }
-        DrawPicture(dc, mem, &v.avatar, x, y, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE), later);
+        DrawPicture(dc, mem, &v.avatar, x, y, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE), later || Refits(&v.avatar, AVATAR));
         RestoreDC(dc, state);
         if (round) DeleteObject(round);
         left = AVATAR + S(10);
@@ -3063,14 +3095,14 @@ static void OnYtDlpExit() {
 // In full screen the controls sit in g_bar, a window of its own above the video, because
 // MPlayer paints over anything that shares a window with it.
 static void HoldControls(HWND parent) {
-    HWND c[] = { g_back, g_pause, g_previous, g_forward, g_seek, g_time, g_quality, g_volume, g_largeButton, g_full, g_speedList,
+    HWND c[] = { g_back, g_pause, g_previous, g_forward, g_mute, g_early, g_late, g_seek, g_time, g_quality, g_volume, g_largeButton, g_full, g_speedList,
                  g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
     if (GetParent(c[0]) == parent) return;
     for (size_t i = 0; i < sizeof c / sizeof *c; i++) SetParent(c[i], parent);
 }
 
 static void ShowControls(bool on) {
-    HWND c[] = { g_pause, g_previous, g_forward, g_seek, g_time, g_quality, g_volume, g_largeButton, g_full, g_speedList,
+    HWND c[] = { g_pause, g_previous, g_forward, g_mute, g_early, g_late, g_seek, g_time, g_quality, g_volume, g_largeButton, g_full, g_speedList,
                  g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
     if (!on) for (size_t i = 0; i < sizeof c / sizeof *c; i++) ShowWindow(c[i], SW_HIDE);
 }
@@ -3158,7 +3190,7 @@ static void Layout() {
     int top = tools ? (int)TOOL_HEIGHT : 0, left = tools ? PaneWidth() : 0;
     ShowTools(tools);
     if (tools) LayoutTools(w);
-    Put(g_pane, 0, top, left, h - top, tools);
+    Put(g_pane, PaneX(), top, left, h - top, tools);
     if (!tools) ShowWindow(g_back, SW_SHOW);
 
     ShowWindow(g_video, g_playerView ? SW_SHOW : SW_HIDE);
@@ -3283,11 +3315,16 @@ static BOOL CALLBACK NewFont(HWND h, LPARAM was) {
     return TRUE;
 }
 
-// Pictures that were made or fetched for another scaling.
+static void RefitSoon() {
+    HWND lists[] = { g_list, g_sideList, g_pageList };
+    for (int i = 0; i < 3; i++) SetTimer(lists[i], TIMER_AHEAD, 10, NULL);
+}
+
+// Pictures that were made or fetched for another scaling. What is unpacked stays until there is something better, and a
+// picture that is larger than needed is not fetched again.
 static void FitPicture(Picture* p, int px) {
-    FreePicture(p);
     std::string url = SizedUrl(p->url, px);
-    if (url == p->url || p->state == PIC_FAILED) return;
+    if (url == p->url || p->state == PIC_FAILED || (p->state == PIC_HERE && PictureSize(p->url) >= PictureSize(url))) return;
     p->url = url;
     p->state = PIC_NONE;
     std::string().swap(p->data);
@@ -3297,7 +3334,7 @@ static void FitPictures() {
     Sized as(CONTENT);
     for (size_t i = 0; i < g_videos.size(); i++) {
         FitPicture(&g_videos[i].thumb, g_videos[i].isChannel ? CHANNEL_PHOTO : THUMB_W);
-        if (!g_videos[i].face) FitPicture(&g_videos[i].avatar, AVATAR); else FreePicture(&g_videos[i].avatar);
+        if (!g_videos[i].face) FitPicture(&g_videos[i].avatar, AVATAR);
     }
     for (size_t i = 0; i < g_similar.size(); i++) FitPicture(&g_similar[i].thumb, THUMB_W);
     for (size_t i = 0; i < g_next.size(); i++) FitPicture(&g_next[i].thumb, THUMB_W);
@@ -3336,9 +3373,10 @@ static void Rescale(int screenDpi, const RECT* place) {
         }
         HFONT old[] = { was[i].font, was[i].bold, was[i].large, was[i].huge };
         for (int k = 0; spare && k < 4; k++) DeleteObject(old[k]);
-        Log(Str(i == WINDOW ? L"Scaling: " : L"Zoom: ") + Num(MulDiv(g_sizes[i].dpi, 100, 96)) + L"%");
+        if (i == WINDOW) Log(L"Scaling: " + Num(MulDiv(g_sizes[i].dpi, 100, 96)) + L"%");
     }
     if (content) {
+        g_refit = true;
         int now = g_sizes[CONTENT].dpi, old = was[CONTENT].dpi;
         g_scroll = MulDiv(GlideEnd(g_glide), now, old);
         g_sideScroll = MulDiv(GlideEnd(g_sideGlide), now, old);
@@ -3556,6 +3594,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (wp == TIMER_POLL) { Poll(); return 0; }
         if (SearchTimer(wp)) return 0;
         if (wp == TIMER_ZOOM) { ZoomTimer(); return 0; }
+        if (wp == TIMER_ZOOM_DONE) { ZoomDone(); return 0; }
         if (wp == TIMER_ZOOM_HOT) { ZoomHot(); return 0; }
         if (wp == TIMER_SKIP) { SkipTimer(); return 0; }
         if (wp == TIMER_MOUSE) { CheckMouse(); AskTime(); RingTick(); SubsTick(); MediaTick(); return 0; }
@@ -3624,12 +3663,13 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (!MayEnd()) return 0;
         break;
     case WM_DESTROY:
+        ZoomDone();
         EndFade();
         CloseBox();
         TellToolbar(true, true);
         EndSavings();
         WritePrivateProfileStringW(L"Playback", L"Volume",
-            Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)).c_str(), g_ini.c_str());
+            Num(g_loud && !SendMessageW(g_volume, TBM_GETPOS, 0, 0) ? g_loud : (int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)).c_str(), g_ini.c_str());
         SaveFaces();
         DropYtDlp();
         FinishHistory();               // also stops the player

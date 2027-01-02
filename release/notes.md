@@ -8,6 +8,7 @@ A new look, like Windows XP and its media player, with a video page as on the we
 - Four themes: Luna Blue, Olive Green and Silver, and a dark Zune theme. On Windows XP, TubeXPerience takes the Luna color that is set there. Options has the others.
 - Zoom: Ctrl with the mouse wheel, plus or minus, two fingers on a touchpad, or the new button in the status bar make videos, comments, Up next and the live chat larger or smaller. Ctrl+0 is the normal size.
 - Options has a size for the whole interface, 80% to 150%.
+- New icons, and a bar with the player's buttons like the one of Windows Media Player 9. Its speaker switches the sound off and on.
 - You can search and open other lists while a video is on the screen.
 - More videos fit into the window, because their pictures follow its width.
 

@@ -304,13 +304,12 @@ static bool BarMouse(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 // ---------------------------------------------------------------- Windows' controls
 
-enum ControlKind { CONTROL_NONE, CONTROL_EDIT, CONTROL_COMBO, CONTROL_TRACK, CONTROL_GROUP, CONTROL_STATIC,
+enum ControlKind { CONTROL_NONE, CONTROL_EDIT, CONTROL_COMBO, CONTROL_GROUP, CONTROL_STATIC,
                    CONTROL_STATUS, CONTROL_LIST, CONTROL_OURS };
 
 static ControlKind KindOf(HWND h) {
-    if (h == g_seek) return CONTROL_NONE;        // draws itself, see seekbar.h
     static const struct { const wchar_t* cls; ControlKind kind; } KINDS[] = {
-        { L"Edit", CONTROL_EDIT }, { L"ComboBox", CONTROL_COMBO }, { TRACKBAR_CLASSW, CONTROL_TRACK }, { L"Static", CONTROL_STATIC },
+        { L"Edit", CONTROL_EDIT }, { L"ComboBox", CONTROL_COMBO }, { L"Static", CONTROL_STATIC },
         { STATUSCLASSNAMEW, CONTROL_STATUS }, { WC_LISTVIEWW, CONTROL_LIST } };
     wchar_t cls[32];
     GetClassNameW(h, cls, 32);
@@ -344,20 +343,6 @@ static void PaintCombo(HWND h, HDC dc, RECT rc) {
     RECT r = { S(5), 0, rc.right - arrow, rc.bottom };
     SetTextColor(dc, ColorOf(off ? SHADE_OFF : SHADE_TEXT));
     DrawTextW(dc, &s[0], -1, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
-}
-
-static void PaintTrack(HWND h, HDC dc, RECT rc) {
-    RECT c, t;
-    SendMessageW(h, TBM_GETCHANNELRECT, 0, (LPARAM)&c);
-    SendMessageW(h, TBM_GETTHUMBRECT, 0, (LPARAM)&t);
-    FillRect(dc, &rc, BrushOf(SHADE_FACE));
-    int y = (c.top + c.bottom) / 2;
-    SetRect(&c, c.left, y - S(2), c.right, y + S(2));
-    FillRect(dc, &c, BrushOf(SHADE_LINE));
-    SelectObject(dc, GetStockObject(DC_BRUSH));
-    SelectObject(dc, GetStockObject(NULL_PEN));
-    SetDCBrushColor(dc, ColorOf(IsWindowEnabled(h) ? SHADE_TEXT : SHADE_THUMB));
-    RoundRect(dc, t.left, t.top, t.right + 1, t.bottom + 1, S(4), S(4));
 }
 
 static void DrawZoom(HDC dc);          // see zoom.h
@@ -420,7 +405,6 @@ static void PaintControl(HWND h, ControlKind kind) {
     SetBkMode(dc, TRANSPARENT);
     switch (kind) {
     case CONTROL_COMBO: PaintCombo(h, dc, rc); break;
-    case CONTROL_TRACK: PaintTrack(h, dc, rc); break;
     case CONTROL_STATUS: PaintStatus(h, dc, rc); break;
     case CONTROL_GROUP: PaintGroup(h, dc, rc); break;
     default:                           // a text that is grey because the control is switched off

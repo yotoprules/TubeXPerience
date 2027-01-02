@@ -207,7 +207,7 @@ static void BandsAhead(int time) {
 static void AfterStep() {
     Sized as(CONTENT);
     LONGLONG start = Micros();
-    if (g_barDue) SetBar(&g_glide, g_list, g_barNext);
+    if (g_barDue) SetBar(&g_glide, g_list, g_barNext, true);
     g_barDue = false;
     int left = g_frameLong / 3 - (int)(Micros() - start);
     if (left <= 0) return;

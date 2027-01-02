@@ -23,7 +23,7 @@ The blue pane at the left has the lists, what you can do with the selected video
 
 - **The page:** the description and the comments are below the video, and **Up next** is beside it. They scroll by themselves, and the video stays where it is. **Smaller video** leaves more room for them. You can search from here too.
 - **Large**, or the key T, gives the video the whole window. **Small** brings the page back.
-- **Seek bar:** red is what you have watched, grey is what has been loaded. Gaps mark chapters. Rest the mouse on the bar to see the time and the chapter's name.
+- **Seek bar:** green is what you have watched, pale is what has been loaded. In the Zune theme it is orange and grey. The faint arrows at its ends go 10 seconds back or on, and the speaker switches the sound off and on. Gaps mark chapters. Rest the mouse on the bar to see the time and the chapter's name.
 - **Resolution:** the first list in the bar shows what the video has.
 - **Speed:** the second list goes from 0.25x to 2x. It stays until you close TubeXPerience.
 - **Full screen:** move the mouse near the bottom to show the controls.

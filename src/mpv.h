@@ -149,7 +149,8 @@ static const wchar_t* MpvNoBox(const Str& exe) {
 }
 
 static Str MpvOptions() {
-    return Ini(L"Playback", L"MpvOptions", L"--hwdec=auto-safe") + (OptionOn(L"GraphicsCard") ? L"" : L" --hwdec=no") +
+    // Less work for the graphics card, which also has to show the window while it scrolls. It cannot be seen.
+    return Str(L"--cscale=bilinear --sigmoid-upscaling=no --linear-downscaling=no --hdr-compute-peak=no ") + Ini(L"Playback", L"MpvOptions", L"--hwdec=auto-safe") + (OptionOn(L"GraphicsCard") ? L"" : L" --hwdec=no") +
         // The sound of a live video may begin with a later piece than the picture. Their own times tell.
         (g_live ? L" --rebase-start-time=no" : L"") +
         L" --no-config --load-scripts=no --ytdl=no --idle=no --keep-open=no --osc=no --osd-level=0 --input-default-bindings=no"

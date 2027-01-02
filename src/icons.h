@@ -115,9 +115,9 @@ static void PaintBehind(HDC dc, HWND h, int w, int height) {
     GetWindowRect(h, &r);
     MapWindowPoints(NULL, parent, (POINT*)&r, 2);
     POINT p = { r.left, r.top };
-    if (parent == g_bar) BarBack(dc, r.top, w);
+    if (parent == g_bar) BarBack(dc, r.left, r.top, w);
     else if (parent == g_main && g_toolsShown && r.top < TOOL_HEIGHT) ToolBack(dc, r.top, w);
-    else if (parent == g_main && PtInRect(&g_barAt, p)) BarBack(dc, r.top - g_barAt.top, w);
+    else if (parent == g_main && PtInRect(&g_barAt, p)) BarBack(dc, r.left - g_barAt.left, r.top - g_barAt.top, w);
     else FillRect(dc, &all, BrushOf(parent == g_side || parent == g_main ? SHADE_PAGE : SHADE_FACE));
 }
 
@@ -176,7 +176,10 @@ static LRESULT DrawButton(const DRAWITEMSTRUCT* d) {
     const Skin& look = Look();
     int icon = IconOf(s), side = b->look == LOOK_TOOL ? S(24) : (int)ICON_SIZE;
     if (b->look == LOOK_ROUND) {
-        int kind = s == L"Pause" ? 1 : s == L"Replay" ? 4 : s == L"Next video" ? 2 : s == L"Previous video" ? 3 : 0;
+        static const struct { const wchar_t* text; int kind; } KINDS[] = { { L"Pause", ROUND_PAUSE }, { L"Replay", ROUND_AGAIN }, { L"Next video", ROUND_NEXT }, { L"Previous video", ROUND_PREVIOUS },
+            { L"Mute", ROUND_SOUND }, { L"Sound on", ROUND_SILENT }, { L"10 seconds back", ROUND_BACK }, { L"10 seconds on", ROUND_ON } };
+        int kind = ROUND_PLAY;
+        for (size_t i = 0; i < sizeof KINDS / sizeof *KINDS; i++) if (s == KINDS[i].text) kind = KINDS[i].kind;
         RoundButton(dc, w, h, kind, off, b->hot, (d->itemState & ODS_SELECTED) != 0);
     } else if (b->look == LOOK_TOOL) {
         if (!off && (down || b->hot)) RoundGrade(dc, rc, S(6), down ? look.buttonOn[0] : look.button[0], down ? look.buttonOn[1] : look.button[1], look.toolLine);

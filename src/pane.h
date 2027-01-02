@@ -9,7 +9,7 @@ enum PaneCmd { TASK_NONE, TASK_FOLD, TASK_BOX, TASK_PAGE = 10, TASK_START = 20, 
                TASK_LISTS, TASK_DOWNLOAD, TASK_CHANNEL, TASK_LINK, TASK_LARGE };
 enum { PANE_BOXES = 3, HOVER_MS = 400 };
 static const wchar_t* const PANE_TITLES[PANE_BOXES] = { L"Videos", L"Video Tasks", L"Details" };
-static const Px PANE_OPEN = { 196 }, PANE_SHUT = { 22 };
+static const Px PANE_OPEN = { 209 }, PANE_SHUT = { 22 };
 
 struct PaneLine { RECT at; int cmd, box, icon; Str text; bool on, off; };
 static std::vector<PaneLine> g_paneLines;
@@ -19,11 +19,21 @@ static HWND g_pane;
 static int g_paneHot = TASK_NONE, g_paneAt = -1;      // the line under the mouse, and the one for the keyboard
 static bool g_paneOn[2] = { true, false }, g_boxShut[PANE_BOXES];   // g_paneOn: for the lists, and for the video page
 static Slide g_boxSlide[PANE_BOXES] = { { 200 }, { 200 }, { 200 } };        // a box that opens or closes
+static Slide g_paneSlide = { 200 };     // the pane itself. While it leaves, it still has its room, as the panel at the right
+static bool g_paneLeaving, g_paneView;  // g_paneView: whether that is the one of the video page
+static HBITMAP g_paneStill;            // what it looks like while it slides
 static int g_paneScroll, g_paneHigh, g_paneWheel;
 static Str g_paneFor;                  // what it was drawn for, see PaneCheck
 
 static bool PaneOpen() { return g_paneOn[g_playerView]; }
-static int PaneWidth() { return PaneOpen() ? PANE_OPEN : PANE_SHUT; }
+static bool PaneDrawnOpen() { return PaneOpen() || g_paneLeaving; }
+static int PaneWidth() { return PaneDrawnOpen() ? PANE_OPEN : PANE_SHUT; }
+
+// Its left edge. What is left of it out there, when it is folded, is as wide as the strip that takes its place.
+static int PaneX() {
+    if (g_paneSlide.on && g_paneView != g_playerView) g_paneSlide.on = g_paneLeaving = false;
+    return g_paneSlide.on ? -(int)((PANE_OPEN - PANE_SHUT) * (1 - g_paneSlide.now) + 0.5) : 0;
+}
 
 static void ReadPane() {
     g_paneOn[0] = Ini(L"Window", L"TaskPane", L"1") != L"0";
@@ -35,8 +45,16 @@ static void ReadPane() {
 static void FoldPane() {
     bool& on = g_paneOn[g_playerView];
     on = !on;
-    g_paneScroll = 0;
+    if (!on) SetFocus(g_playerView ? g_video : g_list);
     WritePrivateProfileStringW(L"Window", g_playerView ? L"TaskPaneVideo" : L"TaskPane", on ? L"1" : L"0", g_ini.c_str());
+    if (g_animate) {
+        bool room = g_paneLeaving;     // it was on its way out and turns back
+        SlideTo(&g_paneSlide, on);
+        g_paneView = g_playerView;
+        g_paneLeaving = !on;
+        if (!on || room) return;       // the rest when it has gone, see PaneMoves
+    }
+    g_paneScroll = 0;
     Layout();
     InvalidateRect(g_pane, NULL, FALSE);
     if (g_playerView) SetTimer(g_main, TIMER_REDRAW, 700, NULL);
@@ -68,7 +86,7 @@ static int PaneHead() { return High(16) + S(9); }
 
 // A text that is too long for the line goes on below it.
 static void AddLine(HDC dc, int* y, int box, int cmd, int icon, const Str& text, bool on = false, bool off = false) {
-    RECT t = { 0, 0, PANE_OPEN - S(20) - S(47), 0 };
+    RECT t = { 0, 0, PANE_OPEN - S(69), 0 };
     SelectObject(dc, on ? g_bold : g_font);
     DrawTextW(dc, text.c_str(), -1, &t, DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
     int more = t.bottom - TextHeight(dc);
@@ -79,10 +97,10 @@ static void AddLine(HDC dc, int* y, int box, int cmd, int icon, const Str& text,
 
 // The texts about the selected video. Returns where they end.
 static int PaneDetails(HDC dc, const Video& v, int y, bool draw) {
-    int x = S(24), w = PANE_OPEN - S(46);
+    int x = S(25), w = PANE_OPEN - S(47);
     SetTextColor(dc, ColorOf(SHADE_TEXT));
     SelectObject(dc, g_bold);
-    y += Paragraph(dc, g_playerView ? g_playTitle : v.title, x, y, w, 4, draw) + S(2);
+    y += Paragraph(dc, g_playerView ? g_playTitle : v.title, x, y, w, 4, draw);
     SelectObject(dc, g_font);
     Str by = g_playerView && !g_playChannel.empty() ? g_playChannel : v.channel;
     if (!by.empty()) y += Paragraph(dc, by, x, y, w, 2, draw);
@@ -92,9 +110,13 @@ static int PaneDetails(HDC dc, const Video& v, int y, bool draw) {
     if (!v.views.empty()) all += (v.views.size() > 6 && v.views.compare(v.views.size() - 6, 6, L" views") == 0 ? L"Views: " + v.views.substr(0, v.views.size() - 6) : v.views) + L"\n";
     if (!v.age.empty()) all += L"Uploaded: " + v.age + L"\n";
     if (!v.isChannel && !v.isPlaylist && WatchedPercent(v)) all += L"Watched: " + Num(WatchedPercent(v)) + L"%\n";
-    if (!all.empty()) { all.erase(all.size() - 1); y += Paragraph(dc, all, x, y, w, 6, draw); }
-    return y;
+    // Each with some room above it
+    for (size_t from = 0, to; (to = all.find(L'\n', from)) != Str::npos; from = to + 1)
+        y += Paragraph(dc, all.substr(from, to - from), x, y, w, 2, draw) + S(5);
+    return all.empty() ? y : y - S(4);
 }
+
+static int PaneTop(int box) { return S(box == 2 ? 16 : 7); }          // from the title to the first line
 
 static void BuildPane(HDC dc, int high) {
     g_paneLines.clear();
@@ -110,7 +132,7 @@ static void BuildPane(HDC dc, int high) {
         if (!g_boxShut[box] || slide.on) {
             int top = y;
             size_t first = g_paneLines.size();
-            y += S(10);
+            y += PaneTop(box);
             if (box == 0) {
                 if (AccountSignedIn()) for (int i = 0; i < PAGE_COUNT; i++)
                     AddLine(dc, &y, box, TASK_PAGE + i, IconOf(PAGES[i].button), PAGES[i].button, i == g_page && !g_channelOpen && !g_playerView);
@@ -148,10 +170,30 @@ static void BuildPane(HDC dc, int high) {
     g_paneHigh = y + S(24) + g_paneScroll;
 }
 
-static bool BoxesOnTheirWay() { return g_boxSlide[0].on || g_boxSlide[1].on || g_boxSlide[2].on; }
+static bool BoxesOnTheirWay() { return g_paneSlide.on || g_boxSlide[0].on || g_boxSlide[1].on || g_boxSlide[2].on; }
+
+// A step of the pane itself. The list or the video gets its new size only once, as with the panel at the right.
+static void PaneMoves() {
+    if (!g_paneSlide.on) return;
+    SlideStep(&g_paneSlide);
+    if (g_paneSlide.on && g_toolsShown) {
+        SetWindowPos(g_pane, NULL, PaneX(), TOOL_HEIGHT, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        RedrawWindow(g_pane, NULL, NULL, RDW_UPDATENOW);
+        RedrawWindow(g_main, NULL, NULL, RDW_UPDATENOW | RDW_NOCHILDREN);
+        return;
+    }
+    if (g_paneStill) DeleteObject(g_paneStill);
+    g_paneStill = NULL;
+    if (g_paneLeaving) g_paneScroll = 0;
+    g_paneSlide.on = g_paneLeaving = false;
+    Layout();
+    InvalidateRect(g_pane, NULL, FALSE);
+    if (g_playerView) SetTimer(g_main, TIMER_REDRAW, 700, NULL);
+}
 
 // A step of the boxes that are on their way, see OnFrame.
 static bool BoxesMove() {
+    PaneMoves();
     bool any = false;
     for (int i = 0; i < PANE_BOXES; i++) if (g_boxSlide[i].on) { any = true; SlideStep(&g_boxSlide[i]); }
     if (!any) return false;
@@ -159,20 +201,20 @@ static bool BoxesMove() {
     return true;
 }
 
-// Two small arrows, as on the titles of Windows XP's boxes.
+// Two small arrows, as on the titles of Windows XP's boxes: each is four pixels high at 100%, its lines are two thick,
+// and there is nothing between them. x, y: the middle.
 static void Chevrons(HDC dc, int x, int y, int way, COLORREF color) {          // way: 0 up, 1 down, 2 left, 3 right
-    HPEN pen = CreatePen(PS_SOLID, S(1) > 1 ? S(1) : 1, color);
-    HGDIOBJ old = SelectObject(dc, pen);
-    int a = S(3);
-    for (int k = 0; k < 2; k++) for (int n = 0; n < 2; n++) {
-        int o = k * S(4) - S(2) - (way == 0 || way == 2 ? 1 : 0), d = way == 0 || way == 2 ? 1 : -1;
-        int e = o + n * (S(1) > 1 ? 0 : d);                // two pixels thick
-        POINT up[] = { { x - a, y + e + d * a }, { x, y + e }, { x + a + 1, y + e + d * (a + 1) } };
-        POINT side[] = { { x + e + d * a, y - a }, { x + e, y }, { x + e + d * (a + 1), y + a + 1 } };
-        Polyline(dc, way < 2 ? up : side, 3);
+    int high = S(4), thick = S(2);
+    for (int k = 0; k < 2; k++) for (int row = 0; row < high; row++) {
+        int at = (way == 0 || way == 2 ? row : high - 1 - row) + (k - 1) * high;
+        for (int side = -1; side < 2; side += 2) {
+            int from = row, to = row - thick + 1;      // how far from the middle
+            if (to < 0) to = 0;
+            int a = side < 0 ? -from : to, b = (side < 0 ? -to : from) + 1;
+            RECT up = { x + a, y + at, x + b, y + at + 1 }, left = { x + at, y + a, x + at + 1, y + b };
+            Plain(dc, way < 2 ? up : left, color);
+        }
     }
-    SelectObject(dc, old);
-    DeleteObject(pen);
 }
 
 static void DrawPaneStrip(HDC dc, int h) {
@@ -197,6 +239,14 @@ static void PaintPane() {
     HDC to = BeginPaint(g_pane, &ps), dc = CreateCompatibleDC(to);
     RECT rc;
     GetClientRect(g_pane, &rc);
+    if (g_paneSlide.on && g_paneStill) {
+        HGDIOBJ old = SelectObject(dc, g_paneStill);
+        BitBlt(to, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
+        SelectObject(dc, old);
+        DeleteDC(dc);
+        EndPaint(g_pane, &ps);
+        return;
+    }
     HBITMAP bmp = CreateCompatibleBitmap(to, rc.right, rc.bottom);
     int state = SaveDC(dc);
     SelectObject(dc, bmp);
@@ -204,7 +254,7 @@ static void PaintPane() {
     const Skin& s = Look();
     Grade(dc, rc, s.pane[0], s.pane[1]);
     g_paneFor = PaneState();
-    if (!PaneOpen()) DrawPaneStrip(dc, rc.bottom);
+    if (!PaneDrawnOpen()) DrawPaneStrip(dc, rc.bottom);
     else {
         BuildPane(dc, rc.bottom);
         if (g_paneScroll && g_paneHigh - g_paneScroll < rc.bottom) {       // it has become shorter, or the window larger
@@ -213,7 +263,11 @@ static void PaintPane() {
         }
         for (int i = 0; i < PANE_BOXES; i++) if (!IsRectEmpty(&g_paneBodies[i])) {
             Plain(dc, g_paneBodies[i], s.body);
-            PlainFrame(dc, g_paneBodies[i], s.edge);
+            // Its title has no line below it.
+            RECT b = g_paneBodies[i], left = { b.left, b.top, b.left + 1, b.bottom }, right = { b.right - 1, b.top, b.right, b.bottom }, low = { b.left, b.bottom - 1, b.right, b.bottom };
+            Plain(dc, left, s.edge);
+            Plain(dc, right, s.edge);
+            Plain(dc, low, s.edge);
         }
         for (size_t i = 0; i < g_paneLines.size(); i++) {
             const PaneLine& l = g_paneLines[i];
@@ -232,8 +286,8 @@ static void PaintPane() {
                 SelectObject(dc, g_bold);
                 SetTextColor(dc, hot ? s.itemHot : s.headText);
                 Text(dc, l.text, r.left + S(12), r.top + S(1) + (PaneHead() - TextHeight(dc)) / 2, r.right - r.left - S(38), PaneHead(), DT_SINGLELINE);
-                int x = r.right - S(15), y = (r.top + r.bottom) / 2 - S(1);
-                TitleButton(dc, x, y, S(17));
+                int x = r.right - S(14), y = r.top + (PaneHead() - S(3)) / 2;
+                TitleButton(dc, x, y, S(16));
                 Chevrons(dc, x, y, g_boxShut[l.box] ? 1 : 0, hot ? s.itemHot : s.arrows);
             } else {
                 const RECT& body = g_paneBodies[l.box];
@@ -250,7 +304,7 @@ static void PaintPane() {
                     f.lfUnderline = TRUE;
                     SelectObject(dc, link = CreateFontIndirectW(&f));
                 }
-                RECT t = { r.left + S(28), first, r.right + S(1), r.bottom };
+                RECT t = { r.left + S(30), first, r.right + S(1), r.bottom };
                 DrawTextW(dc, l.text.c_str(), -1, &t, DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
                 RestoreDC(dc, keep);
                 if (link) DeleteObject(link);
@@ -265,12 +319,12 @@ static void PaintPane() {
         if (v && !IsRectEmpty(&g_paneBodies[2])) {
             const RECT& b = g_paneBodies[2];
             IntersectClipRect(dc, b.left + 1, b.top, b.right - 1, b.bottom - 1);
-            PaneDetails(dc, *v, b.top + S(10) - g_paneOut[2], true);
+            PaneDetails(dc, *v, b.top + PaneTop(2) - g_paneOut[2], true);
         }
     }
     BitBlt(to, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
     RestoreDC(dc, state);
-    DeleteObject(bmp);
+    if (g_paneSlide.on) g_paneStill = bmp; else DeleteObject(bmp);
     DeleteDC(dc);
     EndPaint(g_pane, &ps);
 }

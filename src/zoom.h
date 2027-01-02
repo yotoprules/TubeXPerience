@@ -5,8 +5,10 @@
 // The size of the window's own parts is an option, [Window] InterfaceSize.
 
 static const int ZOOMS[] = { 50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200 };
-enum { ZOOM_COUNT = sizeof ZOOMS / sizeof *ZOOMS, TIMER_ZOOM = 81, ZOOM_WAIT = 40 };
+enum { ZOOM_COUNT = sizeof ZOOMS / sizeof *ZOOMS, TIMER_ZOOM = 81, TIMER_ZOOM_DONE = 83, ZOOM_WAIT = 10 };
 static int g_zoomWant = 100, g_zoomWheel;
+static bool g_zoomDue;                 // TIMER_ZOOM is on
+static struct { int steps, all, longest; } g_zoomTimes;       // for the log
 
 static void ReadSize() {
     int z = _wtoi(Ini(L"Window", L"InterfaceSize", L"100").c_str());
@@ -22,7 +24,9 @@ static void ReadZoom() {
 static void ZoomTo(int z) {
     if (z == g_zoomWant) return;
     g_zoomWant = z;
-    SetTimer(g_main, TIMER_ZOOM, ZOOM_WAIT, NULL);     // several steps that come at once are one
+    // Several steps that come at once are one, but it does not wait until no more of them come.
+    if (!g_zoomDue) SetTimer(g_main, TIMER_ZOOM, ZOOM_WAIT, NULL);
+    g_zoomDue = true;
 }
 
 static void ZoomBy(int steps) {
@@ -45,12 +49,29 @@ static void ApplySize() {
 
 static void ZoomTimer() {
     KillTimer(g_main, TIMER_ZOOM);
+    g_zoomDue = false;
     if (g_zoomWant == g_zoom) return;
+    LONGLONG start = Micros();
     g_zoom = g_zoomWant;
     Rescale(g_screenDpi, NULL);
-    WritePrivateProfileStringW(L"Window", L"Zoom", Num(g_zoom).c_str(), g_ini.c_str());
+    HWND lists[] = { g_list, g_sideList, g_pageList };
+    for (int i = 0; i < 3; i++) UpdateWindow(lists[i]);
     ShowZoom();
+    int took = (int)(Micros() - start) / 1000;
+    g_zoomTimes.steps++;
+    g_zoomTimes.all += took;
+    if (took > g_zoomTimes.longest) g_zoomTimes.longest = took;
+    SetTimer(g_main, TIMER_ZOOM_DONE, 1000, NULL);
     Status(L"Zoom: " + Num(g_zoom) + L"%" + (g_zoom == 100 ? L"" : L". Press Ctrl+0 for the normal size."));
+}
+
+// A while after the last step. A disk or a virus scanner would hold up each of them.
+static void ZoomDone() {
+    KillTimer(g_main, TIMER_ZOOM_DONE);
+    if (!g_zoomTimes.steps) return;
+    WritePrivateProfileStringW(L"Window", L"Zoom", Num(g_zoom).c_str(), g_ini.c_str());
+    Log(L"Zoom: " + Num(g_zoom) + L"%, " + Num(g_zoomTimes.steps) + L" steps, " + Num(g_zoomTimes.all / g_zoomTimes.steps) + L" ms for one, at most " + Num(g_zoomTimes.longest) + L" ms");
+    ZeroMemory(&g_zoomTimes, sizeof g_zoomTimes);
 }
 
 // ---------------------------------------------------------------- the button in the status bar

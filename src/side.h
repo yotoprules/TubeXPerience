@@ -1054,7 +1054,7 @@ static void WantPanel() {
 static void SideAhead() {
     Sized as(CONTENT);
     KillTimer(g_sideList, TIMER_AHEAD);
-    if (!g_smooth || !g_sideList || (!ShowsNext() && g_sideMode != SIDE_COMMENTS)) return;
+    if (!(g_smooth || g_refit) || !g_sideList || (!ShowsNext() && g_sideMode != SIDE_COMMENTS)) return;
     RECT rc;
     GetClientRect(g_sideList, &rc);
     int top = g_sideScroll - S(300), bottom = g_sideScroll + rc.bottom + S(400);
@@ -1062,8 +1062,8 @@ static void SideAhead() {
     for (size_t i = 0; i < (similar ? g_next.size() : g_comments.size()); i++) {
         int y = similar ? S(8) + (int)i * SimilarRow() : g_comments[i].y, h = similar ? SideThumbH() : g_comments[i].h;
         Picture* p = similar ? &g_next[i].thumb : &g_comments[i].photo;
-        if (y + h < top || y > bottom || p->state != PIC_HERE || p->bitmap) continue;
         int a = !similar && g_comments[i].depth ? (int)SMALL_AVATAR : (int)AVATAR;
+        if (y + h < top || y > bottom || p->state != PIC_HERE || Fits(p, similar ? SideThumbW() : a)) continue;
         bool here = similar ? Unpacked(p, SideThumbW(), SideThumbH(), S(6), ColorOf(SHADE_PAGE))
                             : Unpacked(p, a, a, a / 2, ColorOf(SHADE_PAGE));
         if (!here && !g_unpacked) return;
@@ -1078,14 +1078,14 @@ static void SideAhead() {
 static void PageAhead() {
     Sized as(CONTENT);
     KillTimer(g_pageList, TIMER_AHEAD);
-    if (!g_smooth || !PageOn()) return;
+    if (!(g_smooth || g_refit) || !PageOn()) return;
     RECT rc;
     GetClientRect(g_pageList, &rc);
     int top = g_pageScroll - g_pageComments - S(300), bottom = top + rc.bottom + S(700);
     for (size_t i = 0; i < g_comments.size(); i++) {
         Comment& c = g_comments[i];
-        if (c.y + c.h < top || c.y > bottom || c.photo.state != PIC_HERE || c.photo.bitmap) continue;
         int a = c.depth ? (int)SMALL_AVATAR : (int)AVATAR;
+        if (c.y + c.h < top || c.y > bottom || c.photo.state != PIC_HERE || Fits(&c.photo, a)) continue;
         bool here = Unpacked(&c.photo, a, a, a / 2, ColorOf(SHADE_PAGE));
         if (!here && !g_unpacked) return;
         if (!here || !c.photo.grey) continue;
@@ -1293,7 +1293,7 @@ static RECT RemoveSpot() {
 static void DrawSimilar(HDC dc, HDC mem, int i, int y, int w) {
     Video& v = g_next[i];
     int row = y;
-    DrawPicture(dc, mem, &v.thumb, S(8), y, SideThumbW(), SideThumbH(), S(6), ColorOf(SHADE_PAGE), g_sideGlide.on);
+    DrawPicture(dc, mem, &v.thumb, S(8), y, SideThumbW(), SideThumbH(), S(6), ColorOf(SHADE_PAGE), g_sideGlide.on || Refits(&v.thumb, SideThumbW()));
     if (!v.duration.empty()) DrawLength(dc, v.duration, S(8) + SideThumbW(), y + SideThumbH() - (WatchedPercent(v) ? S(4) : 0));
     DrawWatched(dc, v, S(8), y + SideThumbH(), SideThumbW());
     int x = SideText().x, room = w - x - S(6);
@@ -1330,7 +1330,7 @@ static void DrawComment(HDC dc, HDC mem, Comment& c, int y, int w) {
     COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY), link = ColorOf(SHADE_LINK);
     if (!c.id.empty()) {
         int a = p.photo.right - p.photo.left;
-        DrawPicture(dc, mem, &c.photo, p.photo.left, p.photo.top, a, a, a / 2, ColorOf(SHADE_PAGE), g_sideGlide.on || g_pageGlide.on);
+        DrawPicture(dc, mem, &c.photo, p.photo.left, p.photo.top, a, a, a / 2, ColorOf(SHADE_PAGE), g_sideGlide.on || g_pageGlide.on || Refits(&c.photo, a));
         if (!c.badge.empty()) {
             RECT b = p.name;
             OffsetRect(&b, 0, -g_lineH);
@@ -1545,7 +1545,8 @@ static void KeepNext() {
     WritePrivateProfileStringW(L"Window", L"UpNext", g_pageNext ? L"1" : L"0", g_ini.c_str());
 }
 
-static void SetBigVideo(bool on);      // see main.cpp
+static void SetBigVideo(bool on);      // see controls.h
+static void PressMute();
 
 static bool SideCommand(int id) {
     switch (id) {
@@ -1559,6 +1560,9 @@ static bool SideCommand(int id) {
     case IDC_SIDECLOSE: OpenSide(SIDE_NONE); KeepNext(); return true;
     case IDC_PREVIOUS: PressPrevious(); break;
     case IDC_LARGE: SetBigVideo(!g_bigVideo); break;
+    case IDC_MUTE: PressMute(); break;
+    case IDC_EARLY: SeekTo(g_pos - 10); break;
+    case IDC_LATE: SeekTo(g_pos + 10); break;
     case IDC_SORT: PressSort(); break;
     case IDC_SEND: SendComment(); return true;
     case IDC_NOREPLY: CancelReply(); return true;
