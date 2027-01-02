@@ -89,7 +89,7 @@ The first such video can take almost a minute to start on a Pentium 4, because a
 
 ## Signing in
 
-Press **Sign in**, open the address it shows on a phone or another PC, type in the code and allow access. Google calls TubeXPerience "YouTube on TV". You never type a password into TubeXPerience.
+Press **Sign in**, open the address it shows on a phone or another PC, type in the code and allow access. To do it on this PC, click the address to open it in your browser, and click the code to copy it. Google calls TubeXPerience "YouTube on TV". You never type a password into TubeXPerience.
 
 If your account has more than one channel, click your name to switch. **Sign out** is in the same menu. Searching doesn't use your account.
 
@@ -122,7 +122,7 @@ These need you to be signed in, and use the channel you picked at the top right.
 
 ## Website sign-in
 
-Writing in most live chats, and the whole watch history for some accounts, need the sign-in of YouTube's website. TubeXPerience can use the one of a browser, if you copy its cookies over once.
+Writing in most live chats, and the whole watch history for some accounts, need the sign-in of YouTube's website. It also helps when YouTube takes TubeXPerience for a robot ("Sign in to confirm you're not a bot"): then the video is asked for again with these cookies, or, without them, with the sign-in with a code. Videos that play without your account are still asked for without it. TubeXPerience can use the one of a browser, if you copy its cookies over once.
 
 **Whoever gets these cookies can use your account.** Choose an add-on that keeps them on your PC, and never send the file to anyone.
 

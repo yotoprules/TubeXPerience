@@ -29,7 +29,9 @@ struct Saving {
     SavingStage stage;
     Str id, title, channel;
     Via via;                           // who YouTube is asked as, see restricted.h
-    bool keyWait, ageLimit, live;
+    int viaTried;                      // as g_viaTried
+    Refusal refusal;
+    bool keyWait, live;
     bool helperWait;                   // starts over when the helpers are there
     Str error;
     int length, tries;
@@ -217,7 +219,9 @@ static void AskForSaving(Saving* s) {
     if (!s->via) cmd += L" --extractor-args \"youtube:player_client=visionos\" -- " + VideoLink(s->id);
     else if (!UserOptions(s->via, s->id, window, &cmd, &in, &why)) { if (SavingOf(window)) HelperMissing(s, why); return; }
     s->error.clear();
-    s->ageLimit = false;
+    s->refusal.now = false;
+    if (s->via) s->viaTried |= 1 << s->via;
+    else { s->viaTried = 0; s->refusal = Refusal(); }
     RunForSaving(s, cmd, dir, in);
 }
 
@@ -347,7 +351,7 @@ static void OnSavingLine(Saving* s, const std::string& raw) {
         return;
     }
     Log(L"yt-dlp: " + l);
-    if (SaysAgeLimit(l)) s->ageLimit = true;
+    NoteRefusal(l, &s->refusal);
     if (l.compare(0, 6, L"ERROR:") == 0) s->error = l;
 }
 
@@ -371,16 +375,15 @@ static void OnSavingExit(Saving* s) {
     }
     if (s->live) { SavingFailed(s, L"This video is live. It can be downloaded once it is over."); return; }
     if (s->films.empty() && s->tracks.empty()) {
-        Via next = NextVia(s->via, s->ageLimit);
+        Via next = NextVia(s->viaTried, s->refusal);
         if (next) {
             s->via = next;
             SavingText(s, L"Asking YouTube with your account...");
             AskForSaving(s);
             return;
         }
-        SavingFailed(s, s->ageLimit ? Str(s->via ? L"YouTube does not show this age-restricted video to your account." :
-                         L"This video is age-restricted. To download it, sign in with an account that has its age confirmed.") :
-                     s->error.empty() ? Str(L"YouTube has nothing of this video that can be downloaded.") : s->error);
+        Str why = WhyRefused(s->viaTried, s->refusal);
+        SavingFailed(s, !why.empty() ? why : s->error.empty() ? Str(L"YouTube has nothing of this video that can be downloaded.") : s->error);
         return;
     }
     s->stage = SAVING_CHOICE;

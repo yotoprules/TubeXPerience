@@ -527,11 +527,42 @@ static LRESULT CALLBACK AccountProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
-static int CodeLine(HDC dc, HFONT font, COLORREF color, const Str& s, int y, int w) {
+static void CopyText(const Str& s);    // see menu.h for these
+static void OpenWeb(const Str& address);
+
+// The address and the code on the sign-in page can be clicked.
+enum CodeSpot { SPOT_NONE, SPOT_ADDRESS, SPOT_CODE, SPOTS };
+static RECT g_codeSpots[SPOTS];
+static std::string g_codeCopied;       // the code that is on the clipboard
+
+static CodeSpot CodeSpotAt(HWND h) {
+    POINT p;
+    GetCursorPos(&p);
+    ScreenToClient(h, &p);
+    for (int i = SPOT_ADDRESS; i < SPOTS; i++) if (PtInRect(&g_codeSpots[i], p)) return (CodeSpot)i;
+    return SPOT_NONE;
+}
+
+static void PressCodeSpot(HWND h) {
+    CodeSpot s = CodeSpotAt(h);
+    if (s == SPOT_ADDRESS) OpenWeb(L"https://www." + FromUtf8(g_code.address));
+    if (s == SPOT_CODE) {
+        CopyText(FromUtf8(g_code.code));
+        g_codeCopied = IsClipboardFormatAvailable(CF_UNICODETEXT) && GetClipboardOwner() == g_main ? g_code.code : std::string();
+        InvalidateRect(h, NULL, FALSE);
+    }
+}
+
+// spot: gets the place of the text itself, if given.
+static int CodeLine(HDC dc, HFONT font, COLORREF color, const Str& s, int y, int w, RECT* spot = NULL) {
     SelectObject(dc, font);
     SetTextColor(dc, color);
     RECT r = { S(16), y, w - S(16), y };
     DrawTextW(dc, s.c_str(), -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+    if (spot) {
+        int wide = r.right - r.left;
+        SetRect(spot, (w - wide) / 2, r.top, (w - wide) / 2 + wide, r.bottom);
+    }
     r.left = S(16);
     r.right = w - S(16);
     DrawTextW(dc, s.c_str(), -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_CENTER);
@@ -541,7 +572,10 @@ static int CodeLine(HDC dc, HFONT font, COLORREF color, const Str& s, int y, int
 static LRESULT CALLBACK CodeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     Sized as(WINDOW);
     if (m == WM_ERASEBKGND) return 1;
+    if (m == WM_LBUTTONUP) { PressCodeSpot(h); return 0; }
+    if (m == WM_SETCURSOR && LOWORD(lp) == HTCLIENT && CodeSpotAt(h)) { SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_HAND)); return TRUE; }
     if (m != WM_PAINT) return DefWindowProcW(h, m, wp, lp);
+    ZeroMemory(g_codeSpots, sizeof g_codeSpots);
     PAINTSTRUCT ps;
     HDC to = BeginPaint(h, &ps), dc = CreateCompatibleDC(to);
     RECT rc;
@@ -558,10 +592,16 @@ static LRESULT CALLBACK CodeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     else if (g_code.code.empty())
         CodeLine(dc, g_font, grey, L"Getting a code...", y, w);
     else {
-        y = CodeLine(dc, g_font, grey, L"1. On your phone or another PC, open", y, w) + S(4);
-        y = CodeLine(dc, g_large, dark, FromUtf8(g_code.address), y, w) + S(20);
-        y = CodeLine(dc, g_font, grey, L"2. Type in this code", y, w) + S(4);
-        y = CodeLine(dc, g_huge, dark, FromUtf8(g_code.code), y, w) + S(20);
+        y = CodeLine(dc, g_font, grey, L"1. Open this page on your phone or another PC, or click it to open it here", y, w) + S(4);
+        LOGFONTW line;
+        GetObjectW(g_large, sizeof line, &line);
+        line.lfUnderline = TRUE;
+        HFONT link = CreateFontIndirectW(&line);
+        y = CodeLine(dc, link, ColorOf(SHADE_LINK), FromUtf8(g_code.address), y, w, &g_codeSpots[SPOT_ADDRESS]) + S(20);
+        SelectObject(dc, g_font);
+        DeleteObject(link);
+        y = CodeLine(dc, g_font, grey, g_codeCopied == g_code.code ? L"2. Type in this code. It is copied, so you can also paste it" : L"2. Type in this code, or click it to copy it", y, w) + S(4);
+        y = CodeLine(dc, g_huge, dark, FromUtf8(g_code.code), y, w, &g_codeSpots[SPOT_CODE]) + S(20);
         y = CodeLine(dc, g_font, grey, L"3. Choose your account and allow access. Google calls this program \"YouTube on TV\".", y, w) + S(28);
         CodeLine(dc, g_font, grey, L"This page closes by itself when you are done. The code works for another " +
                  Num(g_codeMinutes) + (g_codeMinutes == 1 ? L" minute." : L" minutes."), y, w);

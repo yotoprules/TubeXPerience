@@ -3,7 +3,7 @@
 enum { IDC_COOKIES = 980, IDC_COOKIES_FILE, IDC_COOKIES_REMOVE, IDC_COOKIES_BROWSER };
 
 // What the window says that the cookies are for.
-#define WEBSITE_USES L"such as live chat messages, the whole watch history and perhaps age-restricted videos"
+#define WEBSITE_USES L"such as live chat messages, the whole watch history and videos for which it takes TubeXPerience for a robot"
 
 static void CheckWebsite() {
     Status(L"Checking the website sign-in...");

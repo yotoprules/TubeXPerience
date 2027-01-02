@@ -10,6 +10,8 @@ A new look, like Windows XP and its media player, with a video page as on the we
 - Options has a size for the whole interface, 80% to 150%.
 - New icons, and a bar with the player's buttons like the one of Windows Media Player 9. Its speaker switches the sound off and on.
 - You can search and open other lists while a video is on the screen.
+- When YouTube takes TubeXPerience for a robot, the video is asked for again with your sign-in, if there is one.
+- On the sign-in page, a click on the address opens it, and a click on the code copies it.
 - More videos fit into the window, because their pictures follow its width.
 
 **To install:** download and run `TubeXPerience-0.22-setup.exe`. It needs no administrator. If you prefer no installer, extract `TubeXPerience-0.22.zip` to a folder that the program can write to, and run `TubeXPerience.exe`. If yt-dlp or the player is missing, TubeXPerience offers to download them, 35 to 55 MB together with the helpers. TubeXPerience 0.14 and newer offer this update themselves.

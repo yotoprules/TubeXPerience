@@ -151,10 +151,16 @@ static Str g_newSound, g_newFilm;       // those links. One that was not needed 
 static bool g_soundWaits, g_filmWaits;  // which of them YouTube has refused
 static int g_filmWaiting;               // g_filmSerial of that picture: the user can pick another meanwhile
 static Str g_ytError;
-static bool g_ageLimit;            // yt-dlp says that the video is age-restricted
+// Why YouTube did not give the video to a stranger, as yt-dlp says.
+struct Refusal {
+    bool age, robot, oldCookies;   // age-restricted, "confirm you're not a bot", cookies that have run out
+    bool now;                      // one of the first two was said by the last answer, not only by an earlier one
+};
+static Refusal g_refusal;
 // Who the video that is playing was asked for as: nobody, or the user, with one of the two sign-ins.
 enum Via { VIA_NOBODY, VIA_CODE, VIA_WEBSITE };
 static Via g_via;
+static int g_viaTried;             // the ways that YouTube was asked in for this video, 1 << Via for each
 static bool g_keyWait;             // g_job waits for a key of the account, see restricted.h
 static Str g_busyText;
 
@@ -692,7 +698,8 @@ static bool RunYtDlp(Job job, const Str& address, const Str& busy) {
     g_ytIn = NULL;
     g_job = job;
     g_ytError.clear();
-    g_ageLimit = false;
+    g_refusal = Refusal();
+    g_viaTried = 0;
     g_busySince = GetTickCount();
     g_busyText = busy;
     Status(busy + L"...");
@@ -1383,6 +1390,7 @@ static void Play(const Str& id, const Str& title) {
     SubsNewVideo();
     g_attempts = g_renewals = g_filmRefusals = 0;
     g_via = VIA_NOBODY;
+    g_viaTried = 0;
     g_mpvFailed = false;
     g_resume = ResumePosition();
     g_views.clear();
@@ -3055,7 +3063,7 @@ static void OnYtDlpLine(const std::string& raw) {
     if (l == L"@@LIST") { if (g_job == JOB_SEARCH) FinishYtDlp(); return; }
     if (l.compare(0, 2, L"@@") != 0) {
         Log(L"yt-dlp: " + l);
-        if (SaysAgeLimit(l)) g_ageLimit = true;
+        NoteRefusal(l, &g_refusal);
         if (l.compare(0, 8, L"WARNING:") && l.compare(0, 11, L"Deprecated ")) g_ytError = l;
         return;
     }
