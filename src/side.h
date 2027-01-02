@@ -823,9 +823,13 @@ static void OnSide(Fetch* f) {
 
 static int SideWidth() { RECT rc; GetClientRect(g_sideList, &rc); return rc.right; }
 
-// Up next: the text is beside the picture, or below it if the zoom leaves too little room there.
-static bool Stacked() { return SideWidth() < SIDE_THUMB + S(100); }
-static int SideThumbW() { int room = SideWidth() - S(16); return SIDE_THUMB < room || room < S(40) ? (int)SIDE_THUMB : room; }
+// Up next: the text is beside the picture, which is smaller in a narrow panel. Only if the zoom leaves too little room
+// for both is the text below it.
+static bool Stacked() { return SideWidth() < S(24) + S(78) + S(106); }
+static int SideThumbW() {
+    int room = SideWidth() - (Stacked() ? S(16) : S(24) + S(SideWidth() < S(310) ? 106 : 120));
+    return SIDE_THUMB < room || room < S(40) ? (int)SIDE_THUMB : room;
+}
 static int SideThumbH() { return SideThumbW() * 9 / 16; }
 static int TitleLines() { return Stacked() ? 2 : 3; }
 

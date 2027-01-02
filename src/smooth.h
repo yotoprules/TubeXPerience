@@ -91,6 +91,19 @@ struct VBlank {
     }
 };
 
+// For the log: when Windows puts the windows together, and when our steps begin, both counted from the moment of the
+// monitor, in microseconds.
+struct Phase {
+    int least, most, count;
+    void Add(int us) { if (!count || us < least) least = us; if (!count || us > most) most = us; count++; }
+};
+static Phase g_composed, g_stepped;
+
+// A step that is not done yet when Windows puts the windows together is seen in the next picture of the monitor, or half
+// of it in this one. Windows does that soon after the monitor's moment, when a step of several milliseconds would still
+// be on its way. So where there is time for it, a step begins later, and is done well before the next time.
+static int StepDelay(int frame) { return OneProcessor() || frame < 10000 ? 0 : frame * 2 / 5; }
+
 static DWORD WINAPI FrameThread(void*) {
     static VBlank blank;
     HMODULE dwm = LoadLibraryW(L"dwmapi.dll");                 // since Vista
@@ -106,7 +119,7 @@ static DWORD WINAPI FrameThread(void*) {
         DWM_TIMING_INFO info;
         ZeroMemory(&info, sizeof info);
         info.cbSize = sizeof info;
-        LARGE_INTEGER f;
+        LARGE_INTEGER f = {};
         // With several monitors, this is the one that DwmFlush waits for.
         if (monitor && timing && timing(NULL, &info) == S_OK && QueryPerformanceFrequency(&f)) {
             LONGLONG us = (LONGLONG)info.qpcRefreshPeriod * 1000000 / f.QuadPart;
@@ -130,6 +143,17 @@ static DWORD WINAPI FrameThread(void*) {
                 else if (quick > 3) monitor = false;
                 next = Micros();
                 clock = MonitorTime(clock, next, frame);
+                if (direct) {
+                    info.cbSize = sizeof info;
+                    if (timing && timing(NULL, &info) == S_OK && f.QuadPart) {
+                        LONGLONG at = (LONGLONG)(info.qpcCompose / f.QuadPart * 1000000 + info.qpcCompose % f.QuadPart * 1000000 / f.QuadPart);
+                        int after = (int)((at - next) % frame);
+                        g_composed.Add(after < 0 ? after + frame : after);
+                    }
+                    int rest = StepDelay(frame) - (int)(Micros() - next);
+                    if (rest >= 1000) Sleep((rest + 500) / 1000);
+                    g_stepped.Add((int)(Micros() - next));
+                }
             } else {
                 clock = 0;
                 next += frame;

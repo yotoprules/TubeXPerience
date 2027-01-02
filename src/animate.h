@@ -37,6 +37,7 @@ static void LogSteps(bool side, LONGLONG start) {
     if (side != was || !l.steps) {       // what was spent on the other list does not count
         l.steps = l.all = l.longest = l.late = l.gap = l.uneven = 0;
         ZeroMemory(&g_spent, sizeof g_spent);
+        g_composed = g_stepped = Phase();
         was = side;
     }
     int gap = l.last ? (int)(start - l.last) : 0;
@@ -49,11 +50,12 @@ static void LogSteps(bool side, LONGLONG start) {
     if (gap && (gap < g_frameLong * 6 / 10 || gap > g_frameLong * 14 / 10)) l.uneven++;
     if (l.last || l.steps < 20 || (l.said && GetTickCount() - l.said < 30000)) return;
     int n = l.steps;
-    wchar_t s[700];
+    wchar_t s[900];
     wsprintfW(s, L"Smooth scrolling, %s: %d steps, %d us for one (scroll bar %d and at most %d, move %d, draw %d, copy %d), at most %d ms. "
-              L"%d of them after more than one picture of the monitor (%d us, %s), at most %d ms apart. %d pictures unpacked, %d us for one. %d us ahead, %d parts late, %d uneven%s", side ? L"side panel" : L"videos", n, l.all / n,
+              L"%d of them after more than one picture of the monitor (%d us, %s), at most %d ms apart. %d pictures unpacked, %d us for one. %d us ahead, %d parts late, %d uneven%s. Windows composes %d to %d us after the monitor, steps begin %d to %d after", side ? L"side panel" : L"videos", n, l.all / n,
               g_spent.bar / n, g_spent.barMost, g_spent.move / n, g_spent.draw / n, g_spent.copy / n, l.longest / 1000, l.late, g_frameLong, g_frameTime ? g_vblank ? L"with the monitor" : L"in step" : L"by the clock", l.gap / 1000,
-              g_spent.unpacked, g_spent.unpacked ? g_spent.unpack / g_spent.unpacked : 0, g_spent.ahead / n, g_spent.parts, l.uneven, g_started ? L", next to a video" : L"");
+              g_spent.unpacked, g_spent.unpacked ? g_spent.unpack / g_spent.unpacked : 0, g_spent.ahead / n, g_spent.parts, l.uneven, g_started ? L", next to a video" : L"",
+              g_composed.least, g_composed.most, g_stepped.least, g_stepped.most);
     Log(s);
     l.said = GetTickCount();
     l.steps = 0;
