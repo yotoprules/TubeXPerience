@@ -307,7 +307,12 @@ static Str Since(DWORD start) {
     return Num(t / 10) + L"." + Num(t % 10) + L" s";
 }
 
-static void Status(const Str& s) { SendMessageW(g_status, SB_SETTEXTW, 0, (LPARAM)s.c_str()); }
+static void Status(const Str& s) {
+    static Str shown;
+    if (s == shown && !s.empty()) return;        // or the bar would be drawn again for nothing
+    shown = s;
+    SendMessageW(g_status, SB_SETTEXTW, 0, (LPARAM)s.c_str());
+}
 
 static Str LastErrorText(DWORD e) {
     wchar_t b[512] = L"";
@@ -1861,6 +1866,19 @@ static HWND Child(const wchar_t* cls, const wchar_t* text, DWORD style, int id, 
     return h;
 }
 
+static int g_movesLast;                // the slide is over, and what takes the place is being laid out below the picture.
+                                       // 2: what is on the screen stays until that picture goes, see LastLayout
+static UINT Still() { return g_movesLast == 2 ? SWP_NOREDRAW | SWP_NOCOPYBITS : 0; }
+
+// For what Layout puts somewhere, shows or hides.
+static void PutAt(HWND h, int x, int y, int w, int high) { SetWindowPos(h, NULL, x, y, w, high, SWP_NOZORDER | SWP_NOACTIVATE | Still()); }
+
+static void Show(HWND h, bool on) {
+    if (!Still()) { ShowWindow(h, on ? SW_SHOW : SW_HIDE); return; }
+    if (on == !!(GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE)) return;
+    SetWindowPos(h, NULL, 0, 0, 0, 0, (on ? SWP_SHOWWINDOW : SWP_HIDEWINDOW) | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | Still());
+}
+
 // ---------------------------------------------------------------- the grid of videos
 
 static int g_scroll, g_selected, g_columns = 1, g_wheel, g_pressed = -1;
@@ -3117,17 +3135,17 @@ static void HoldControls(HWND parent) {
 static void ShowControls(bool on) {
     HWND c[] = { g_pause, g_previous, g_forward, g_mute, g_early, g_late, g_seek, g_time, g_quality, g_volume, g_largeButton, g_full, g_speedList,
                  g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
-    if (!on) for (size_t i = 0; i < sizeof c / sizeof *c; i++) ShowWindow(c[i], SW_HIDE);
+    if (!on) for (size_t i = 0; i < sizeof c / sizeof *c; i++) Show(c[i], false);
 }
 
 // The list, and what stands above it, between left and right.
 static void LayoutLists(int left, int top, int right, int bottom) {
     int w = right - left, head = LayoutChannel(left, top, w);
     head += LayoutFilters(left, top + head);
-    MoveWindow(g_codeView, left, top, w, bottom - top, TRUE);
-    MoveWindow(g_list, left, top + head, w, bottom - top - head, TRUE);
-    ShowWindow(g_list, !g_playerView && !g_signing ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_codeView, !g_playerView && g_signing ? SW_SHOW : SW_HIDE);
+    PutAt(g_codeView, left, top, w, bottom - top);
+    PlaceList(g_list, left, top + head, w, bottom - top - head);
+    Show(g_list, !g_playerView && !g_signing);
+    Show(g_codeView, !g_playerView && g_signing);
 }
 
 // The video page, in the same place.
@@ -3139,7 +3157,7 @@ static void LayoutPage(int left, int top, int right, int bottom) {
     if (!there || g_sideHidden) side = 0;
     int w = all - side - 2 * edge, head = High(16) + S(36);
     bool button = w > T(330);
-    MoveWindow(g_watchHead, left + edge, top, w - (button ? T(112) : 0), head, TRUE);
+    Put(g_watchHead, left + edge, top, w - (button ? T(112) : 0), head);
     Put(g_headSubscribe, left + edge + w - T(104), top + (head - S(25)) / 2, T(104), S(25), button);
     // The texts below the video keep some of the height, so with a wide window it is the height that limits the video.
     int room = bottom - top - head, texts = room * (g_smallVideo ? 50 : 27) / 100;
@@ -3148,7 +3166,7 @@ static void LayoutPage(int left, int top, int right, int bottom) {
     if (high > room - BAR_HEIGHT - texts) high = room - BAR_HEIGHT - texts;
     if (high < S(110)) high = S(110);
     int y = top + head;
-    MoveWindow(g_video, left + edge, y, w, high, TRUE);
+    PutAt(g_video, left + edge, y, w, high);
     y += high;
     SetRect(&g_barAt, left + edge, y, left + edge + w, y + BAR_HEIGHT);
     LayoutBar(left + edge, y, w, false);
@@ -3157,13 +3175,13 @@ static void LayoutPage(int left, int top, int right, int bottom) {
     HoldWriting(g_writeOpen ? g_main : g_side);
     if (g_writeOpen) end -= LayoutWriting(left + edge - S(8), w + S(16), bottom);
     HWND c[] = { g_writeText, g_write, g_send };
-    for (int i = 0; i < 3; i++) ShowWindow(c[i], g_writeOpen ? SW_SHOW : SW_HIDE);
-    if (!g_writeOpen) ShowWindow(g_noReply, SW_HIDE);
-    MoveWindow(g_pageList, left + edge, y, w + edge - S(2), end - y > 0 ? end - y : 0, TRUE);
+    for (int i = 0; i < 3; i++) Show(c[i], g_writeOpen);
+    if (!g_writeOpen) Show(g_noReply, false);
+    PlaceList(g_pageList, left + edge, y, w + edge - S(2), end - y > 0 ? end - y : 0);
     int x = PanelAt(right - side, side);
-    if (side && g_sideLeaving) MoveWindow(g_side, x, top, side, bottom - top, TRUE);
+    if (side && g_sideLeaving) PutAt(g_side, x, top, side, bottom - top);
     else if (side) LayoutSide(x, top, side, bottom - top);
-    ShowWindow(g_side, side ? SW_SHOW : SW_HIDE);
+    Show(g_side, side);
 }
 
 // The large video, and full screen. What stands next to the video takes its room from it. In full screen it reaches
@@ -3179,12 +3197,12 @@ static void LayoutLarge(int w, int h) {
         g_barWidth = vw < T(560) ? w : vw;
         PlaceBar();
     }
-    MoveWindow(g_video, 0, 0, vw, vh, TRUE);
+    PutAt(g_video, 0, 0, vw, vh);
     int sideH = !bars && vw < T(560) ? vh - BAR_HEIGHT : vh;
-    if (side && g_sideLeaving) MoveWindow(g_side, PanelAt(vw, side), 0, side, sideH, TRUE);
+    if (side && g_sideLeaving) PutAt(g_side, PanelAt(vw, side), 0, side, sideH);
     else if (side) LayoutSide(PanelAt(vw, side), 0, side, sideH);
     LayoutBar(0, bars ? vh : 0, bars ? w : g_barWidth, true);
-    ShowWindow(g_side, side ? SW_SHOW : SW_HIDE);
+    Show(g_side, side);
 }
 
 static void Layout() {
@@ -3198,7 +3216,7 @@ static void Layout() {
     RECT rs;
     GetWindowRect(g_status, &rs);
     if (bars) h -= rs.bottom - rs.top;
-    ShowWindow(g_status, bars ? SW_SHOW : SW_HIDE);
+    Show(g_status, bars);
     SplitStatus();
 
     g_toolsShown = tools;
@@ -3210,19 +3228,19 @@ static void Layout() {
     Put(g_pane, PaneX(), top, left, h - top, tools);
     if (!tools) ShowWindow(g_back, SW_SHOW);
 
-    ShowWindow(g_video, g_playerView ? SW_SHOW : SW_HIDE);
+    Show(g_video, g_playerView);
     ShowControls(g_playerView);
     LayoutLists(tools ? left : 0, TOOL_HEIGHT, w, h);
-    if (!g_playerView) ShowWindow(g_side, SW_HIDE);
+    if (!g_playerView) Show(g_side, false);
     else if (PageOn()) LayoutPage(left, top, w, h);
     else LayoutLarge(w, h);
     HWND page[] = { g_watchHead, g_pageList };
-    for (int i = 0; i < 2; i++) ShowWindow(page[i], PageOn() ? SW_SHOW : SW_HIDE);
-    if (!PageOn()) ShowWindow(g_headSubscribe, SW_HIDE);
+    for (int i = 0; i < 2; i++) Show(page[i], PageOn());
+    if (!PageOn()) Show(g_headSubscribe, false);
     if (g_playerView) MpvFit();
     ShowWindow(g_bar, !bars && (g_barShown || g_barSlide.on) ? SW_SHOWNA : SW_HIDE);
     if (!bars && g_barShown) RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
-    if (had != g_toolsShown || !EqualRect(&bar, &g_barAt)) InvalidateRect(g_main, NULL, TRUE);
+    if (!Still() && (had != g_toolsShown || !EqualRect(&bar, &g_barAt))) InvalidateRect(g_main, NULL, TRUE);
 }
 
 // Full screen: the controls come up when the mouse moves near the bottom edge, and go shortly
@@ -3278,12 +3296,36 @@ static LRESULT CALLBACK VideoProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
+// Draws in memory first, so that nobody sees one color and then the next above it. A Pentium 4 draws at once.
+static void PaintWhole(HDC to, void (*paint)(HDC)) {
+    RECT r;
+    if (OneProcessor()) { paint(to); return; }
+    if (GetClipBox(to, &r) <= NULLREGION) return;
+    HDC dc = CreateCompatibleDC(to);
+    HBITMAP bmp = CreateCompatibleBitmap(to, r.right - r.left, r.bottom - r.top);
+    if (!dc || !bmp) paint(to);
+    else {
+        int state = SaveDC(dc);
+        SelectObject(dc, bmp);
+        SetWindowOrgEx(dc, r.left, r.top, NULL);
+        paint(dc);
+        BitBlt(to, r.left, r.top, r.right - r.left, r.bottom - r.top, dc, r.left, r.top, SRCCOPY);
+        RestoreDC(dc, state);
+    }
+    if (bmp) DeleteObject(bmp);
+    if (dc) DeleteDC(dc);
+}
+
+static void PaintFullBar(HDC dc) {
+    RECT rc = { 0, 0, g_barWidth, BAR_HEIGHT };
+    PaintBar(dc, rc);
+}
+
 static LRESULT CALLBACK BarProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     Sized as(WINDOW);
     if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     if (m == WM_ERASEBKGND) {
-        RECT rc = { 0, 0, g_barWidth, BAR_HEIGHT };
-        PaintBar((HDC)wp, rc);
+        PaintWhole((HDC)wp, PaintFullBar);
         return 1;
     }
     if (m == WM_COMMAND || m == WM_HSCROLL || m == WM_DRAWITEM) return SendMessageW(g_main, m, wp, lp);
@@ -3484,7 +3526,7 @@ static void CreateControls() {
     CreatePane();
     g_list = Child(L"TxpGrid", L"", WS_TABSTOP | WS_VSCROLL, IDC_LIST);
     g_video = Child(L"TxpVideo", L"", WS_CLIPCHILDREN, 0);
-    g_bar = CreateWindowExW(WS_EX_TOOLWINDOW, L"TxpBar", L"", WS_POPUP, 0, 0, 10, BAR_HEIGHT, g_main, NULL, g_inst, NULL);
+    g_bar = CreateWindowExW(WS_EX_TOOLWINDOW, L"TxpBar", L"", WS_POPUP | WS_CLIPCHILDREN, 0, 0, 10, BAR_HEIGHT, g_main, NULL, g_inst, NULL);
     g_subs = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"TxpSubs", L"", WS_POPUP, 0, 0, 10, 10, g_main, NULL, g_inst, NULL);
     g_pause = Child(L"BUTTON", L"Pause", WS_TABSTOP, IDC_PAUSE);
     g_seek = Child(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS, IDC_SEEK);
@@ -3599,11 +3641,13 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         break;
     case WM_UNPACKED: OnUnpacked((Unpacking*)lp); return 0;
     case WM_ERASEBKGND:
-        PaintMain((HDC)wp);
+        PaintWhole((HDC)wp, PaintMain);
         return 1;
     case WM_TIMER:
         if (wp == TIMER_REDRAW) {
             KillTimer(h, TIMER_REDRAW);
+            // Where Windows composes the windows, a player cannot leave anything on the others.
+            if (GlassOn()) { RedrawWindow(g_video, NULL, NULL, RDW_INVALIDATE | RDW_ERASE); return 0; }
             RedrawWindow(h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             if (g_barShown) RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             return 0;

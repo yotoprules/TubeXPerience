@@ -161,10 +161,7 @@ static void OnFrame() {
         }
         if (!g_panelSlide.on && g_sideLeaving) {
             g_sideLeaving = false;
-            g_movesLast = true;
-            Layout();
-            g_movesLast = false;
-            MoverEnd(&g_moveSide);
+            LastLayout(&g_moveSide, true);
             SetTimer(g_main, TIMER_REDRAW, 700, NULL);     // see SetFullscreen
         } else if (!g_moveSide.on) {
             RECT v, s;

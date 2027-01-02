@@ -156,8 +156,8 @@ static int TimeWide() {
 }
 
 static void Put(HWND h, int x, int y, int w, int height, bool show = true) {
-    if (show) MoveWindow(h, x, y, w, height, TRUE);
-    ShowWindow(h, show ? SW_SHOW : SW_HIDE);
+    if (show) PutAt(h, x, y, w, height);
+    Show(h, show);
 }
 
 // Puts the controls into the bar. Where it is narrow, labels go first and then what is needed the least.
@@ -211,11 +211,11 @@ static void LayoutBar(int x, int y, int w, bool withBack) {
     if (memcmp(&shape, &g_barShape, sizeof shape)) {
         g_barShape = shape;
         RECT all = { x, y, x + w, y + BAR_HEIGHT };
-        RedrawWindow(GetParent(g_seek), &all, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        if (!Still()) RedrawWindow(GetParent(g_seek), &all, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
     at = x + w - S(8);
     for (int i = KEYS; i-- > 0; ) {
-        if (!keys[i].want) { ShowWindow(keys[i].h, SW_HIDE); continue; }
+        if (!keys[i].want) { Show(keys[i].h, false); continue; }
         at -= keys[i].wide;
         bool list = i == QUALITY || i == SPEED;        // the height of those is for the open list
         Put(keys[i].h, at, list ? mid - S(11) : mid - S(14), keys[i].wide, list ? S(240) : S(28));
@@ -262,7 +262,7 @@ static void LayoutTools(int w) {
     g_toolLines[1] = x + S(3);
     if (lines[0] != g_toolLines[0] || lines[1] != g_toolLines[1]) {
         RECT all = { 0, 0, w, TOOL_HEIGHT };
-        InvalidateRect(g_main, &all, TRUE);
+        if (!Still()) InvalidateRect(g_main, &all, TRUE);
     }
     x += S(10);
     Put(g_account, x, S(4), account, S(33), account > 0);
@@ -274,8 +274,8 @@ static void LayoutTools(int w) {
 
 static void ShowTools(bool on) {
     HWND all[] = { g_home, g_query, g_search, g_find, g_options };
-    for (int i = 0; i < 5; i++) ShowWindow(all[i], on ? SW_SHOW : SW_HIDE);
-    if (!on) { ShowWindow(g_account, SW_HIDE); ShowWindow(g_signButton, SW_HIDE); HideSuggestions(); }
+    for (int i = 0; i < 5; i++) Show(all[i], on);
+    if (!on) { Show(g_account, false); Show(g_signButton, false); HideSuggestions(); }
     EnableWindow(g_back, g_playerView || g_channelOpen);
 }
 

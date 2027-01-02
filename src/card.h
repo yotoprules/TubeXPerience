@@ -94,18 +94,32 @@ static CardView* CardOf(HWND list) {
     return NULL;
 }
 
+// Waits until Windows has shown what was drawn so far. What is below a window of the card must be there before that window
+// goes, or the old picture below it is seen for a moment.
+static void WaitShown() {
+    static HRESULT (WINAPI *flush)();
+    static bool asked;
+    if (!asked) {
+        asked = true;
+        if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll")) flush = (HRESULT (WINAPI*)())(void*)GetProcAddress(dwm, "DwmFlush");
+    }
+    GdiFlush();
+    if (flush) flush();
+}
+
 // The list draws itself again, and then the window over it goes away.
 static void CardLeave(HWND list, bool draw = true) {
     CardView* v = CardOf(list);
     if (!v) return;
     if (draw) UpdateWindow(list);      // what is new since the last step
+    bool seen = v->shown;
     v->on = v->due = v->shown = false;
     if (g_cardPace == v) g_cardPace = NULL;
     KillTimer(v->h, 1);
     InvalidateRect(list, NULL, FALSE);
     g_cardLeaves = true;
     if (draw) UpdateWindow(list);
-    GdiFlush();
+    if (draw && seen) WaitShown(); else GdiFlush();
     SetWindowPos(v->h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
     // Once more, should the first time have been cut off where the window was.
     InvalidateRect(list, NULL, FALSE);

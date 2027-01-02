@@ -66,9 +66,9 @@ static int LayoutFilters(int left, int y) {
     SelectObject(dc, old);
     ReleaseDC(g_main, dc);
     for (int i = 0; i < FILTER_COUNT; i++) {
-        MoveWindow(g_filter[i], x, y + S(5), wide[i], S(220), TRUE);       // the height is for the open list
+        PutAt(g_filter[i], x, y + S(5), wide[i], S(220));       // the height is for the open list
         x += wide[i] + S(6);
-        ShowWindow(g_filter[i], g_filtersShown ? SW_SHOW : SW_HIDE);
+        Show(g_filter[i], g_filtersShown);
     }
     return g_filtersShown ? PAGE_ROW : 0;
 }

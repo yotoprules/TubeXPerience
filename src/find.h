@@ -916,8 +916,8 @@ static LRESULT CALLBACK HeadProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 static int LayoutChannel(int left, int y, int w) {
     bool show = g_channelOpen && !g_playerView && !g_signing && !PaneDrawnOpen();       // else it is in the pane, see pane.h
     if (show) {
-        MoveWindow(g_subscribe, left + w - T(8) - T(114), y + S(10), T(114), S(24), TRUE);
-        MoveWindow(g_head, left + T(10), y, w - T(10) - T(8) - T(114) - T(10), CHANNEL_HEAD - S(2), TRUE);
+        PutAt(g_subscribe, left + w - T(8) - T(114), y + S(10), T(114), S(24));
+        PutAt(g_head, left + T(10), y, w - T(10) - T(8) - T(114) - T(10), CHANNEL_HEAD - S(2));
         int wide[TAB_COUNT], all = 0, count = 0, x = left + T(8);
         HDC dc = GetDC(g_main);
         HGDIOBJ old = SelectObject(dc, g_font);
@@ -934,13 +934,13 @@ static int LayoutChannel(int left, int y, int w) {
         for (int t = 0; t < TAB_COUNT; t++) {
             if (!g_ch.tabs[t].here) continue;
             if (over > 0) wide[t] -= over / count + 1;
-            MoveWindow(g_tabs[t], x, y + CHANNEL_HEAD, wide[t], S(24), TRUE);
+            PutAt(g_tabs[t], x, y + CHANNEL_HEAD, wide[t], S(24));
             x += wide[t] + T(4);
         }
     }
-    for (int t = 0; t < TAB_COUNT; t++) ShowWindow(g_tabs[t], show && g_ch.tabs[t].here ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_head, show ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_subscribe, show && !g_ch.own ? SW_SHOW : SW_HIDE);
+    for (int t = 0; t < TAB_COUNT; t++) Show(g_tabs[t], show && g_ch.tabs[t].here);
+    Show(g_head, show);
+    Show(g_subscribe, show && !g_ch.own);
     return !show ? 0 : g_ch.own ? CHANNEL_HEAD : CHANNEL_HEAD + TAB_ROW;
 }
 

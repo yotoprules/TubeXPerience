@@ -435,6 +435,22 @@ static void PaintFrame(HWND h, ControlKind kind) {
     ReleaseDC(h, dc);
 }
 
+// The same without the border: Windows would draw it light at first, and on a slow computer that can be seen as a flash.
+// update: what WM_NCPAINT came with.
+static LRESULT PaintInside(WNDPROC was, HWND h, WPARAM update) {
+    RECT w;
+    POINT c = { 0, 0 };
+    GetWindowRect(h, &w);
+    ClientToScreen(h, &c);
+    int edge = c.y - w.top;
+    if (edge < 1) return CallWindowProcW(was, h, WM_NCPAINT, update, 0);
+    HRGN inside = CreateRectRgn(w.left + edge, w.top + edge, w.right - edge, w.bottom - edge);
+    LRESULT r = 0;
+    if (update <= 1 || CombineRgn(inside, inside, (HRGN)update, RGN_AND) > NULLREGION) r = CallWindowProcW(was, h, WM_NCPAINT, (WPARAM)inside, 0);
+    DeleteObject(inside);
+    return r;
+}
+
 static const wchar_t THEME_PROP[] = L"TxpWasProc";
 
 static LRESULT CALLBACK ThemeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -452,7 +468,9 @@ static LRESULT CALLBACK ThemeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
     if (kind == CONTROL_EDIT || kind == CONTROL_OURS || kind == CONTROL_LIST) {
         if (m == WM_NCPAINT) {
-            LRESULT r = bar ? 0 : CallWindowProcW(was, h, m, wp, lp);
+            // A text field asks for this whenever the mouse comes and goes, and without a scroll bar all of it is ours.
+            bool all = bar || (kind == CONTROL_EDIT && !(GetWindowLongW(h, GWL_STYLE) & (WS_VSCROLL | WS_HSCROLL)));
+            LRESULT r = all ? 0 : PaintInside(was, h, wp);
             PaintFrame(h, kind);
             return r;
         }
@@ -475,8 +493,12 @@ static LRESULT CALLBACK ThemeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     }
     if (kind == CONTROL_COMBO) {
         // Windows draws the closed list at once and not only when asked to, so ours follows.
-        if (m == WM_MOUSEMOVE && !GetCapture()) return 0;
+        if ((m == WM_MOUSEMOVE || m == WM_MOUSELEAVE) && !GetCapture()) return 0;
+        // These tell nobody, so the list can be kept from drawing meanwhile, which would be light for a moment.
+        bool still = (m == CB_SETCURSEL || m == CB_RESETCONTENT || m == WM_ENABLE) && (GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE);
+        if (still) DefWindowProcW(h, WM_SETREDRAW, FALSE, 0);
         LRESULT r = CallWindowProcW(was, h, m, wp, lp);
+        if (still) DefWindowProcW(h, WM_SETREDRAW, TRUE, 0);
         if (m == WM_SETFOCUS || m == WM_KILLFOCUS || m == WM_ENABLE || m == WM_COMMAND || m == WM_KEYDOWN || m == WM_MOUSEWHEEL || m == WM_CHAR ||
             m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_CAPTURECHANGED || m == CB_SETCURSEL || m == CB_SHOWDROPDOWN || m == CB_RESETCONTENT)
             InvalidateRect(h, NULL, FALSE);
@@ -504,6 +526,8 @@ static BOOL CALLBACK ThemeControl(HWND h, LPARAM changed) {
         g_allowWindow(bars, g_dark);
         SetWindowTheme(bars, g_dark ? L"DarkMode_Explorer" : NULL, NULL);
     }
+    // So that Windows does not light up the border below the mouse.
+    if (kind == CONTROL_EDIT && !bars) SetWindowTheme(h, g_dark ? L"" : NULL, g_dark ? L"" : NULL);
     if (kind == CONTROL_LIST) {
         ListView_SetBkColor(h, ColorOf(SHADE_FIELD));
         ListView_SetTextBkColor(h, ColorOf(SHADE_FIELD));

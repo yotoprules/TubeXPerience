@@ -242,10 +242,7 @@ static void PaneMoves() {
     if (g_paneLeaving) g_paneScroll = 0;
     bool left = g_paneLeaving;
     g_paneSlide.on = g_paneLeaving = false;
-    g_movesLast = true;
-    Layout();
-    g_movesLast = false;
-    MoverEnd(&g_movePane, left);
+    LastLayout(&g_movePane, left);
     InvalidateRect(g_pane, NULL, FALSE);
     if (g_playerView) SetTimer(g_main, TIMER_REDRAW, 700, NULL);
 }

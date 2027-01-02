@@ -6,7 +6,6 @@
 // belongs and draws itself once, and that picture then slides in above the window. On the way out it is the same the other
 // way around. Where there is no such card, the window itself moves as before.
 
-static bool g_movesLast;               // the slide is over, and what takes the place is being laid out below the picture
 static void PaintMain(HDC dc);         // see controls.h
 
 static SIZE MainSize() {
@@ -58,13 +57,71 @@ static void UnderCard(HWND h, bool on) {
     SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
 }
 
-static void MoverEnd(Mover* m, bool redraw = true) {
+// For the lists, which draw everything again in another size anyway. Windows would first move what they show now, and
+// then that is seen in the wrong place.
+static void PlaceList(HWND h, int x, int y, int w, int high) {
+    RECT r;
+    GetWindowRect(h, &r);
+    MapWindowPoints(NULL, GetParent(h), (POINT*)&r, 2);
+    if (r.left == x && r.top == y && r.right - x == w && r.bottom - y == high) return;
+    SetWindowPos(h, NULL, x, y, w, high, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS | Still());
+    if (g_movesLast != 2) InvalidateRect(h, NULL, FALSE);
+}
+
+// Not the player in the video's window: it is another program, and may take its time or be stuck.
+static UINT ChildrenOf(HWND h) { return h == g_video ? RDW_NOCHILDREN : RDW_ALLCHILDREN; }
+
+// Draws the main window again at once, and not one window after the other as messages come.
+static void DrawAll() {
+    RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_NOCHILDREN);
+    for (HWND c = GetWindow(g_main, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+        if (IsWindowVisible(c)) RedrawWindow(c, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW | ChildrenOf(c));
+}
+
+// Lays everything out for when the slide is over. If something leaves, nothing of it is to be seen until the picture goes,
+// see MoverEnd: with each window that moves, Windows would wipe out a part of what is still shown.
+static void Layout();
+static void MoverEnd(Mover* m, bool redraw = true);
+static void LastLayout(Mover* m, bool leaves) {
+    bool still = leaves && m->on;
+    g_movesLast = still ? 2 : 1;
+    Layout();
+    g_movesLast = 0;
+    if (still && !m->on) DrawAll();    // the card has failed meanwhile
+    MoverEnd(m, leaves);
+}
+
+// Has everything in that part of the main window draw itself, also below the window of the card. The rest of those windows
+// follows when that one is gone, so that all of it changes at once.
+static void DrawBelow(const RECT& area, HWND card) {
+    std::vector<HWND> all;
+    RedrawWindow(g_main, NULL, NULL, RDW_VALIDATE | RDW_NOERASE | RDW_NOCHILDREN);      // later, see DrawAll
+    for (HWND c = GetWindow(g_main, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+        RECT r, both;
+        GetWindowRect(c, &r);
+        MapWindowPoints(NULL, g_main, (POINT*)&r, 2);
+        if (c != card && IsWindowVisible(c) && (GetWindowLongW(c, GWL_STYLE) & WS_CLIPSIBLINGS) && IntersectRect(&both, &r, &area)) all.push_back(c);
+    }
+    for (size_t i = 0; i < all.size(); i++) UnderCard(all[i], true);
+    for (size_t i = 0; i < all.size(); i++) {
+        RECT r = area;
+        MapWindowPoints(g_main, all[i], (POINT*)&r, 2);
+        RedrawWindow(all[i], NULL, NULL, RDW_VALIDATE | ChildrenOf(all[i]));
+        RedrawWindow(all[i], &r, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW | ChildrenOf(all[i]));
+    }
+    for (size_t i = 0; i < all.size(); i++) UnderCard(all[i], false);
+}
+
+static void MoverEnd(Mover* m, bool redraw) {
     if (!m->on) return;
     m->on = false;
     m->v->on = m->v->due = m->v->shown = false;
     if (g_cardPace == m->v) g_cardPace = NULL;
     UnderCard(m->what, false);
-    SetWindowPos(m->v->h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | (redraw ? 0 : SWP_NOREDRAW));
+    if (redraw) DrawBelow(m->area, m->v->h);
+    WaitShown();
+    SetWindowPos(m->v->h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+    if (redraw) DrawAll();
     if (!redraw) RedrawWindow(m->what, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
     static DWORD said;
     if (said && GetTickCount() - said < 10000) return;
@@ -126,9 +183,7 @@ static bool MoverBegin(Mover* m, HWND what, const RECT& area, bool leaves) {
     CardShow(NULL);
     if (!m->on) return false;          // the card has failed
     // It must be there before anything below it changes.
-    static HRESULT (WINAPI *flush)();
-    if (!flush) if (HMODULE dwm = LoadLibraryW(L"dwmapi.dll")) flush = (HRESULT (WINAPI*)())(void*)GetProcAddress(dwm, "DwmFlush");
-    if (flush) flush();
+    WaitShown();
     UnderCard(what, true);
     if (!leaves) SetWindowPos(what, NULL, area.left, area.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
     RECT free;
