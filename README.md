@@ -30,7 +30,8 @@ TubeXPerience is not made or endorsed by YouTube or Google.
 
 **On your PC**
 
-- Has a light and a dark theme, and stays sharp when Windows is scaled to 125% or more
+- Looks like Windows XP in Luna Blue, Olive Green or Silver, or like the dark Zune theme
+- Zooms videos, comments and chat with Ctrl and the mouse wheel, and stays sharp when Windows is scaled to 125% or more
 - Works with media keys, and has an optional toolbar for the taskbar on Windows XP to 10
 - Updates itself, after asking you
 
@@ -77,6 +78,8 @@ You can search and watch without an account too.
 | F, or double-click | Full screen |
 | N | Next video |
 | C | Subtitles on or off |
+| T | Large video, or the page with the comments |
+| Ctrl with the wheel, plus or minus | Videos, comments and chat larger or smaller |
 | Esc | Leave full screen, close the panel, then go back to the list |
 
 Right-click a video in a list to download it, add it to the queue or a playlist, or open its channel.

@@ -12,8 +12,8 @@ bool WebsiteKeep(const std::string& text, std::string* why);
 void WebsiteForget();                  // from this PC. Ends nothing at Google
 const std::string& WebsiteCookieLine();        // "name=value; name=value", empty without a sign-in
 std::string WebsiteHeaders();          // for www.youtube.com only: the cookies, and the proof that they are ours
-// As the website, for the channel that is chosen in the app. what: the members of the request.
-Request WebsiteAsk(const std::string& path, const std::string& country, const std::string& what);
+// As the website, for the channel that is chosen in the app, or for the account as a whole. what: the members of the request.
+Request WebsiteAsk(const std::string& path, const std::string& country, const std::string& what, bool channel = true);
 // The website answers strangers too, so this is how to see that the cookies have run out.
 bool WebsiteLoggedOut(const std::string& json);
 // Asks who is signed in. The name is empty if YouTube does not say.

@@ -94,15 +94,6 @@ static void CreateSpeed() {
     ShowSpeed();
 }
 
-// from, w: where there is room for the list, y: the top of the second row. In the smallest windows it gets a little
-// narrower, and if that is not enough it is left out: the keys still work.
-static void LayoutSpeed(int from, int w, int y) {
-    int room = w - T(8) - from, wide = room < T(62) ? T(52) : T(62);
-    bool fits = room >= wide;
-    if (fits) MoveWindow(g_speedList, w - T(8) - wide, y + S(1), wide, S(260), TRUE);      // the height is for the open list
-    ShowWindow(g_speedList, g_playerView && fits ? SW_SHOW : SW_HIDE);
-}
-
 static bool SpeedOpen() { return SendMessageW(g_speedList, CB_GETDROPPEDSTATE, 0, 0) != 0; }
 
 static bool SpeedCommand(WPARAM wp) {

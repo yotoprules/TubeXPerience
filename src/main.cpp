@@ -20,6 +20,7 @@
 #include "watch.h"
 #include "livechat.h"
 #include "website.h"
+#include "browser.h"
 #include "playlist.h"
 #include "resource.h"
 #include "channel.h"
@@ -50,8 +51,8 @@ enum { IDC_QUERY = 100, IDC_SEARCH, IDC_LIST, IDC_STATUS, IDC_BACK, IDC_PAUSE,
        IDC_SIDECLOSE, IDC_SORT, IDC_WRITE, IDC_SEND, IDC_NOREPLY,
        IDC_CHAT_WRITE, IDC_CHAT_SEND, IDC_CHAT_ALL, IDC_CHAT_NEW,
        IDC_INFO_SUBSCRIBE, IDC_INFO_COPY, IDC_INFO_SAVE,
-       IDC_FIND, IDC_HEADBACK, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS, IDC_DOWNLOAD, IDC_NEXT, IDC_PLAY_NEXT, IDC_PLAY_ON,
-       IDC_SUBTITLES };
+       IDC_FIND, IDC_SUBSCRIBE, IDC_ABOUT, IDC_OPTIONS, IDC_DOWNLOAD, IDC_NEXT, IDC_PLAY_NEXT, IDC_PLAY_ON,
+       IDC_SUBTITLES, IDC_PREVIOUS, IDC_LARGE, IDC_MUTE, IDC_EARLY, IDC_LATE };
 enum { WM_YTDLP_LINE = WM_APP + 1, WM_YTDLP_EXIT, WM_PLAYER_LINE, WM_PLAYER_EXIT, WM_FETCHED, WM_SOUND_READY, WM_RELAY_LOG,
        WM_UPDATE, WM_FILM_REFUSED, WM_FRAME, WM_UNPACKED,
        WM_SAVING_LINE, WM_SAVING_EXIT, WM_SUGGESTED, WM_MEDIA };
@@ -100,10 +101,12 @@ struct Reader { HANDLE pipe; int serial; UINT lineMsg, exitMsg; };
 
 static HINSTANCE g_inst;
 #include "scale.h"
-// YouTube's medium thumbnails are 320 x 180. At 100% they are shown at that size, so nothing has to be scaled.
-// With more than that, a larger one is fetched, see SizedUrl.
-static const Px THUMB_W = { 320 }, THUMB_H = { 180 }, AVATAR = { 36 }, GAP = { 8 };
-static const Px BAR_HEIGHT = { 66 }, SIDE_WIDTH = { 360 }, PHOTO = { 28 };       // PHOTO: of the account
+// YouTube's medium thumbnails are 320 x 180. At 100% they are never shown larger than that, so this is what is fetched.
+// With more than 100%, it is a larger one, see SizedUrl. How large they are in the grid follows from the width of the
+// window, see LayoutGrid.
+static const Px THUMB_W = { 320 }, AVATAR = { 36 }, GAP = { 8 };
+static int g_thumbW = 320, g_thumbH = 180;
+static const Px SIDE_WIDTH = { 360 }, PHOTO = { 28 };       // PHOTO: of the account
 static HWND g_main, g_home, g_query, g_search, g_list, g_video, g_status;
 static HWND g_account, g_signButton, g_codeView;
 static HWND g_quality, g_bar, g_back, g_pause, g_seek, g_time, g_volume, g_full;
@@ -113,7 +116,9 @@ static HWND g_subButton, g_subs;        // the lines themselves are in a window 
 static HWND g_chatText, g_chatWrite, g_chatSend, g_chatNew, g_chatAllButton;        // see chat.h
 static bool g_sideStale;           // the account has changed since
 static int g_sideMode;             // what is next to the video, 0 for nothing
-static HFONT g_font, g_bold, g_large, g_huge;
+static bool g_sideHidden;          // but the window is too narrow for it
+static bool g_bigVideo;            // the video has all the room, and its description and comments are in the panel
+static bool g_pageNext = true;     // the video page has Up next beside it
 static Str g_dir, g_ini, g_log;
 static std::vector<Video> g_videos;
 
@@ -147,10 +152,16 @@ static Str g_newSound, g_newFilm;       // those links. One that was not needed 
 static bool g_soundWaits, g_filmWaits;  // which of them YouTube has refused
 static int g_filmWaiting;               // g_filmSerial of that picture: the user can pick another meanwhile
 static Str g_ytError;
-static bool g_ageLimit;            // yt-dlp says that the video is age-restricted
+// Why YouTube did not give the video to a stranger, as yt-dlp says.
+struct Refusal {
+    bool age, robot, oldCookies;   // age-restricted, "confirm you're not a bot", cookies that have run out
+    bool now;                      // one of the first two was said by the last answer, not only by an earlier one
+};
+static Refusal g_refusal;
 // Who the video that is playing was asked for as: nobody, or the user, with one of the two sign-ins.
 enum Via { VIA_NOBODY, VIA_CODE, VIA_WEBSITE };
 static Via g_via;
+static int g_viaTried;             // the ways that YouTube was asked in for this video, 1 << Via for each
 static bool g_keyWait;             // g_job waits for a key of the account, see restricted.h
 static Str g_busyText;
 
@@ -187,6 +198,9 @@ static WNDPROC g_seekProc;
 static CRITICAL_SECTION g_startLock;
 static bool g_asked;               // a time_pos question is waiting for its answer
 static DWORD g_askedAt;
+
+// The video page, see page.h: everything about the video is around it.
+static bool PageOn() { return g_playerView && !g_bigVideo && !g_fullscreen; }
 
 // ---------------------------------------------------------------- helpers
 
@@ -293,7 +307,12 @@ static Str Since(DWORD start) {
     return Num(t / 10) + L"." + Num(t % 10) + L" s";
 }
 
-static void Status(const Str& s) { SendMessageW(g_status, SB_SETTEXTW, 0, (LPARAM)s.c_str()); }
+static void Status(const Str& s) {
+    static Str shown;
+    if (s == shown && !s.empty()) return;        // or the bar would be drawn again for nothing
+    shown = s;
+    SendMessageW(g_status, SB_SETTEXTW, 0, (LPARAM)s.c_str());
+}
 
 static Str LastErrorText(DWORD e) {
     wchar_t b[512] = L"";
@@ -302,6 +321,7 @@ static Str LastErrorText(DWORD e) {
 }
 
 #include "theme.h"
+#include "card.h"
 #include "smooth.h"
 #include "options.h"
 
@@ -685,7 +705,8 @@ static bool RunYtDlp(Job job, const Str& address, const Str& busy) {
     g_ytIn = NULL;
     g_job = job;
     g_ytError.clear();
-    g_ageLimit = false;
+    g_refusal = Refusal();
+    g_viaTried = 0;
     g_busySince = GetTickCount();
     g_busyText = busy;
     Status(busy + L"...");
@@ -702,6 +723,8 @@ static bool RunYtDlp(Job job, const Str& address, const Str& busy) {
 static void Layout();
 static void StopSlides();              // see animate.h
 static Slide g_barSlide = { 160 }, g_panelSlide = { 200 };
+static HWND g_pane;
+static Slide g_paneSlide = { 200 };    // the task pane, see pane.h. While it leaves, it still has its room, as the panel at the right
 static void WantPictures();
 static void FreePictures();
 static void CancelFeed();
@@ -781,11 +804,15 @@ static void StopPlayer() {
     g_pos = 0;
 }
 
+static int g_timeWide;                 // see controls.h
+static int TimeWide();
 static void ShowTime() {
     Str s = Clock(g_pos);
     if (g_live) s = L"Live";
     else if (g_length > 0) s += L" / " + Clock(g_length);
-    if (WindowText(g_time) != s) SetWindowTextW(g_time, s.c_str());
+    if (WindowText(g_time) == s) return;
+    SetWindowTextW(g_time, s.c_str());
+    if (g_playerView && TimeWide() != g_timeWide) Layout();        // the length is known now
 }
 
 // Tells the relay when the sound is nearly over. If the picture stands still, MPlayer may be waiting for
@@ -798,10 +825,17 @@ static void SoundEndTick() {
     RelaySoundEnds(g_length <= 0 || g_pos >= g_length - 20 || now - moved > 5000);
 }
 
+static HWND g_largeButton;             // see controls.h
+static void HideTip();                 // see icons.h
+static void PaneCheck();               // see pane.h
+static void SideChanged();             // see side.h
+static void PageLeaves();              // see controls.h
+static void PageComes();
 #include "fade.h"
 
 static void SwitchFullscreen(bool on) {
     if (on == g_fullscreen) return;
+    PageLeaves();
     g_fullscreen = on;
     g_barShown = g_barSlide.on = false;
     SetWindowTextW(g_full, on ? L"Exit" : L"Full screen");
@@ -819,13 +853,19 @@ static void SwitchFullscreen(bool on) {
         SetWindowPlacement(g_main, &g_place);
         SetWindowPos(g_main, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
     }
+    PageComes();
     Layout();
+    SideChanged();
     SetTimer(g_main, TIMER_REDRAW, 700, NULL);   // MPlayer needs a moment to follow the new size
 }
 
 static void ShowPlayerView(bool on) {
     if (!on) { SwitchFullscreen(false); EndFade(); }
+    HideTip();
+    if (!on) PageLeaves();
+    bool came = on && !g_playerView;
     g_playerView = on;
+    if (came) PageComes();
     if (!on) StopSlides();
     if (on) SetTimer(g_main, TIMER_MOUSE, 100, NULL); else KillTimer(g_main, TIMER_MOUSE);
     g_hideCursor = false;
@@ -834,9 +874,11 @@ static void ShowPlayerView(bool on) {
         SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
     }
     Layout();
+    if (came) SideChanged();
     RingTick();
     SubsTick();
     WantPictures();
+    PaneCheck();
     SetWindowTextW(g_main, on ? (g_playTitle + L" - TubeXPerience").c_str() : L"TubeXPerience");
     SetFocus(on ? g_video : g_list);
     MediaTick();
@@ -862,31 +904,56 @@ static void BackToResults(const Str& status) {
     WarmYtDlp(false);
 }
 
-// The right end of the status bar says what is playing. What is said at the left keeps at least a third of the bar.
+// Something other than the video is wanted now.
+static void LeaveVideo() { if (g_playerView) BackToResults(L""); }
+
+// The right end of the status bar has the zoom, and says what is playing. What is said at the left keeps at least a
+// third of the bar.
 static Str g_playingInfo;
+static int g_zoomPart = 1;             // which part of the bar has the zoom, see zoom.h
+static int ZoomWide() {
+    HDC dc = GetDC(g_status);
+    HGDIOBJ old = SelectObject(dc, g_font);
+    SIZE size;
+    GetTextExtentPoint32W(dc, L"100%", 4, &size);
+    SelectObject(dc, old);
+    ReleaseDC(g_status, dc);
+    return S(23) + size.cx + S(10) + S(17);
+}
+
 static void SplitStatus() {
+    Sized as(WINDOW);
     static Str shown;
-    static int leftWas = -1;
+    static int was[2];
     Str s = g_playerView ? g_playingInfo : Str();
     RECT rc;
     GetClientRect(g_status, &rc);
     HDC dc = GetDC(g_status);
     HGDIOBJ old = SelectObject(dc, (HFONT)SendMessageW(g_status, WM_GETFONT, 0, 0));
     SIZE size;
-    GetTextExtentPoint32W(dc, s.c_str(), (int)s.size(), &size);
+    int zoom = rc.right - ZoomWide() - S(28);      // with room for the corner that changes the size of the window
+    for (;;) {                         // without the last parts, if there is no room for all of them
+        GetTextExtentPoint32W(dc, s.c_str(), (int)s.size(), &size);
+        size_t cut = s.rfind(L"   |   ");
+        if (size.cx + S(16) <= zoom - rc.right / 3 || cut == Str::npos) break;
+        s.erase(cut);
+    }
     SelectObject(dc, old);
     ReleaseDC(g_status, dc);
-    int left = rc.right - size.cx - S(32);         // with room for the corner that changes the size of the window
+    int left = zoom - size.cx - S(16);
     if (left < rc.right / 3) left = rc.right / 3;
-    if (s.empty()) left = -1;
-    if (left != leftWas) {
-        int ends[2] = { left, -1 };
-        SendMessageW(g_status, SB_SETPARTS, s.empty() ? 1 : 2, (LPARAM)ends);
+    int ends[3] = { s.empty() ? zoom : left, s.empty() ? -1 : zoom, -1 }, part = s.empty() ? 1 : 2;
+    bool other = part != g_zoomPart || ends[0] != was[0] || ends[1] != was[1];
+    g_zoomPart = part;                 // it is drawn at once
+    if (other) {
+        SendMessageW(g_status, SB_SETPARTS, part + 1, (LPARAM)ends);
+        SendMessageW(g_status, SB_SETTEXTW, part | SBT_OWNERDRAW, 0);
     }
     // Two tabs in front move a text to the right.
-    if (!s.empty() && (s != shown || leftWas < 0)) SendMessageW(g_status, SB_SETTEXTW, 1, (LPARAM)(L"\t\t" + s).c_str());
+    if (!s.empty() && (s != shown || other)) SendMessageW(g_status, SB_SETTEXTW, 1, (LPARAM)(L"\t\t" + s).c_str());
     shown = s;
-    leftWas = left;
+    was[0] = ends[0];
+    was[1] = ends[1];
 }
 
 static void ShowInfo() {
@@ -1268,7 +1335,7 @@ static void OnPlayerExit() {
     if (!played && g_mpv && g_attempts > 1) { MpvGaveUp(g_mpvSerial != g_playerSerial); return; }
     if (!played && LookUpAgain(3)) return;
     if (played && GoOnByItself()) return;
-    if (played && ((g_sideMode && !g_live) || StaysOpen())) {      // someone may still be reading or writing comments
+    if (played && (((g_sideMode || PageOn()) && !g_live) || StaysOpen())) {      // someone may still be reading or writing comments
         Str title = g_playTitle;
         HistoryEnd();
         StopPlayer();
@@ -1332,6 +1399,7 @@ static void Play(const Str& id, const Str& title) {
     SubsNewVideo();
     g_attempts = g_renewals = g_filmRefusals = 0;
     g_via = VIA_NOBODY;
+    g_viaTried = 0;
     g_mpvFailed = false;
     g_resume = ResumePosition();
     g_views.clear();
@@ -1612,6 +1680,7 @@ static void Search() {
     HideSuggestions();
     g_typing = false;
     if (!id.empty()) { Play(id, q); return; }
+    LeaveVideo();
     // They stay for another search from the results, where they are in view.
     if (!g_searched || !g_forVideos) g_filters = Filters();
     g_searchText = q;
@@ -1681,6 +1750,7 @@ static Picture NewPicture(const std::string& url) {
 }
 
 static Video NewVideo(const Str& id) {
+    Sized as(CONTENT);
     Video v;
     v.id = id;
     v.listed = GetTickCount();
@@ -1695,6 +1765,7 @@ static bool HaveVideo(const Str& id) {
 
 // Takes every video out of an answer, wherever YouTube has put it.
 static void ReadVideos(const std::string& json) {
+    Sized as(CONTENT);
     static const char* names[] = { "\"compactVideoRenderer\":", "\"videoRenderer\":" };
     for (int k = 0; k < 2; k++) {
         const char* p = json.c_str();
@@ -1750,6 +1821,11 @@ static void OnFetched(Fetch* f) {
     if (f->kind == FETCH_WEB_MORE) { OnWebMore(f); delete f; return; }
     if (!list) {
         Picture& p = f->kind == FETCH_THUMB ? g_videos[f->item].thumb : g_videos[f->item].avatar;
+        if (p.url.size() < f->path.size() || p.url.compare(p.url.size() - f->path.size(), f->path.size(), f->path) != 0) {
+            delete f;                  // it was asked for before a zoom, and another size is needed now
+            WantPictures();
+            return;
+        }
         if (f->ok) { p.data.swap(f->body); p.state = PIC_HERE; }
         else if (f->status == 404 && NextUrl(&p.url)) p.state = PIC_NONE;
         else {
@@ -1790,6 +1866,19 @@ static HWND Child(const wchar_t* cls, const wchar_t* text, DWORD style, int id, 
     return h;
 }
 
+static int g_movesLast;                // the slide is over, and what takes the place is being laid out below the picture.
+                                       // 2: what is on the screen stays until that picture goes, see LastLayout
+static UINT Still() { return g_movesLast == 2 ? SWP_NOREDRAW | SWP_NOCOPYBITS : 0; }
+
+// For what Layout puts somewhere, shows or hides.
+static void PutAt(HWND h, int x, int y, int w, int high) { SetWindowPos(h, NULL, x, y, w, high, SWP_NOZORDER | SWP_NOACTIVATE | Still()); }
+
+static void Show(HWND h, bool on) {
+    if (!Still()) { ShowWindow(h, on ? SW_SHOW : SW_HIDE); return; }
+    if (on == !!(GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE)) return;
+    SetWindowPos(h, NULL, 0, 0, 0, 0, (on ? SWP_SHOWWINDOW : SWP_HIDEWINDOW) | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | Still());
+}
+
 // ---------------------------------------------------------------- the grid of videos
 
 static int g_scroll, g_selected, g_columns = 1, g_wheel, g_pressed = -1;
@@ -1799,17 +1888,19 @@ static int g_headH;                    // what stands above the videos of a chan
 static int Rows() { return ((int)g_videos.size() + g_columns - 1) / g_columns; }
 
 static RECT ItemRect(int i) {
+    Sized as(CONTENT);
     RECT rc;
     GetClientRect(g_list, &rc);
-    int gap = (rc.right - g_columns * THUMB_W) / (g_columns + 1);
-    int x = gap + i % g_columns * (THUMB_W + gap), y = g_headH + GAP + i / g_columns * g_itemH - g_scroll;
-    RECT r = { x, y, x + THUMB_W, y + g_itemH };
+    int gap = (rc.right - g_columns * g_thumbW) / (g_columns + 1);
+    int x = gap + i % g_columns * (g_thumbW + gap), y = g_headH + GAP + i / g_columns * g_itemH - g_scroll;
+    RECT r = { x, y, x + g_thumbW, y + g_itemH };
     return r;
 }
 
 // The videos from *first up to, but not including, *last are in the rows between top and bottom, as seen in the window.
 // A list can have thousands, so whatever happens often must not go over all of them.
 static void ItemsBetween(int top, int bottom, int* first, int* last) {
+    Sized as(CONTENT);
     *first = *last = 0;
     if (!g_itemH) return;
     int start = g_headH + GAP - g_scroll, n = (int)g_videos.size();
@@ -1823,7 +1914,10 @@ static void ScrollTo(int y);
 static void BandsChanged(const RECT* r);
 static Glide g_glide = { ScrollTo, &g_scroll, BandsChanged };
 
+static void PaneCheck();                // see pane.h
 static void RedrawItem(int i) {
+    Sized as(CONTENT);
+    PaneCheck();
     RECT r = ItemRect(i);
     InflateRect(&r, S(4), S(4));
     DrawAgain(&g_glide, g_list, &r);
@@ -1855,6 +1949,61 @@ static void RoundCorners(BYTE* bits, int w, int h, int round, COLORREF back) {
                       bits + (h - 1 - y) * line + x * 3, bits + (h - 1 - y) * line + (w - 1 - x) * 3 };
         for (int i = 0; i < 4; i++) for (int c = 0; c < 3; c++) p[i][c] = (BYTE)((p[i][c] * in + color[c] * (64 - in) + 32) / 64);
     }
+}
+
+// Makes a picture up to three times smaller, each new dot being the average of what it covers. This is several times
+// faster than GDI+. False if it is not meant for this picture.
+static bool Shrink(Gdiplus::GpImage* image, int iw, int ih, BYTE* to, int w, int h) {
+    using namespace Gdiplus;
+    if (iw <= w || ih <= h || iw > 3 * w || ih > 3 * h || iw > 1920 || w > 640) return false;
+    int from = (iw * 3 + 3) & ~3, line = (w * 3 + 3) & ~3;
+    BYTE* all = (BYTE*)malloc(from * ih);
+    unsigned* sums = (unsigned*)malloc(w * 3 * sizeof(unsigned));
+    Rect whole(0, 0, iw, ih);
+    BitmapData d;
+    d.Width = iw;
+    d.Height = ih;
+    d.Stride = from;
+    d.PixelFormat = PixelFormat24bppRGB;
+    d.Scan0 = all;
+    d.Reserved = 0;
+    bool ok = all && sums && DllExports::GdipBitmapLockBits((GpBitmap*)image, &whole, ImageLockModeRead | ImageLockModeUserInputBuf, PixelFormat24bppRGB, &d) == Ok;
+    if (ok) {
+        DllExports::GdipBitmapUnlockBits((GpBitmap*)image, &d);
+        // Places in the old picture, in 256ths of a dot
+        int stepX = iw * 256 / w, stepY = ih * 256 / h;
+        unsigned area = (unsigned)stepX * (unsigned)stepY;       // what all the weights below are together
+        unsigned scale = (unsigned)(((ULONGLONG)1 << 32) / area);
+        for (int y = 0; y < h; y++) {
+            ZeroMemory(sums, w * 3 * sizeof(unsigned));
+            int top = y * stepY, bottom = top + stepY;
+            for (int v = top >> 8; v << 8 < bottom && v < ih; v++) {
+                int a = v << 8 > top ? v << 8 : top, b = (v + 1) << 8 < bottom ? (v + 1) << 8 : bottom;
+                unsigned high = (unsigned)(b - a);
+                const BYTE* row = all + v * from;
+                unsigned* sum = sums;
+                for (int x = 0, left = 0; x < w; x++, sum += 3, left += stepX) {
+                    int right = left + stepX;
+                    for (int u = left >> 8; u << 8 < right && u < iw; u++) {
+                        int l = u << 8 > left ? u << 8 : left, r = (u + 1) << 8 < right ? (u + 1) << 8 : right;
+                        unsigned much = (unsigned)(r - l) * high;
+                        const BYTE* p = row + u * 3;
+                        sum[0] += p[0] * much;
+                        sum[1] += p[1] * much;
+                        sum[2] += p[2] * much;
+                    }
+                }
+            }
+            BYTE* p = to + y * line;
+            for (int x = 0; x < w * 3; x++) {
+                unsigned v = (unsigned)(((ULONGLONG)sums[x] * scale + 0x80000000u) >> 32);
+                p[x] = (BYTE)(v > 255 ? 255 : v);
+            }
+        }
+    }
+    free(sums);
+    free(all);
+    return ok;
 }
 
 // Unpacks a picture and gives it round corners, with the color of what is behind it.
@@ -1889,9 +2038,10 @@ static HBITMAP Unpack(const std::string& data, int w, int h, int round, COLORREF
         }
         void* bits;
         bmp = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-        // At 100% the pictures come in the right size. Then nothing has to be scaled, which saves an old PC a lot.
-        bool ready = false;
-        if (bmp && (int)iw == w && (int)ih == h && round * 2 <= w && round * 2 <= h) {
+        // At 100% the pictures come in the right size, or a little larger. Then GDI+ does not have to scale them, which
+        // saves an old PC a lot.
+        bool ready = bmp && !round && !cut && !side && Shrink(image, iw, ih, (BYTE*)bits, w, h);
+        if (bmp && !ready && (int)iw == w && (int)ih == h && round * 2 <= w && round * 2 <= h) {
             Rect all(0, 0, w, h);
             BitmapData to;
             to.Width = w;
@@ -1924,10 +2074,11 @@ static HBITMAP Unpack(const std::string& data, int w, int h, int round, COLORREF
             if (cut) GdipTranslateTextureTransform(brush, 0, -cut, MatrixOrderPrepend);
             GdipCreatePath(FillModeAlternate, &path);
             REAL d = (REAL)round * 2;
-            GdipAddPathArc(path, 0, 0, d, d, 180, 90);
-            GdipAddPathArc(path, w - d, 0, d, d, 270, 90);
-            GdipAddPathArc(path, w - d, h - d, d, d, 0, 90);
-            GdipAddPathArc(path, 0, h - d, d, d, 90, 90);
+            if (!round) GdipAddPathRectangle(path, 0, 0, (REAL)w, (REAL)h);
+            else GdipAddPathArc(path, 0, 0, d, d, 180, 90);
+            if (round) GdipAddPathArc(path, w - d, 0, d, d, 270, 90);
+            if (round) GdipAddPathArc(path, w - d, h - d, d, d, 0, 90);
+            if (round) GdipAddPathArc(path, 0, h - d, d, d, 90, 90);
             GdipClosePathFigure(path);
             GdipFillPath(g, brush, path);
             if (side) {                // over the edges, where the picture would repeat itself
@@ -1952,13 +2103,21 @@ static HBITMAP Unpack(const std::string& data, int w, int h, int round, COLORREF
     return bmp;
 }
 
+static void FreePicture(Picture* p) { if (p->bitmap) { DeleteObject(p->bitmap); p->bitmap = NULL; } }
+
+// After a zoom, a picture still has its last size, and is drawn larger or smaller until it is unpacked again.
+static bool g_refit;                   // the lists have such pictures
+static bool Fits(const Picture* p, int w) {
+    BITMAP b;
+    return p->bitmap && GetObjectW(p->bitmap, sizeof b, &b) && b.bmWidth == w;
+}
+
 static void UnpackPicture(Picture* p, int w, int h, int round, COLORREF back) {
-    if (p->state != PIC_HERE || p->bitmap) return;
+    if (p->state != PIC_HERE || Fits(p, w)) return;
+    FreePicture(p);
     p->bitmap = Unpack(p->data, w, h, round, back);
     if (!p->bitmap) p->state = PIC_FAILED;
 }
-
-static void FreePicture(Picture* p) { if (p->bitmap) { DeleteObject(p->bitmap); p->bitmap = NULL; } }
 
 // Lets go of the JPEG too. It is fetched again when it is needed.
 static void ForgetPicture(Picture* p) {
@@ -1992,6 +2151,7 @@ static bool Unpacked(Picture* p, int w, int h, int round, COLORREF back) {
     if (g_unpacked) {
         Unpacking* u = g_unpacked;
         if (u->w != w || u->h != h || u->round != round || u->back != back || u->data != p->data) return false;
+        FreePicture(p);
         p->bitmap = u->bitmap;
         if (!p->bitmap) p->state = PIC_FAILED;
         g_unpacked = NULL;
@@ -2019,16 +2179,18 @@ static void DrawGrid(HDC dc, HDC mem, const RECT& c);
 #include "bands.h"
 
 static void RedrawPicture(int i, bool thumb) {
+    Sized as(CONTENT);
     RECT r = ItemRect(i);
-    if (!thumb) r.top += THUMB_H + S(8);
-    r.right = r.left + (thumb ? THUMB_W : AVATAR);
-    r.bottom = r.top + (thumb ? THUMB_H : AVATAR);
+    if (!thumb) r.top += g_thumbH + S(8);
+    r.right = r.left + (thumb ? g_thumbW : AVATAR);
+    r.bottom = r.top + (thumb ? g_thumbH : AVATAR);
     if (UseBands()) BandsPicture(r); else RedrawPart(&g_glide, g_list, r, BrushOf(SHADE_PAGE), DrawGrid);
 }
 
 static void UnpackAhead() {
+    Sized as(CONTENT);
     KillTimer(g_list, TIMER_AHEAD);
-    if (g_playerView || !g_smooth || !g_itemH) return;
+    if (g_playerView || !(g_smooth || g_refit) || !g_itemH) return;
     RECT rc;
     GetClientRect(g_list, &rc);
     int first = ((g_scroll - g_headH - GAP) / g_itemH - 1) * g_columns, last = ((g_scroll - g_headH + rc.bottom) / g_itemH + 2) * g_columns;
@@ -2042,20 +2204,22 @@ static void UnpackAhead() {
         int i = begin + n < last ? begin + n : first + begin + n - last;
         Video& v = g_videos[i];
         if (v.isChannel) continue;
-        bool thumb = v.thumb.state == PIC_HERE && !v.thumb.bitmap;
-        if (!thumb && (v.avatar.state != PIC_HERE || v.avatar.bitmap)) continue;
+        bool thumb = v.thumb.state == PIC_HERE && !Fits(&v.thumb, g_thumbW);
+        if (!thumb && (v.avatar.state != PIC_HERE || Fits(&v.avatar, AVATAR))) continue;
         Picture* p = thumb ? &v.thumb : &v.avatar;
-        bool here = thumb ? Unpacked(p, THUMB_W, THUMB_H, S(8), ColorOf(SHADE_PAGE))
+        bool here = thumb ? Unpacked(p, g_thumbW, g_thumbH, 0, ColorOf(SHADE_PAGE))
                           : Unpacked(p, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE));
         if (here && p->grey) { p->grey = false; RedrawPicture(i, thumb); }
         if (here) n--;                 // its other picture
         else if (!g_unpacked) return;  // the thread has something to do, and says when it is done
     }
+    g_refit = false;
 }
 
 // Fetches the pictures that are on screen and those just below, in reading order, and lets go of
 // the ones that are far away, unpacked ones first. Whatever was still waiting for another part of the list is withdrawn.
 static void WantPictures() {
+    Sized as(CONTENT);
     EnterCriticalSection(&g_fetchLock);
     for (size_t i = g_fetches.size(); i-- > 0; ) {
         Fetch* f = g_fetches[i];
@@ -2123,12 +2287,14 @@ static void WantPictures() {
 }
 
 static int LastScroll() {
+    Sized as(CONTENT);
     RECT rc;
     GetClientRect(g_list, &rc);
     return g_headH + Rows() * g_itemH + GAP - rc.bottom;
 }
 
 static void ScrollTo(int y) {
+    Sized as(CONTENT);
     RECT rc;
     GetClientRect(g_list, &rc);
     int all = g_headH + Rows() * g_itemH + GAP;
@@ -2146,11 +2312,11 @@ static void ScrollTo(int y) {
     if (g_barDue) g_barNext = si; else SetBar(&g_glide, g_list, si);
     if (y == g_scroll) return;
     int d = g_scroll - y;
-    if (g_glide.on) UpdateWindow(g_list);      // what is still to be drawn would not move along
+    if (g_glide.on || CardOf(g_list)) UpdateWindow(g_list);      // what is still to be drawn would not move along
     if (UseBands()) BandsBefore(y, rc); else DrawAhead(g_list, &g_glide, y, BrushOf(SHADE_PAGE), DrawGrid);
     g_scroll = y;
     LONGLONG start = Micros();
-    ScrollWindowEx(g_list, 0, d, NULL, NULL, NULL, NULL, SW_INVALIDATE);
+    MoveRows(g_list, d, g_glide.on);
     g_spent.move += (int)(Micros() - start);
     // On the way it is enough to ask for pictures when another row comes into view.
     if (!g_glide.on || y / g_itemH != (y + d) / g_itemH) WantPictures();
@@ -2163,8 +2329,10 @@ static void ScrollTo(int y) {
 static void ScrollBy(int d) { GlideTo(&g_glide, GlideEnd(g_glide) + d, LastScroll()); }
 
 static void LayoutGrid() {
+    Sized as(CONTENT);
     RECT rc;
     GetClientRect(g_list, &rc);
+    if (rc.right <= 0) return;
     if (!g_lineH) {
         HDC dc = GetDC(g_list);
         HGDIOBJ old = SelectObject(dc, g_bold);
@@ -2173,11 +2341,23 @@ static void LayoutGrid() {
         g_lineH = tm.tmHeight + 1;
         SelectObject(dc, old);
         ReleaseDC(g_list, dc);
-        g_itemH = THUMB_H + S(8) + 4 * g_lineH + S(16);
+        g_itemH = 0;
+    }
+    // As many columns as have room at about three quarters of the full size or more. They then share the width.
+    int room = rc.right - S(16), columns = (room * 100 / S(330) + 65) / 100;
+    if (columns < 1) columns = 1;
+    int wide = room / columns - S(16), least = S(160);
+    wide = wide > THUMB_W ? (int)THUMB_W : wide < least ? least : wide;
+    if (wide != THUMB_W) wide &= ~7;   // so that a small change of the window does not unpack every picture again
+    if (wide != g_thumbW || !g_itemH) {
+        g_refit = true;
+        int was = g_itemH;
+        g_thumbW = wide;
+        g_thumbH = wide * 9 / 16;
+        g_itemH = g_thumbH + S(8) + 4 * g_lineH + S(16);
+        if (was && g_scroll > g_headH) g_scroll = g_headH + MulDiv(g_scroll - g_headH, g_itemH, was);
     }
     int head = g_headH, row = g_scroll > head ? (g_scroll - head) / g_itemH * g_columns : -1;
-    int columns = (rc.right - GAP) / (THUMB_W + GAP);
-    if (columns < 1) columns = 1;
     bool other = columns != g_columns;
     g_columns = columns;
     g_headH = g_channelOpen ? MeasureHead() : 0;
@@ -2186,10 +2366,12 @@ static void LayoutGrid() {
     ScrollTo(g_scroll);
     WantPictures();
     DrawAgain(&g_glide, g_list, NULL);
+    PaneCheck();
 }
 
 // The list has become longer, from this video on. Drawing all of it again would be seen as a stop on the way.
 static void GridGrows(size_t from) {
+    Sized as(CONTENT);
     if (!g_itemH || g_channelOpen || !from) { LayoutGrid(); return; }
     int was = g_scroll;
     ScrollTo(g_scroll);
@@ -2215,6 +2397,7 @@ static void ShowList() {
 }
 
 static void Select(int i) {
+    Sized as(CONTENT);
     int n = (int)g_videos.size();
     if (!n) return;
     i = i < 0 ? 0 : i >= n ? n - 1 : i;
@@ -2229,6 +2412,7 @@ static void Select(int i) {
 }
 
 static int ItemAt(LPARAM lp) {
+    Sized as(CONTENT);
     POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
     int first, last;
     ItemsBetween(p.y, p.y + 1, &first, &last);
@@ -2245,13 +2429,30 @@ static void PlaySelected() {
     OpenVideo(g_videos[g_selected]);
 }
 
+static void RefitSoon();
+
+// True if the picture in one of the lists is there in another size. The thread then unpacks it again, see UnpackAhead.
+static bool Refits(const Picture* p, int w) {
+    if (!p->bitmap || Fits(p, w)) return false;
+    if (p->state != PIC_HERE) return true;
+    g_refit = true;
+    RefitSoon();
+    return true;
+}
+
 static void DrawPicture(HDC dc, HDC mem, Picture* p, int x, int y, int w, int h, int round,
                         COLORREF back = ColorOf(SHADE_PAGE), bool later = false) {
     if (!later) UnpackPicture(p, w, h, round, back);
-    p->grey = !p->bitmap;
+    BITMAP b = {};
+    if (p->bitmap) GetObjectW(p->bitmap, sizeof b, &b);
+    p->grey = b.bmWidth != w;
     if (p->bitmap) {
         HGDIOBJ old = SelectObject(mem, p->bitmap);
-        BitBlt(dc, x, y, w, h, mem, 0, 0, SRCCOPY);
+        if (!p->grey) BitBlt(dc, x, y, w, h, mem, 0, 0, SRCCOPY);
+        else {
+            SetStretchBltMode(dc, COLORONCOLOR);
+            StretchBlt(dc, x, y, w, h, mem, 0, 0, b.bmWidth, b.bmHeight, SRCCOPY);
+        }
         SelectObject(mem, old);
         return;
     }
@@ -2309,46 +2510,61 @@ static void DrawWatched(HDC dc, const Video& v, int x, int bottom, int w) {
 // The list moves, or has just stopped. Until a moment later, no picture is unpacked while drawing.
 static bool Scrolling() { return g_smooth && (g_drawingAhead || g_glide.on || Micros() - g_glide.when < 1000000); }
 
-static void DrawVideo(HDC dc, HDC mem, Video& v, const RECT& r) {
+// picked: it is the selected one, which has another color behind it.
+static void DrawVideo(HDC dc, HDC mem, Video& v, const RECT& r, bool picked) {
     int x = r.left, y = r.top;
     // Often only a strip of the picture or of the texts is wanted.
-    RECT picture = { x, y, x + THUMB_W, y + THUMB_H }, texts = { r.left, picture.bottom, r.right, r.bottom };
+    RECT picture = { x, y, x + g_thumbW, y + g_thumbH }, texts = { r.left, picture.bottom, r.right, r.bottom };
     bool later = Scrolling();
     SetBkMode(dc, TRANSPARENT);
     if (RectVisible(dc, &picture)) {
-        DrawPicture(dc, mem, &v.thumb, x, y, THUMB_W, THUMB_H, S(8), ColorOf(SHADE_PAGE), later);
-        if (!v.duration.empty()) DrawLength(dc, v.duration, x + THUMB_W, y + THUMB_H - (WatchedPercent(v) ? S(4) : 0));
-        DrawWatched(dc, v, x, y + THUMB_H, THUMB_W);
+        DrawPicture(dc, mem, &v.thumb, x, y, g_thumbW, g_thumbH, 0, ColorOf(SHADE_PAGE), later || Refits(&v.thumb, g_thumbW));
+        if (!v.duration.empty()) DrawLength(dc, v.duration, x + g_thumbW, y + g_thumbH - (WatchedPercent(v) ? S(4) : 0));
+        DrawWatched(dc, v, x, y + g_thumbH, g_thumbW);
     }
     if (!RectVisible(dc, &texts)) return;
-    y += THUMB_H + S(8);
+    y += g_thumbH + S(8);
     int left = S(2);
-    if (v.face || !v.avatar.url.empty()) { DrawPicture(dc, mem, &v.avatar, x, y, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE), later); left = AVATAR + S(10); }
+    if (v.face || !v.avatar.url.empty()) {
+        HRGN round = NULL;
+        int state = SaveDC(dc);
+        if (picked) {                  // the corners of the picture have the color of the page
+            POINT at;
+            GetWindowOrgEx(dc, &at);
+            round = CreateEllipticRgn(x - at.x, y - at.y, x - at.x + AVATAR + 1, y - at.y + AVATAR + 1);
+            ExtSelectClipRgn(dc, round, RGN_AND);
+        }
+        DrawPicture(dc, mem, &v.avatar, x, y, AVATAR, AVATAR, AVATAR / 2, ColorOf(SHADE_PAGE), later || Refits(&v.avatar, AVATAR));
+        RestoreDC(dc, state);
+        if (round) DeleteObject(round);
+        left = AVATAR + S(10);
+    }
     SetTextColor(dc, ColorOf(SHADE_TEXT));
     SelectObject(dc, g_bold);
-    int lines = WrappedHeight(dc, v.title, THUMB_W - left) > g_lineH + 2 ? 2 : 1;
-    Text(dc, v.title, x + left, y, THUMB_W - left, lines * g_lineH, lines == 2 ? DT_WORDBREAK | DT_EDITCONTROL : DT_SINGLELINE);
+    int lines = WrappedHeight(dc, v.title, g_thumbW - left) > g_lineH + 2 ? 2 : 1;
+    Text(dc, v.title, x + left, y, g_thumbW - left, lines * g_lineH, lines == 2 ? DT_WORDBREAK | DT_EDITCONTROL : DT_SINGLELINE);
     y += lines * g_lineH + 1;
     SelectObject(dc, g_font);
     SetTextColor(dc, ColorOf(SHADE_GREY));
     if (v.channel.empty()) y -= g_lineH;       // as in a channel's own lists
-    else Text(dc, v.channel, x + left, y, THUMB_W - left, g_lineH, DT_SINGLELINE);
+    else Text(dc, v.channel, x + left, y, g_thumbW - left, g_lineH, DT_SINGLELINE);
     Str s = v.views;
     if (!v.age.empty()) s += (s.empty() ? L"" : L"  \x2022  ") + v.age;
-    Text(dc, s, x + left, y + g_lineH, THUMB_W - left, g_lineH, DT_SINGLELINE);
+    Text(dc, s, x + left, y + g_lineH, g_thumbW - left, g_lineH, DT_SINGLELINE);
 }
 
 static void DrawItem(HDC dc, HDC mem, int i) {
     RECT r = ItemRect(i);
-    if (g_videos[i].isChannel) DrawChannel(dc, mem, g_videos[i], r); else DrawVideo(dc, mem, g_videos[i], r);
-    if (i == g_selected && GetFocus() == g_list) {
+    bool picked = i == g_selected;
+    if (picked) {
         RECT f = { r.left - S(4), r.top - S(4), r.right + S(4), r.bottom - S(10) };
-        SetDCBrushColor(dc, GetSysColor(COLOR_HIGHLIGHT));
-        for (int k = 0; k < S(2); k++) {
-            FrameRect(dc, &f, (HBRUSH)GetStockObject(DC_BRUSH));
+        Plain(dc, f, Look().pick);
+        for (int k = 0; k < (GetFocus() == g_list ? S(2) : 1); k++) {
+            PlainFrame(dc, f, Look().pickEdge);
             InflateRect(&f, -1, -1);
         }
     }
+    if (g_videos[i].isChannel) DrawChannel(dc, mem, g_videos[i], r); else DrawVideo(dc, mem, g_videos[i], r, picked);
 }
 
 static void DrawGrid(HDC dc, HDC mem, const RECT& c) {
@@ -2362,7 +2578,12 @@ static void DrawGrid(HDC dc, HDC mem, const RECT& c) {
     }
 }
 
+enum { TIMER_HOVER = 80 };
+static void HoverMoves(HWND list, int at);         // see pane.h
+static void HoverTimer(HWND list);
+
 static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(CONTENT);
     if (!g_list) return DefWindowProcW(h, m, wp, lp);
     RECT rc;
     GetClientRect(h, &rc);
@@ -2374,9 +2595,11 @@ static LRESULT CALLBACK GridProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (!wp) DropBands();
         break;
     case WM_ERASEBKGND: return 1;
-    case WM_SIZE: LayoutGrid(); return 0;
+    case WM_SIZE: CardLeave(h, false); LayoutGrid(); return 0;
+    case WM_MOUSEMOVE: HoverMoves(h, ItemAt(lp)); return 0;
     case WM_TIMER:
-        if (wp == TIMER_AHEAD) UnpackAhead();
+        if (wp == TIMER_HOVER) HoverTimer(h);
+        if (wp == TIMER_AHEAD) { CardPrepare(h); UnpackAhead(); }
         if (wp == TIMER_BANDS && !g_glide.on) BandsAhead(3000);
         return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS:
@@ -2862,7 +3085,7 @@ static void OnYtDlpLine(const std::string& raw) {
     if (l == L"@@LIST") { if (g_job == JOB_SEARCH) FinishYtDlp(); return; }
     if (l.compare(0, 2, L"@@") != 0) {
         Log(L"yt-dlp: " + l);
-        if (SaysAgeLimit(l)) g_ageLimit = true;
+        NoteRefusal(l, &g_refusal);
         if (l.compare(0, 8, L"WARNING:") && l.compare(0, 11, L"Deprecated ")) g_ytError = l;
         return;
     }
@@ -2890,97 +3113,134 @@ static void OnYtDlpExit() {
     DropYtDlp();
 }
 
+#include "mover.h"
 #include "animate.h"
 
 // ---------------------------------------------------------------- window
 
+#include "seekbar.h"
+#include "pane.h"
+#include "controls.h"
+#include "zoom.h"
+
 // In full screen the controls sit in g_bar, a window of its own above the video, because
 // MPlayer paints over anything that shares a window with it.
 static void HoldControls(HWND parent) {
-    HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full,
+    HWND c[] = { g_back, g_pause, g_previous, g_forward, g_mute, g_early, g_late, g_seek, g_time, g_quality, g_volume, g_largeButton, g_full, g_speedList,
                  g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
     if (GetParent(c[0]) == parent) return;
     for (size_t i = 0; i < sizeof c / sizeof *c; i++) SetParent(c[i], parent);
-    SetParent(g_speedList, parent);
+}
+
+static void ShowControls(bool on) {
+    HWND c[] = { g_pause, g_previous, g_forward, g_mute, g_early, g_late, g_seek, g_time, g_quality, g_volume, g_largeButton, g_full, g_speedList,
+                 g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
+    if (!on) for (size_t i = 0; i < sizeof c / sizeof *c; i++) Show(c[i], false);
+}
+
+// The list, and what stands above it, between left and right.
+static void LayoutLists(int left, int top, int right, int bottom) {
+    int w = right - left, head = LayoutChannel(left, top, w);
+    head += LayoutFilters(left, top + head);
+    PutAt(g_codeView, left, top, w, bottom - top);
+    PlaceList(g_list, left, top + head, w, bottom - top - head);
+    Show(g_list, !g_playerView && !g_signing);
+    Show(g_codeView, !g_playerView && g_signing);
+}
+
+// The video page, in the same place.
+static void LayoutPage(int left, int top, int right, int bottom) {
+    int all = right - left, side = MulDiv(all, 34, 100), edge = S(10);
+    side = side > SIDE_WIDTH ? (int)SIDE_WIDTH : side < S(280) ? S(280) : side;
+    bool there = g_sideMode || g_sideLeaving;
+    g_sideHidden = there && all - side < S(330);
+    if (!there || g_sideHidden) side = 0;
+    int w = all - side - 2 * edge, head = High(16) + S(36);
+    bool button = w > T(330);
+    Put(g_watchHead, left + edge, top, w - (button ? T(112) : 0), head);
+    Put(g_headSubscribe, left + edge + w - T(104), top + (head - S(25)) / 2, T(104), S(25), button);
+    // The texts below the video keep some of the height, so with a wide window it is the height that limits the video.
+    int room = bottom - top - head, texts = room * (g_smallVideo ? 50 : 27) / 100;
+    if (texts < S(g_smallVideo ? 190 : 120)) texts = S(g_smallVideo ? 190 : 120);
+    int high = w * 9 / 16;
+    if (high > room - BAR_HEIGHT - texts) high = room - BAR_HEIGHT - texts;
+    if (high < S(110)) high = S(110);
+    int y = top + head;
+    PutAt(g_video, left + edge, y, w, high);
+    y += high;
+    SetRect(&g_barAt, left + edge, y, left + edge + w, y + BAR_HEIGHT);
+    LayoutBar(left + edge, y, w, false);
+    y += BAR_HEIGHT + S(8);
+    int end = bottom;
+    HoldWriting(g_writeOpen ? g_main : g_side);
+    if (g_writeOpen) end -= LayoutWriting(left + edge - S(8), w + S(16), bottom);
+    HWND c[] = { g_writeText, g_write, g_send };
+    for (int i = 0; i < 3; i++) Show(c[i], g_writeOpen);
+    if (!g_writeOpen) Show(g_noReply, false);
+    PlaceList(g_pageList, left + edge, y, w + edge - S(2), end - y > 0 ? end - y : 0);
+    int x = PanelAt(right - side, side);
+    if (side && g_sideLeaving) PutAt(g_side, x, top, side, bottom - top);
+    else if (side) LayoutSide(x, top, side, bottom - top);
+    Show(g_side, side);
+}
+
+// The large video, and full screen. What stands next to the video takes its room from it. In full screen it reaches
+// down to the bottom, and the controls only cover the video, unless that would be too narrow for them.
+static void LayoutLarge(int w, int h) {
+    bool bars = !g_fullscreen;
+    int vh = bars ? h - BAR_HEIGHT : h;
+    int side = g_sideMode || g_sideLeaving ? (w / 2 < SIDE_WIDTH ? w / 2 : SIDE_WIDTH) : 0, vw = w - side;
+    g_sideHidden = false;
+    HoldWriting(g_side);
+    if (bars) SetRect(&g_barAt, 0, vh, w, h);
+    else {
+        g_barWidth = vw < T(560) ? w : vw;
+        PlaceBar();
+    }
+    PutAt(g_video, 0, 0, vw, vh);
+    int sideH = !bars && vw < T(560) ? vh - BAR_HEIGHT : vh;
+    if (side && g_sideLeaving) PutAt(g_side, PanelAt(vw, side), 0, side, sideH);
+    else if (side) LayoutSide(PanelAt(vw, side), 0, side, sideH);
+    LayoutBar(0, bars ? vh : 0, bars ? w : g_barWidth, true);
+    Show(g_side, side);
 }
 
 static void Layout() {
-    RECT rc;
+    Sized as(WINDOW);
+    CheckMovers();
+    RECT rc, bar = g_barAt;
     GetClientRect(g_main, &rc);
     int w = rc.right, h = rc.bottom;
-    bool bars = !g_fullscreen;
+    bool bars = !g_fullscreen, tools = bars && !(g_playerView && g_bigVideo), had = g_toolsShown;
     SendMessageW(g_status, WM_SIZE, 0, 0);
     RECT rs;
     GetWindowRect(g_status, &rs);
-    int sh = rs.bottom - rs.top;
-    if (bars) h -= sh;
-    ShowWindow(g_status, bars ? SW_SHOW : SW_HIDE);
+    if (bars) h -= rs.bottom - rs.top;
+    Show(g_status, bars);
     SplitStatus();
 
-    int search = g_playerView ? SW_HIDE : SW_SHOW, play = g_playerView ? SW_SHOW : SW_HIDE;
-    MoveWindow(g_home, T(8), S(8), T(70), S(24), TRUE);
-    int account = w - T(8) - T(80) - T(6) - T(78) - T(6) - T(160);
-    MoveWindow(g_query, T(84), S(9), account - T(10) - T(92) - T(4) - T(74) - T(6) - T(84), S(22), TRUE);
-    MoveWindow(g_search, account - T(10) - T(92) - T(4) - T(74), S(8), T(74), S(24), TRUE);
-    MoveWindow(g_find, account - T(10) - T(92), S(8), T(92), S(24), TRUE);
-    int head = LayoutChannel(S(40), w) + LayoutPages(S(40));
-    head += LayoutFilters(S(40) + head, w, head);
-    MoveWindow(g_account, account, S(4), T(160), S(32), TRUE);
-    MoveWindow(g_signButton, w - T(172), S(8), T(78), S(24), TRUE);
-    MoveWindow(g_options, w - T(88), S(8), T(80), S(24), TRUE);
-    MoveWindow(g_codeView, 0, S(40), w, h - S(40), TRUE);
-    MoveWindow(g_list, 0, S(40) + head, w, h - S(40) - head, TRUE);
-    ShowWindow(g_home, search);
-    ShowWindow(g_query, search);
-    ShowWindow(g_search, search);
-    ShowWindow(g_find, search);
-    ShowWindow(g_account, search);
-    ShowWindow(g_signButton, search);
-    ShowWindow(g_options, search);
-    ShowWindow(g_list, g_signing ? SW_HIDE : search);
-    ShowWindow(g_codeView, g_signing ? search : SW_HIDE);
-
-    int y = bars ? h - BAR_HEIGHT + S(6) : S(6), vh = bars ? h - BAR_HEIGHT : h;
-    // What stands next to the video takes its room from it. In full screen it reaches down to the
-    // bottom, and the controls only cover the video, unless that would be too narrow for them.
-    int side = g_playerView && (g_sideMode || g_sideLeaving) ? (w / 2 < SIDE_WIDTH ? w / 2 : SIDE_WIDTH) : 0, vw = w - side;
+    g_toolsShown = tools;
+    SetRectEmpty(&g_barAt);
     HoldControls(bars ? g_main : g_bar);
-    if (!bars) {
-        g_barWidth = vw < T(640) ? w : vw;
-        PlaceBar();
-    }
-    MoveWindow(g_video, 0, 0, vw, vh, TRUE);
-    MpvFit();
-    int sideH = !bars && vw < T(640) ? vh - BAR_HEIGHT : vh;
-    if (side && g_sideLeaving) MoveWindow(g_side, PanelAt(vw, side), 0, side, sideH, TRUE);
-    else if (side) LayoutSide(PanelAt(vw, side), 0, side, sideH);
-    if (!bars) w = g_barWidth;
-    MoveWindow(g_back, T(8), y, T(70), S(26), TRUE);
-    MoveWindow(g_pause, T(82), y, T(72), S(26), TRUE);
-    int right = w - T(8) - T(62) - T(4) - T(94);
-    int loud = w < T(700) ? T(60) : T(100);
-    MoveWindow(g_infoButton, w - T(8) - T(62), y, T(62), S(26), TRUE);
-    MoveWindow(g_full, right, y, T(94), S(26), TRUE);
-    MoveWindow(g_volume, right - T(4) - loud, y, loud, S(26), TRUE);
-    right -= loud - T(100);
-    MoveWindow(g_quality, right - T(104) - T(76), y + S(2), T(72), S(220), TRUE);   // the height is for the open list
-    MoveWindow(g_time, right - T(104) - T(76) - T(114), y + S(6), T(110), S(18), TRUE);
-    MoveWindow(g_seek, T(158), y, right - T(104) - T(76) - T(114) - T(162), S(26), TRUE);
-    MoveWindow(g_like, T(8), y + S(31), T(88), S(24), TRUE);
-    int more = DislikesOn() ? T(26) : 0;  // room for the number
-    MoveWindow(g_dislike, T(98), y + S(31), T(70) + more, S(24), TRUE);
-    MoveWindow(g_nextButton, T(174) + more, y + S(31), T(94), S(24), TRUE);
-    MoveWindow(g_commentsButton, T(270) + more, y + S(31), T(92), S(24), TRUE);
-    MoveWindow(g_downloadButton, T(364) + more, y + S(31), T(92), S(24), TRUE);
-    MoveWindow(g_subButton, T(458) + more, y + S(31), T(88), S(24), TRUE);
-    LayoutSpeed(T(550) + more, w, y + S(31));
-    ShowWindow(g_video, play);
-    HWND c[] = { g_back, g_pause, g_seek, g_time, g_quality, g_volume, g_full,
-                 g_like, g_dislike, g_commentsButton, g_infoButton, g_downloadButton, g_subButton, g_nextButton };
-    for (size_t i = 0; i < sizeof c / sizeof *c; i++) ShowWindow(c[i], play);
-    ShowWindow(g_side, side ? SW_SHOW : SW_HIDE);
+    int top = tools ? (int)TOOL_HEIGHT : 0, left = tools ? PaneWidth() : 0;
+    ShowTools(tools);
+    if (tools) LayoutTools(w);
+    Put(g_pane, PaneX(), top, left, h - top, tools);
+    if (!tools) ShowWindow(g_back, SW_SHOW);
+
+    Show(g_video, g_playerView);
+    ShowControls(g_playerView);
+    LayoutLists(tools ? left : 0, TOOL_HEIGHT, w, h);
+    if (!g_playerView) Show(g_side, false);
+    else if (PageOn()) LayoutPage(left, top, w, h);
+    else LayoutLarge(w, h);
+    HWND page[] = { g_watchHead, g_pageList };
+    for (int i = 0; i < 2; i++) Show(page[i], PageOn());
+    if (!PageOn()) Show(g_headSubscribe, false);
+    if (g_playerView) MpvFit();
     ShowWindow(g_bar, !bars && (g_barShown || g_barSlide.on) ? SW_SHOWNA : SW_HIDE);
     if (!bars && g_barShown) RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    if (!Still() && (had != g_toolsShown || !EqualRect(&bar, &g_barAt))) InvalidateRect(g_main, NULL, TRUE);
 }
 
 // Full screen: the controls come up when the mouse moves near the bottom edge, and go shortly
@@ -3024,10 +3284,10 @@ static void CheckMouse() {
     }
 }
 
-#include "seekbar.h"
 #include "taskbar.h"
 
 static LRESULT CALLBACK VideoProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_LBUTTONDOWN) SetFocus(h);
     if ((m == WM_MOUSEWHEEL || m == WM_VSCROLL) && SideScrolls(m, wp, lp)) return 0;
     if (m == WM_SETCURSOR && GetFocus() == g_sideList) SetFocus(h);        // see SideListProc
@@ -3036,8 +3296,38 @@ static LRESULT CALLBACK VideoProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
+// Draws in memory first, so that nobody sees one color and then the next above it. A Pentium 4 draws at once.
+static void PaintWhole(HDC to, void (*paint)(HDC)) {
+    RECT r;
+    if (OneProcessor()) { paint(to); return; }
+    if (GetClipBox(to, &r) <= NULLREGION) return;
+    HDC dc = CreateCompatibleDC(to);
+    HBITMAP bmp = CreateCompatibleBitmap(to, r.right - r.left, r.bottom - r.top);
+    if (!dc || !bmp) paint(to);
+    else {
+        int state = SaveDC(dc);
+        SelectObject(dc, bmp);
+        SetWindowOrgEx(dc, r.left, r.top, NULL);
+        paint(dc);
+        BitBlt(to, r.left, r.top, r.right - r.left, r.bottom - r.top, dc, r.left, r.top, SRCCOPY);
+        RestoreDC(dc, state);
+    }
+    if (bmp) DeleteObject(bmp);
+    if (dc) DeleteDC(dc);
+}
+
+static void PaintFullBar(HDC dc) {
+    RECT rc = { 0, 0, g_barWidth, BAR_HEIGHT };
+    PaintBar(dc, rc);
+}
+
 static LRESULT CALLBACK BarProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
+    if (m == WM_ERASEBKGND) {
+        PaintWhole((HDC)wp, PaintFullBar);
+        return 1;
+    }
     if (m == WM_COMMAND || m == WM_HSCROLL || m == WM_DRAWITEM) return SendMessageW(g_main, m, wp, lp);
     if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (m == WM_CLOSE) return SendMessageW(g_main, m, 0, 0);
@@ -3057,7 +3347,8 @@ static void MeasureText() {
     g_textHigh = s.cy;
 }
 
-static void CreateFonts() {
+static void CreateFonts(int which) {
+    Sized as(which);
     NONCLIENTMETRICSW nm;
     nm.cbSize = sizeof nm;
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof nm, &nm, 0);
@@ -3072,6 +3363,8 @@ static void CreateFonts() {
     g_large = CreateFontIndirectW(&nm.lfMessageFont);
     nm.lfMessageFont.lfHeight = nm.lfMessageFont.lfHeight * 5 / 2;
     g_huge = CreateFontIndirectW(&nm.lfMessageFont);
+    SizeSet s = { g_dpi, g_textWide, g_textHigh, g_font, g_bold, g_large, g_huge };
+    g_sizes[which] = s;
 }
 
 static BOOL CALLBACK NewFont(HWND h, LPARAM was) {
@@ -3081,26 +3374,32 @@ static BOOL CALLBACK NewFont(HWND h, LPARAM was) {
     return TRUE;
 }
 
-// Pictures that were made or fetched for another scaling.
+static void RefitSoon() {
+    HWND lists[] = { g_list, g_sideList, g_pageList };
+    for (int i = 0; i < 3; i++) SetTimer(lists[i], TIMER_AHEAD, 10, NULL);
+}
+
+// Pictures that were made or fetched for another scaling. What is unpacked stays until there is something better, and a
+// picture that is larger than needed is not fetched again.
 static void FitPicture(Picture* p, int px) {
-    FreePicture(p);
     std::string url = SizedUrl(p->url, px);
-    if (url == p->url || p->state == PIC_FAILED) return;
+    if (url == p->url || p->state == PIC_FAILED || (p->state == PIC_HERE && PictureSize(p->url) >= PictureSize(url))) return;
     p->url = url;
     p->state = PIC_NONE;
     std::string().swap(p->data);
 }
 
 static void FitPictures() {
+    Sized as(CONTENT);
     for (size_t i = 0; i < g_videos.size(); i++) {
         FitPicture(&g_videos[i].thumb, g_videos[i].isChannel ? CHANNEL_PHOTO : THUMB_W);
-        if (!g_videos[i].face) FitPicture(&g_videos[i].avatar, AVATAR); else FreePicture(&g_videos[i].avatar);
+        if (!g_videos[i].face) FitPicture(&g_videos[i].avatar, AVATAR);
     }
     for (size_t i = 0; i < g_similar.size(); i++) FitPicture(&g_similar[i].thumb, THUMB_W);
     for (size_t i = 0; i < g_next.size(); i++) FitPicture(&g_next[i].thumb, THUMB_W);
     for (size_t i = 0; i < g_comments.size(); i++) FitPicture(&g_comments[i].photo, AVATAR);
     for (size_t i = 0; i < g_chat.size(); i++) FitPicture(&g_chat[i].photo, SMALL_AVATAR);
-    for (size_t i = 0; i < g_infoOwners.size(); i++) FitPicture(&g_infoOwners[i].photo, INFO_PHOTO);
+    for (size_t i = 0; i < g_infoOwners.size(); i++) FitPicture(&g_infoOwners[i].photo, Larger(INFO_PHOTO.normal));
 }
 
 static void SetSmallIcon() {
@@ -3112,42 +3411,68 @@ static void SetSmallIcon() {
     last = icon;
 }
 
-// The window has come to a screen with another scaling, or the user has changed it in Windows.
-static void OnScale(int dpi, const RECT* place) {
-    if (dpi != g_dpi) {
-        HFONT was[] = { g_font, g_bold };
-        g_scroll = MulDiv(GlideEnd(g_glide), dpi, g_dpi);
-        g_sideScroll = MulDiv(GlideEnd(g_sideGlide), dpi, g_dpi);
-        g_dpi = dpi;
-        Log(L"Scaling: " + Num(MulDiv(dpi, 100, 96)) + L"%");
-        CreateFonts();                 // the last ones stay, because a dialog that is open can be using them
-        EnumChildWindows(g_main, NewFont, (LPARAM)was);
-        EnumChildWindows(g_bar, NewFont, (LPARAM)was);
-        SendMessageW(g_status, WM_SETFONT, (WPARAM)g_font, FALSE);        // it had one of its own
-        FitPictures();
-        FreeHead();
-        FreePicture(&g_photo);
-        if (AccountSignedIn()) AskPhoto();
-        SetSmallIcon();
+// The window has come to a screen with another scaling, or the user has changed it in Windows, the size of the window's
+// parts in the options, or the zoom.
+// place: where Windows wants it to be then, or NULL if the screen is the same.
+static void Rescale(int screenDpi, const RECT* place) {
+    Sized as(WINDOW);
+    SizeSet was[2] = { g_sizes[0], g_sizes[1] };
+    g_screenDpi = screenDpi;
+    SetSizes();
+    bool window = g_sizes[WINDOW].dpi != was[WINDOW].dpi, content = g_sizes[CONTENT].dpi != was[CONTENT].dpi;
+    // A dialog that is open can be using the last fonts.
+    bool spare = g_savings.empty() && IsWindowEnabled(g_main);
+    for (int i = 0; i < 2; i++) {
+        if (!(i == WINDOW ? window : content)) continue;
+        CreateFonts(i);
+        if (i == WINDOW) {
+            EnumChildWindows(g_main, NewFont, (LPARAM)&was[i].font);
+            EnumChildWindows(g_bar, NewFont, (LPARAM)&was[i].font);
+            SendMessageW(g_status, WM_SETFONT, (WPARAM)g_font, FALSE);    // it had one of its own
+        }
+        HFONT old[] = { was[i].font, was[i].bold, was[i].large, was[i].huge };
+        for (int k = 0; spare && k < 4; k++) DeleteObject(old[k]);
+        if (i == WINDOW) Log(L"Scaling: " + Num(MulDiv(g_sizes[i].dpi, 100, 96)) + L"%");
+    }
+    if (content) {
+        g_refit = true;
+        int now = g_sizes[CONTENT].dpi, old = was[CONTENT].dpi;
+        g_scroll = MulDiv(GlideEnd(g_glide), now, old);
+        g_sideScroll = MulDiv(GlideEnd(g_sideGlide), now, old);
+        g_pageScroll = MulDiv(GlideEnd(g_pageGlide), now, old);
         g_lineH = g_sideMeasured = g_infoWidth = 0;
         for (size_t i = 0; i < g_comments.size(); i++) g_comments[i].lines = 0;
+        for (size_t i = 0; i < g_chat.size(); i++) g_chat[i].h = 0;
     }
-    RECT r = *place;
-    if (g_fullscreen) {
-        MONITORINFO mi = { sizeof mi, {0,0,0,0}, {0,0,0,0}, 0 };
-        if (GetMonitorInfoW(MonitorFromRect(place, MONITOR_DEFAULTTONEAREST), &mi)) r = mi.rcMonitor;
+    if (window || content) { FitPictures(); FreeHead(); }
+    if (window) {
+        FreePicture(&g_photo);
+        if (AccountSignedIn()) AskPhoto();
+        if (place) SetSmallIcon();
     }
-    SetWindowPos(g_main, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    Layout();
+    if (place || (window && !IsZoomed(g_main) && !g_fullscreen)) {
+        RECT r;
+        if (place) r = *place; else GetWindowRect(g_main, &r);     // Windows makes it larger if it is too small now
+        if (g_fullscreen) {
+            MONITORINFO mi = { sizeof mi, {0,0,0,0}, {0,0,0,0}, 0 };
+            if (GetMonitorInfoW(MonitorFromRect(place, MONITOR_DEFAULTTONEAREST), &mi)) r = mi.rcMonitor;
+        }
+        SetWindowPos(g_main, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (window || place) {
+        Layout();
+        RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        if (g_barShown) RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        if (g_playerView) SetTimer(g_main, TIMER_REDRAW, 700, NULL);
+    }
     LayoutGrid();
     SideChanged();
-    RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
-    if (g_playerView) SetTimer(g_main, TIMER_REDRAW, 700, NULL);
+    PageChanged();
 }
 
 // The colors of the windows themselves, and of all controls in them.
 static void ThemeWindows(bool changed) {
-    SetClassLongW(g_main, GCL_HBRBACKGROUND, (LONG)(INT_PTR)BrushOf(SHADE_FACE));
+    SetClassLongW(g_main, GCL_HBRBACKGROUND, (LONG)(INT_PTR)BrushOf(SHADE_PAGE));
     SetClassLongW(g_bar, GCL_HBRBACKGROUND, (LONG)(INT_PTR)BrushOf(SHADE_FACE));
     SetClassLongW(g_side, GCL_HBRBACKGROUND, (LONG)(INT_PTR)BrushOf(SHADE_PAGE));
     EnumChildWindows(g_main, ThemeControl, changed);
@@ -3160,12 +3485,13 @@ static void ThemeWindows(bool changed) {
     ThemeTitleBar(g_main);
 }
 
-// Changes between light and dark if the options or Windows say so.
+// Changes the colors if the options or Windows say so.
 static void ApplyTheme() {
     g_themeDue = false;
-    if (WantDark() == g_dark) return;
+    int was = g_skin;
+    if (WantSkin() == was) return;
     PickTheme();
-    Log(g_dark ? L"Dark colors" : L"Light colors");
+    Log(Str(L"Colors: ") + Look().name);
     // The round corners of the pictures have the color of what is behind them.
     FreePictures();
     for (size_t i = 0; i < g_next.size(); i++) FreePicture(&g_next[i].thumb);
@@ -3174,7 +3500,7 @@ static void ApplyTheme() {
     FreeOwnerPhotos();
     FreeHead();
     FreePicture(&g_photo);
-    ThemeWindows(true);
+    ThemeWindows(was == SKIN_ZUNE || g_dark);
     MakePlayOn();
     Layout();                          // puts it in its place
     RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
@@ -3183,28 +3509,28 @@ static void ApplyTheme() {
 }
 
 static void CreateControls() {
-    CreateFonts();
+    CreateFonts(WINDOW);
+    CreateFonts(CONTENT);
+    g_back = Child(L"BUTTON", L"Back", WS_TABSTOP, IDC_BACK);
     g_home = Child(L"BUTTON", L"Home", WS_TABSTOP, IDC_HOME);
     g_query = Child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, IDC_QUERY, WS_EX_CLIENTEDGE);
     SendMessageW(g_query, EM_LIMITTEXT, 300, 0);
     g_search = Child(L"BUTTON", L"Search", WS_TABSTOP | BS_DEFPUSHBUTTON, IDC_SEARCH);
     CreateFind();
-    CreatePages();
     CreateFilters();
     g_account = Child(L"TxpAccount", L"", 0, IDC_ACCOUNT);
     g_signButton = Child(L"BUTTON", L"Sign in", WS_TABSTOP, IDC_SIGNIN);
     g_options = Child(L"BUTTON", L"Options", WS_TABSTOP, IDC_OPTIONS);
     ReadOptions();
-    g_codeView = Child(L"TxpCode", L"", 0, IDC_CODE, WS_EX_CLIENTEDGE);
-    g_list = Child(L"TxpGrid", L"", WS_TABSTOP | WS_VSCROLL, IDC_LIST, WS_EX_CLIENTEDGE);
+    g_codeView = Child(L"TxpCode", L"", 0, IDC_CODE);
+    CreatePane();
+    g_list = Child(L"TxpGrid", L"", WS_TABSTOP | WS_VSCROLL, IDC_LIST);
     g_video = Child(L"TxpVideo", L"", WS_CLIPCHILDREN, 0);
-    g_bar = CreateWindowExW(WS_EX_TOOLWINDOW, L"TxpBar", L"", WS_POPUP, 0, 0, 10, BAR_HEIGHT, g_main, NULL, g_inst, NULL);
+    g_bar = CreateWindowExW(WS_EX_TOOLWINDOW, L"TxpBar", L"", WS_POPUP | WS_CLIPCHILDREN, 0, 0, 10, BAR_HEIGHT, g_main, NULL, g_inst, NULL);
     g_subs = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"TxpSubs", L"", WS_POPUP, 0, 0, 10, 10, g_main, NULL, g_inst, NULL);
-    g_back = Child(L"BUTTON", L"Back", WS_TABSTOP, IDC_BACK);
     g_pause = Child(L"BUTTON", L"Pause", WS_TABSTOP, IDC_PAUSE);
     g_seek = Child(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS, IDC_SEEK);
     g_seekProc = (WNDPROC)(INT_PTR)SetWindowLongW(g_seek, GWL_WNDPROC, (LONG)(INT_PTR)SeekProc);
-    g_time = Child(L"STATIC", L"", SS_CENTER, IDC_TIME);
     g_quality = Child(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, IDC_QUALITY);
     g_volume = Child(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS, IDC_VOLUME);
     SendMessageW(g_volume, TBM_SETRANGE, FALSE, MAKELPARAM(0, 100));
@@ -3213,18 +3539,23 @@ static void CreateControls() {
     CreateSpeed();
     CreateSide();
     g_subButton = Child(L"BUTTON", L"Subtitles", WS_TABSTOP | WS_DISABLED, IDC_SUBTITLES);
+    CreateBar();
     DressButtons(g_main);
+    DressBar();
     g_status = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0,
                                g_main, (HMENU)IDC_STATUS, g_inst, NULL);
     if (g_dpi != g_systemDpi) SendMessageW(g_status, WM_SETFONT, (WPARAM)g_font, FALSE);
 }
 
 static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
-    if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
+    Sized as(WINDOW);
+    if (LRESULT brush = ControlColor(m, wp, SHADE_PAGE)) return brush;
+    if (m == WM_CTLCOLORSTATIC && (HWND)lp == g_writeText) { SetBkColor((HDC)wp, ColorOf(SHADE_PAGE)); return (LRESULT)BrushOf(SHADE_PAGE); }
     if (m == g_toolbarMessage && m) { ToolbarSays((int)wp, lp); return 0; }
     switch (m) {
     case WM_CREATE:
         g_main = h;
+        ReadZoom();
         ReadScale(h);
         PickTheme();
         CreateControls();
@@ -3243,14 +3574,15 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (g_subsUp) SubsTick();
         return 0;
     case 0x02E0:                       // WM_DPICHANGED, from Windows 10 on
-        OnScale(HIWORD(wp), (const RECT*)lp);
+        Rescale(HIWORD(wp), (const RECT*)lp);
         return 0;
+    case WM_THEMECHANGED:              // on Windows XP, perhaps another color of Luna
     case WM_SETTINGCHANGE:             // Windows sends several of these at once, so the clock deals with them
         g_themeDue = true;
         break;
     case WM_GETMINMAXINFO:
         if (!g_fullscreen) {
-            ((MINMAXINFO*)lp)->ptMinTrackSize.x = T(720);
+            ((MINMAXINFO*)lp)->ptMinTrackSize.x = T(LEAST_WIDE) + S(16);
             ((MINMAXINFO*)lp)->ptMinTrackSize.y = S(400);
         }
         return 0;
@@ -3261,10 +3593,14 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (HIWORD(wp) == BN_CLICKED && FindCommand(LOWORD(wp))) return 0;
         if (HIWORD(wp) == BN_CLICKED && PageCommand(LOWORD(wp))) return 0;
         switch (LOWORD(wp)) {
-        case IDC_HOME: NavSound(); OpenHome(); return 0;
+        case IDC_HOME: NavSound(); LeaveVideo(); OpenHome(); return 0;
         case IDC_SEARCH: Search(); return 0;
         case IDC_SIGNIN: PressSignIn(); return 0;
-        case IDC_BACK: NavSound(); BackToResults(L""); return 0;
+        case IDC_BACK:
+            if (!g_playerView) { GoBack(); SetFocus(g_list); return 0; }
+            NavSound();
+            BackToResults(L"");
+            return 0;
         case IDC_OPTIONS: OpenOptions(); return 0;
         case IDC_PAUSE: TogglePause(); SetFocus(g_video); return 0;
         case IDC_QUALITY:
@@ -3289,27 +3625,42 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             SeekTo((int)SendMessageW(g_seek, TBM_GETPOS, 0, 0));
         }
         return 0;
-    case WM_DRAWITEM: return DrawButton((const DRAWITEMSTRUCT*)lp);
+    case WM_DRAWITEM:
+        if (((const DRAWITEMSTRUCT*)lp)->hwndItem == g_status) { DrawZoom(((const DRAWITEMSTRUCT*)lp)->hDC); return TRUE; }
+        return DrawButton((const DRAWITEMSTRUCT*)lp);
+    case WM_NOTIFY: {
+        const NMHDR* n = (const NMHDR*)lp;
+        if (n->hwndFrom == g_status && (n->code == (UINT)NM_CLICK || n->code == (UINT)NM_DBLCLK)) { PressZoom(); return TRUE; }
+        break; }
+    case WM_SETCURSOR:
+        if ((HWND)wp == g_status) ZoomHot();
+        break;
     case WM_FRAME: OnFrame(); return 0;
     case WM_MOUSEWHEEL: case WM_VSCROLL:
         if (SideScrolls(m, wp, lp)) return 0;
         break;
     case WM_UNPACKED: OnUnpacked((Unpacking*)lp); return 0;
     case WM_ERASEBKGND:
-        if (ErasePanelGap((HDC)wp)) return 1;
-        break;
+        PaintWhole((HDC)wp, PaintMain);
+        return 1;
     case WM_TIMER:
         if (wp == TIMER_REDRAW) {
             KillTimer(h, TIMER_REDRAW);
+            // Where Windows composes the windows, a player cannot leave anything on the others.
+            if (GlassOn()) { RedrawWindow(g_video, NULL, NULL, RDW_INVALIDATE | RDW_ERASE); return 0; }
             RedrawWindow(h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             if (g_barShown) RedrawWindow(g_bar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             return 0;
         }
         if (wp == TIMER_POLL) { Poll(); return 0; }
         if (SearchTimer(wp)) return 0;
+        if (wp == TIMER_ZOOM) { ZoomTimer(); return 0; }
+        if (wp == TIMER_ZOOM_DONE) { ZoomDone(); return 0; }
+        if (wp == TIMER_ZOOM_HOT) { ZoomHot(); return 0; }
         if (wp == TIMER_SKIP) { SkipTimer(); return 0; }
         if (wp == TIMER_MOUSE) { CheckMouse(); AskTime(); RingTick(); SubsTick(); MediaTick(); return 0; }
         if (g_signing) TickCode();
+        PaneCheck();
         SideTick();
         QueueTick();
         ExtrasTick();
@@ -3373,12 +3724,13 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (!MayEnd()) return 0;
         break;
     case WM_DESTROY:
+        ZoomDone();
         EndFade();
         CloseBox();
         TellToolbar(true, true);
         EndSavings();
         WritePrivateProfileStringW(L"Playback", L"Volume",
-            Num((int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)).c_str(), g_ini.c_str());
+            Num(g_loud && !SendMessageW(g_volume, TBM_GETPOS, 0, 0) ? g_loud : (int)SendMessageW(g_volume, TBM_GETPOS, 0, 0)).c_str(), g_ini.c_str());
         SaveFaces();
         DropYtDlp();
         FinishHistory();               // also stops the player
@@ -3399,14 +3751,20 @@ static bool HandleKey(const MSG& msg) {
         if (msg.wParam == VK_ESCAPE && g_feed != FETCH_NONE) { CancelFeed(); Status(L"Cancelled"); return true; }
         if (msg.wParam == VK_ESCAPE && g_job != JOB_NONE && g_job != JOB_RENEW) { DropYtDlp(); Status(L"Cancelled"); WarmYtDlp(false); return true; }
         if (msg.wParam != VK_RETURN) return false;
-        if (f == g_list) PlaySelected();
-        else if (PageKey(f)) return true;
-        else if (f == g_home) { NavSound(); OpenHome(); }
-        else if (f == g_options) OpenOptions();
-        else if (f == g_signButton) PressSignIn();
-        else Search();
+        if (f == g_pane) return PaneKey(VK_RETURN);
+        if (FindDressed(f)) return false;      // a button takes it itself
+        if (f == g_list) PlaySelected(); else Search();
         return true;
     }
+    if (f == g_query) {
+        if (SearchKey(msg.wParam, f)) return true;
+        if (msg.wParam == VK_RETURN) Search();
+        else if (msg.wParam == VK_ESCAPE) SetFocus(g_video);
+        else return false;
+        return true;
+    }
+    if (f == g_pane && (msg.wParam == VK_UP || msg.wParam == VK_DOWN || msg.wParam == VK_RETURN || msg.wParam == VK_SPACE)) return PaneKey(msg.wParam);
+    if (f == g_write && PageOn() && msg.wParam == VK_ESCAPE) { OpenWriting(false); return true; }
     if (f == g_chatWrite && msg.wParam == VK_RETURN) { SendChat(); return true; }
     if (f == g_write || f == g_chatWrite) {        // all other keys are for the text
         if (msg.wParam != VK_ESCAPE) return false;
@@ -3419,11 +3777,11 @@ static bool HandleKey(const MSG& msg) {
     switch (msg.wParam) {
     case VK_ESCAPE:
         if (g_fullscreen || g_fading) SetFullscreen(false);
-        else if (g_sideMode) OpenSide(g_sideMode);     // closes it
+        else if (g_sideMode && !PageOn()) OpenSide(g_sideMode);     // closes it
         else { NavSound(); BackToResults(L""); }
         return true;
     case VK_SPACE:
-        if (f != g_video && f != g_sideList) return false;   // let a focused button take it
+        if (f != g_video && f != g_sideList && f != g_pageList) return false;   // let a focused button take it
         TogglePause();
         return true;
     case VK_LEFT:  SeekTo(g_pos - 10); return true;
@@ -3431,8 +3789,10 @@ static bool HandleKey(const MSG& msg) {
     case VK_HOME:  SeekTo(0); return true;
     case VK_UP:    SetVolume(vol + 5); return true;
     case VK_DOWN:  SetVolume(vol - 5); return true;
-    case VK_PRIOR: if (g_sideMode) SendMessageW(g_sideList, WM_VSCROLL, SB_PAGEUP, 0); return true;
-    case VK_NEXT:  if (g_sideMode) SendMessageW(g_sideList, WM_VSCROLL, SB_PAGEDOWN, 0); return true;
+    case VK_PRIOR: case VK_NEXT:
+        if (PageOn() || g_sideMode) SendMessageW(PageOn() ? g_pageList : g_sideList, WM_VSCROLL, msg.wParam == VK_PRIOR ? SB_PAGEUP : SB_PAGEDOWN, 0);
+        return true;
+    case 'T':      SetBigVideo(!g_bigVideo); return true;
     case 'C':      ToggleSubs(); return true;
     case 'F':      SetFullscreen(!g_fullscreen); return true;
     case 'N':      PressNext(); return true;
@@ -3607,6 +3967,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR said, int show) {
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         if (SavingMessage(&msg)) continue;
+        if (ZoomMessage(msg)) continue;
+        if (msg.message == WM_MOUSEWHEEL && PaneScrolls(msg.wParam, msg.lParam)) continue;
         if (msg.message == WM_MOUSEWHEEL && !g_playerView) { SendMessageW(g_list, WM_MOUSEWHEEL, msg.wParam, msg.lParam); continue; }
         if (msg.message == WM_MOUSEWHEEL && SideScrolls(msg.message, msg.wParam, msg.lParam)) continue;
         if (HandleKey(msg)) continue;

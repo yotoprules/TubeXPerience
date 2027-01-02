@@ -1,4 +1,4 @@
-// The line under the video: red for what has been watched, grey for what is on this PC already, with a gap where a
+// The line under the video: green for what has been watched, pale for what is on this PC already, with a gap where a
 // new chapter begins. Included once, by main.cpp.
 //
 // It is still Windows' own slider, which knows where its thumb is and moves it. Only the drawing is done here, for
@@ -46,7 +46,7 @@ static SeekPlace FindSeek(HWND h) {
     RECT c;
     Slider(h, TBM_GETCHANNELRECT, 0, (LPARAM)&c);
     Slider(h, TBM_GETTHUMBRECT, 0, (LPARAM)&p.thumb);
-    int wide = p.thumb.right - p.thumb.left, y = (p.thumb.top + p.thumb.bottom) / 2, high = S(6);
+    int wide = p.thumb.right - p.thumb.left, y = (p.thumb.top + p.thumb.bottom) / 2, high = S(5);
     SetRect(&p.line, c.left, y - high / 2, c.right, y - high / 2 + high);
     p.start = c.left + wide / 2;
     p.span = c.right - c.left - wide;
@@ -67,29 +67,43 @@ static int BufferX(const SeekPlace& p) {
 
 // The part of the line from one chapter to the next.
 static void DrawSeekPart(HDC dc, RECT r, int red, int grey) {
-    FillRect(dc, &r, BrushOf(SHADE_FIELD));
-    FrameRect(dc, &r, BrushOf(SHADE_LINE));
+    Plain(dc, r, Look().groove);
     RECT part = r;
     part.right = grey < r.right ? grey : r.right;
-    if (part.right > part.left) FillRect(dc, &part, BrushOf(SHADE_BUFFERED));
+    if (part.right > part.left) Plain(dc, part, g_dark ? ColorOf(SHADE_BUFFERED) : Look().bar[0]);
     part.right = red < r.right ? red : r.right;
-    if (part.right > part.left) FillRect(dc, &part, BrushOf(SHADE_PLAYED));
+    if (part.right > part.left) Grade(dc, part, Look().lit[0], Look().lit[1]);
 }
 
+// Like a drop of silver, pointed at its lower end.
 static void DrawThumb(HWND h, HDC dc, const RECT& t) {
-    bool off = !IsWindowEnabled(h);
-    if (g_dark) {
-        SelectObject(dc, GetStockObject(DC_BRUSH));
-        SelectObject(dc, GetStockObject(NULL_PEN));
-        SetDCBrushColor(dc, ColorOf(off ? SHADE_THUMB : SHADE_TEXT));
-        RoundRect(dc, t.left, t.top, t.right + 1, t.bottom + 1, S(4), S(4));
-        return;
-    }
-    RECT r = t;
-    if (HTHEME theme = OpenThemeData(h, L"TrackBar")) {
-        DrawThemeBackground(theme, dc, TKP_THUMB, off ? TUS_DISABLED : g_dragging ? TUS_PRESSED : g_seekHot ? TUS_HOT : TUS_NORMAL, &r, NULL);
-        CloseThemeData(theme);
-    } else DrawFrameControl(dc, &r, DFC_BUTTON, DFCS_BUTTONPUSH | (off ? DFCS_INACTIVE : 0));
+    using namespace Gdiplus;
+    using namespace Gdiplus::DllExports;
+    bool off = !IsWindowEnabled(h), hot = h == g_seek && g_seekHot;
+    GpGraphics* g = NULL;
+    if (GdipCreateFromHDC(dc, &g) != Ok) return;
+    GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
+    REAL u = S(100) / 100.0f, x = (t.left + t.right) / 2 + .5f, y = (t.top + t.bottom) / 2 + .5f, r = 4.5f * u;
+    GpPath* path = NULL;
+    GdipCreatePath(FillModeAlternate, &path);
+    GdipAddPathArc(path, x - r, y - 8 * u, 2 * r, 6 * u, 180, 180);
+    GdipAddPathLine(path, x + r, y - 5 * u, x + r, y + 3 * u);
+    GdipAddPathLine(path, x + r, y + 3 * u, x, y + 9 * u);
+    GdipAddPathLine(path, x, y + 9 * u, x - r, y + 3 * u);
+    GdipClosePathFigure(path);
+    GpLineGradient* grade = NULL;
+    RectF all(x - r - 1, y - 9 * u, 2 * r + 2, 19 * u);
+    Color from(255, 255, 255), to(hot ? 250 : 168, hot ? 200 : 176, hot ? 110 : 196);
+    GdipCreateLineBrushFromRect(&all, from.GetValue(), to.GetValue(), LinearGradientModeHorizontal, WrapModeTileFlipXY, &grade);
+    GpPen* pen = NULL;
+    GdipCreatePen1(Color(off ? 90 : 255, 56, 64, 92).GetValue(), u, UnitPixel, &pen);
+    if (!off) GdipFillPath(g, grade, path);
+    GdipDrawPath(g, pen, path);
+    GdipDeletePen(pen);
+    GdipDeleteBrush(grade);
+    GdipDeletePath(path);
+    GdipDeleteGraphics(g);
 }
 
 static void PaintSeek(HWND h) {
@@ -100,7 +114,7 @@ static void PaintSeek(HWND h) {
     HBITMAP bmp = CreateCompatibleBitmap(to, rc.right, rc.bottom);
     int state = SaveDC(dc);
     SelectObject(dc, bmp);
-    FillRect(dc, &rc, BrushOf(SHADE_FACE));
+    PaintBehind(dc, h, rc.right, rc.bottom);
     SeekPlace p = FindSeek(h);
     int red = g_live ? 0 : (p.thumb.left + p.thumb.right) / 2, grey = BufferX(p), gap = S(2);
     RECT part = p.line;
@@ -172,6 +186,7 @@ static void SeekBarNewVideo() {
 
 // A small window of our own. A tooltip of Windows is suspected of crashing the first test build of 0.20 on XP.
 static LRESULT CALLBACK SeekTipProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_NCHITTEST) return HTTRANSPARENT;
     if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (m == WM_ERASEBKGND) return 1;
@@ -227,6 +242,7 @@ static void SeekHot(HWND h, bool on) {
 }
 
 static LRESULT CALLBACK SeekProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     static int thumb;                  // where it was drawn
     if (m == WM_PAINT) { PaintSeek(h); return 0; }
     if (m == WM_ERASEBKGND) return 1;

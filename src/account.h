@@ -21,6 +21,9 @@ void ForgetSecret(const wchar_t* file);
 
 void AccountLoad();                // reads the sign-in that was kept from last time
 bool AccountSignedIn();
+// The account can also be reached with nothing but the cookies of the website, see website.h. Then there is no key.
+bool AccountByCookies();
+void AccountUseCookies();          // from now on, until AccountForget or a sign-in with a code
 bool AccountKeep(const Channel& c);    // uses this channel from now on. False if it could not be saved
 const Channel& AccountChannel();
 void AccountForget();              // signs out on this PC

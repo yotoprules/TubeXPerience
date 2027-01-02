@@ -29,6 +29,13 @@ can like, comment and subscribe. The videos you play are added to your YouTube
 history. You can turn that off in Options.
 
 
+ZOOM
+
+Ctrl with the mouse wheel, plus or minus makes videos, comments and the live
+chat larger or smaller. Ctrl+0 is the normal size. So does the button at the
+right end of the status bar. For the whole window, see Options.
+
+
 KEYS WHILE A VIDEO PLAYS
 
   Space         Pause or play
@@ -39,6 +46,7 @@ KEYS WHILE A VIDEO PLAYS
   F             Full screen (or double-click the video)
   N             Next video
   C             Subtitles on or off
+  T             Large video, or the page with the comments
   Esc           Leave full screen, close the panel, then go back to the list
 
 
@@ -46,9 +54,9 @@ TIPS
 
 - Right-click a video in a list to download it, add it to the queue or a
   playlist, or open its channel.
-- The list next to the volume sets the resolution.
-- Options has dark colors, subtitles, the download folder, skipping sponsors,
-  a toolbar for the taskbar, and more.
+- The first list below the video sets the resolution.
+- Options has the colors of Windows XP, a dark theme, subtitles, the download
+  folder, skipping sponsors, a toolbar for the taskbar, and more.
 
 
 IF SOMETHING GOES WRONG

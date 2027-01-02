@@ -39,7 +39,7 @@ static void ReadPlaylistVideos(const std::string& json, bool start) {
             if (!l.title.empty()) { g_ch.playlist = Rich(FromUtf8(l.title)); g_ch.name = g_ch.playlist; }
             g_ch.page.info = l.info;
             g_ch.editable = l.editable && g_ch.playlistId != L"LL";    // a like is not taken back this way
-            InvalidateRect(g_head, NULL, FALSE);
+            HeadNew();
         }
         g_listTotal = Plain(FromUtf8(l.count));
     }
@@ -89,7 +89,7 @@ static void OpenOwnPlaylist(const Video& from) {
     g_ch.name = g_ch.playlist = title;
     g_ch.playlistId = id;
     Layout();
-    InvalidateRect(g_head, NULL, FALSE);
+    HeadNew();
     AskOwnPlaylist();
 }
 
@@ -257,6 +257,7 @@ static void SaveChoices(HWND d) {
 }
 
 static INT_PTR CALLBACK SaveBoxProc(HWND d, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (LRESULT brush = ControlColor(m, wp, SHADE_FACE)) return brush;
     switch (m) {
     case WM_INITDIALOG:

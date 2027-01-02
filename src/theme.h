@@ -9,6 +9,8 @@
 // A new window needs three things: DressButtons(window) once its controls are there, ControlColor() for the
 // messages that ask for colors, and SetBar() and BarTrack() if it draws itself and has a scroll bar.
 
+#include "skin.h"
+
 enum Shade {
     SHADE_PAGE,                        // behind videos, comments and the other lists
     SHADE_FACE,                        // behind the buttons
@@ -24,25 +26,25 @@ enum Shade {
     SHADE_COUNT };
 
 static const struct { int system; COLORREF light, dark; } SHADES[SHADE_COUNT] = {
-    { -1, RGB(255, 255, 255), RGB(24, 24, 24) },
+    { -1, RGB(255, 255, 255), RGB(22, 22, 22) },
     { COLOR_BTNFACE, 0, RGB(32, 32, 32) },
     { -1, RGB(15, 15, 15), RGB(241, 241, 241) },
     { -1, RGB(96, 96, 96), RGB(170, 170, 170) },
-    { -1, RGB(6, 95, 212), RGB(92, 172, 255) },
+    { -1, RGB(6, 95, 212), RGB(255, 158, 70) },
     { COLOR_BTNTEXT, 0, RGB(241, 241, 241) },
     { COLOR_GRAYTEXT, 0, RGB(128, 128, 128) },
     { -1, RGB(0, 112, 0), RGB(108, 200, 108) },
     { -1, RGB(229, 229, 229), RGB(60, 60, 60) },
     { -1, RGB(190, 190, 190), RGB(110, 110, 110) },
-    { -1, RGB(204, 0, 0), RGB(255, 40, 40) },
+    { -1, RGB(204, 0, 0), RGB(240, 110, 20) },
     { -1, RGB(150, 150, 150), RGB(150, 150, 150) },
     { COLOR_WINDOW, 0, RGB(45, 45, 45) },
     { COLOR_BTNSHADOW, 0, RGB(92, 92, 92) },
     { COLOR_BTNFACE, 0, RGB(55, 55, 55) },
     { COLOR_BTNFACE, 0, RGB(72, 72, 72) },
-    { COLOR_HIGHLIGHT, 0, RGB(38, 84, 130) },
+    { COLOR_HIGHLIGHT, 0, RGB(150, 74, 18) },
     { COLOR_BTNSHADOW, 0, RGB(104, 104, 104) },
-    { COLOR_HIGHLIGHT, 0, RGB(92, 172, 255) },
+    { COLOR_HIGHLIGHT, 0, RGB(255, 158, 70) },
 };
 
 static bool g_dark, g_themeDue;        // due: Windows or the user may have changed it
@@ -93,9 +95,8 @@ static bool DarkParts() { return g_allowWindow && g_setAppMode; }
 // Whether the scroll bars are drawn here.
 static bool OwnBars() { return g_dark && !DarkParts(); }
 
-static bool WantDark() {
-    Str t = Ini(L"Window", L"Theme", L"auto");
-    if (t == L"dark" || t == L"light") return t == L"dark";
+// Whether Windows 10 or 11 is set to dark for apps.
+static bool WindowsDark() {
     HIGHCONTRASTW hc;
     hc.cbSize = sizeof hc;
     if (!g_build || (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON))) return false;
@@ -107,11 +108,21 @@ static bool WantDark() {
     return !e && type == REG_DWORD && !light;
 }
 
+// Before 0.30 there were only "light" and "dark", which are still understood.
+static int WantSkin() {
+    Str t = Ini(L"Window", L"Theme", L"auto");
+    for (int i = 0; i < SKIN_COUNT; i++) if (t == SKINS[i].name) return i;
+    if (t == L"dark") return SKIN_ZUNE;
+    if (t == L"light") return SKIN_BLUE;
+    return WindowsDark() ? (int)SKIN_ZUNE : WindowsSkin();
+}
+
 // Decides which one it is. ApplyTheme, in main.cpp, then changes what is there already.
 static void PickTheme() {
     static bool looked;
     if (!looked) { looked = true; FindDarkParts(); }
-    g_dark = WantDark();
+    g_skin = WantSkin();
+    g_dark = g_skin == SKIN_ZUNE;
     if (!DarkParts()) return;
     g_setAppMode(g_build < 18362 ? (int)g_dark : g_dark ? 2 : 3);      // 2: always dark, 3: always light
     if (g_rereadColors) g_rereadColors();
@@ -140,6 +151,7 @@ struct BarPlace { RECT all; int top, bottom, thumb, size, range; SCROLLINFO si; 
 
 // False if the window has no scroll bar.
 static bool FindBar(HWND h, BarPlace* b) {
+    Sized as(WINDOW);
     if (!(GetWindowLongW(h, GWL_STYLE) & WS_VSCROLL)) return false;
     RECT w, c;
     GetWindowRect(h, &w);
@@ -292,13 +304,12 @@ static bool BarMouse(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 // ---------------------------------------------------------------- Windows' controls
 
-enum ControlKind { CONTROL_NONE, CONTROL_EDIT, CONTROL_COMBO, CONTROL_TRACK, CONTROL_GROUP, CONTROL_STATIC,
+enum ControlKind { CONTROL_NONE, CONTROL_EDIT, CONTROL_COMBO, CONTROL_GROUP, CONTROL_STATIC,
                    CONTROL_STATUS, CONTROL_LIST, CONTROL_OURS };
 
 static ControlKind KindOf(HWND h) {
-    if (h == g_seek) return CONTROL_NONE;        // draws itself, see seekbar.h
     static const struct { const wchar_t* cls; ControlKind kind; } KINDS[] = {
-        { L"Edit", CONTROL_EDIT }, { L"ComboBox", CONTROL_COMBO }, { TRACKBAR_CLASSW, CONTROL_TRACK }, { L"Static", CONTROL_STATIC },
+        { L"Edit", CONTROL_EDIT }, { L"ComboBox", CONTROL_COMBO }, { L"Static", CONTROL_STATIC },
         { STATUSCLASSNAMEW, CONTROL_STATUS }, { WC_LISTVIEWW, CONTROL_LIST } };
     wchar_t cls[32];
     GetClassNameW(h, cls, 32);
@@ -334,20 +345,7 @@ static void PaintCombo(HWND h, HDC dc, RECT rc) {
     DrawTextW(dc, &s[0], -1, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
 }
 
-static void PaintTrack(HWND h, HDC dc, RECT rc) {
-    RECT c, t;
-    SendMessageW(h, TBM_GETCHANNELRECT, 0, (LPARAM)&c);
-    SendMessageW(h, TBM_GETTHUMBRECT, 0, (LPARAM)&t);
-    FillRect(dc, &rc, BrushOf(SHADE_FACE));
-    int y = (c.top + c.bottom) / 2;
-    SetRect(&c, c.left, y - S(2), c.right, y + S(2));
-    FillRect(dc, &c, BrushOf(SHADE_LINE));
-    SelectObject(dc, GetStockObject(DC_BRUSH));
-    SelectObject(dc, GetStockObject(NULL_PEN));
-    SetDCBrushColor(dc, ColorOf(IsWindowEnabled(h) ? SHADE_TEXT : SHADE_THUMB));
-    RoundRect(dc, t.left, t.top, t.right + 1, t.bottom + 1, S(4), S(4));
-}
-
+static void DrawZoom(HDC dc);          // see zoom.h
 static void PaintStatus(HWND h, HDC dc, RECT rc) {
     FillRect(dc, &rc, BrushOf(SHADE_FACE));
     RECT line = { 0, 0, rc.right, 1 };
@@ -356,6 +354,7 @@ static void PaintStatus(HWND h, HDC dc, RECT rc) {
     SetTextColor(dc, ColorOf(SHADE_TEXT));
     int parts = (int)SendMessageW(h, SB_GETPARTS, 0, 0);
     for (int i = 0; i < parts; i++) {
+        if (HIWORD(SendMessageW(h, SB_GETTEXTLENGTHW, i, 0)) & SBT_OWNERDRAW) { DrawZoom(dc); continue; }
         std::vector<wchar_t> s(LOWORD(SendMessageW(h, SB_GETTEXTLENGTHW, i, 0)) + 1);
         SendMessageW(h, SB_GETTEXTW, i, (LPARAM)&s[0]);
         RECT r;
@@ -389,6 +388,7 @@ static void PaintGroup(HWND h, HDC dc, RECT rc) {
 }
 
 static void PaintControl(HWND h, ControlKind kind) {
+    Sized as(WINDOW);
     PAINTSTRUCT ps;
     HDC to = BeginPaint(h, &ps), dc = to;
     RECT rc;
@@ -405,7 +405,6 @@ static void PaintControl(HWND h, ControlKind kind) {
     SetBkMode(dc, TRANSPARENT);
     switch (kind) {
     case CONTROL_COMBO: PaintCombo(h, dc, rc); break;
-    case CONTROL_TRACK: PaintTrack(h, dc, rc); break;
     case CONTROL_STATUS: PaintStatus(h, dc, rc); break;
     case CONTROL_GROUP: PaintGroup(h, dc, rc); break;
     default:                           // a text that is grey because the control is switched off
@@ -436,9 +435,26 @@ static void PaintFrame(HWND h, ControlKind kind) {
     ReleaseDC(h, dc);
 }
 
+// The same without the border: Windows would draw it light at first, and on a slow computer that can be seen as a flash.
+// update: what WM_NCPAINT came with.
+static LRESULT PaintInside(WNDPROC was, HWND h, WPARAM update) {
+    RECT w;
+    POINT c = { 0, 0 };
+    GetWindowRect(h, &w);
+    ClientToScreen(h, &c);
+    int edge = c.y - w.top;
+    if (edge < 1) return CallWindowProcW(was, h, WM_NCPAINT, update, 0);
+    HRGN inside = CreateRectRgn(w.left + edge, w.top + edge, w.right - edge, w.bottom - edge);
+    LRESULT r = 0;
+    if (update <= 1 || CombineRgn(inside, inside, (HRGN)update, RGN_AND) > NULLREGION) r = CallWindowProcW(was, h, WM_NCPAINT, (WPARAM)inside, 0);
+    DeleteObject(inside);
+    return r;
+}
+
 static const wchar_t THEME_PROP[] = L"TxpWasProc";
 
 static LRESULT CALLBACK ThemeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     WNDPROC was = (WNDPROC)GetPropW(h, THEME_PROP);
     if (!was) return DefWindowProcW(h, m, wp, lp);
     if (m == WM_NCDESTROY) {
@@ -452,7 +468,9 @@ static LRESULT CALLBACK ThemeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
     if (kind == CONTROL_EDIT || kind == CONTROL_OURS || kind == CONTROL_LIST) {
         if (m == WM_NCPAINT) {
-            LRESULT r = bar ? 0 : CallWindowProcW(was, h, m, wp, lp);
+            // A text field asks for this whenever the mouse comes and goes, and without a scroll bar all of it is ours.
+            bool all = bar || (kind == CONTROL_EDIT && !(GetWindowLongW(h, GWL_STYLE) & (WS_VSCROLL | WS_HSCROLL)));
+            LRESULT r = all ? 0 : PaintInside(was, h, wp);
             PaintFrame(h, kind);
             return r;
         }
@@ -475,8 +493,12 @@ static LRESULT CALLBACK ThemeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     }
     if (kind == CONTROL_COMBO) {
         // Windows draws the closed list at once and not only when asked to, so ours follows.
-        if (m == WM_MOUSEMOVE && !GetCapture()) return 0;
+        if ((m == WM_MOUSEMOVE || m == WM_MOUSELEAVE) && !GetCapture()) return 0;
+        // These tell nobody, so the list can be kept from drawing meanwhile, which would be light for a moment.
+        bool still = (m == CB_SETCURSEL || m == CB_RESETCONTENT || m == WM_ENABLE) && (GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE);
+        if (still) DefWindowProcW(h, WM_SETREDRAW, FALSE, 0);
         LRESULT r = CallWindowProcW(was, h, m, wp, lp);
+        if (still) DefWindowProcW(h, WM_SETREDRAW, TRUE, 0);
         if (m == WM_SETFOCUS || m == WM_KILLFOCUS || m == WM_ENABLE || m == WM_COMMAND || m == WM_KEYDOWN || m == WM_MOUSEWHEEL || m == WM_CHAR ||
             m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_CAPTURECHANGED || m == CB_SETCURSEL || m == CB_SHOWDROPDOWN || m == CB_RESETCONTENT)
             InvalidateRect(h, NULL, FALSE);
@@ -504,6 +526,8 @@ static BOOL CALLBACK ThemeControl(HWND h, LPARAM changed) {
         g_allowWindow(bars, g_dark);
         SetWindowTheme(bars, g_dark ? L"DarkMode_Explorer" : NULL, NULL);
     }
+    // So that Windows does not light up the border below the mouse.
+    if (kind == CONTROL_EDIT && !bars) SetWindowTheme(h, g_dark ? L"" : NULL, g_dark ? L"" : NULL);
     if (kind == CONTROL_LIST) {
         ListView_SetBkColor(h, ColorOf(SHADE_FIELD));
         ListView_SetTextBkColor(h, ColorOf(SHADE_FIELD));

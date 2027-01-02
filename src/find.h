@@ -1,9 +1,10 @@
 // The part of the window that has to do with channels. Included once, by main.cpp.
 // ---------------------------------------------------------------- finding and opening channels
 
-// A list of channels is shown in the same grid as videos, see Video::isChannel. Opening one puts a
-// bar with its name, the Subscribe button and its tabs above the grid. The wide picture and the
-// description are drawn in the grid itself, above the videos, and scroll away with them.
+// A list of channels is shown in the same grid as videos, see Video::isChannel. Opening one puts a box with its
+// picture, name, Subscribe, description and tabs into the task pane, see PaneChannel. If the pane is folded, a bar above
+// the grid has them instead, with the description in the grid. The wide picture is always drawn in the grid, above the
+// videos, and scrolls away with them.
 static const Px CHANNEL_HEAD = { 46 }, TAB_ROW = { 28 }, CHANNEL_PHOTO = { 120 }, HEAD_PHOTO = { 36 }, BANNER_W = { 1060 }, BANNER_H = { 175 };
 enum { MOST_PLACES = 10 };
 enum { IDC_TAB = 200 };                    // and the numbers after it
@@ -37,7 +38,7 @@ struct OpenedChannel {
     Picture photo = NewPicture(""), banner = NewPicture("");
 };
 static OpenedChannel g_ch;
-static HWND g_find, g_head, g_headBack, g_subscribe, g_tabs[TAB_COUNT];
+static HWND g_find, g_head, g_subscribe, g_tabs[TAB_COUNT];
 static int g_channelTries, g_frontTries, g_aboutTries, g_tabTries;
 static int g_channelSerial;                // grows with every channel, so late answers are ignored
 struct HeadSpot { RECT at; Str address; }; // a link above the videos. Without an address it opens About
@@ -79,13 +80,27 @@ static void AskAs(FetchKind kind, int serial, const VideoAsk& ask, bool second, 
 }
 
 static bool SubscribeBusy() { return g_subBusy; }
+static bool PaneDrawnOpen();           // see pane.h
 static bool Subscribed() { return AccountSignedIn() && g_ch.page.sub.subscribed; }
+
+// Something in the bar above the videos, or in the box of the task pane that takes its place, is new.
+static void HeadNew() {
+    InvalidateRect(g_head, NULL, FALSE);
+    PaneCheck();
+}
 
 static void ShowSubscribe() {
     bool here = g_subBusy && g_subId == g_ch.id;
     SetWindowTextW(g_subscribe, here ? L"Wait..." : Subscribed() ? L"Unsubscribe" : L"Subscribe");
     EnableWindow(g_subscribe, g_ch.pageHere && !g_subBusy);
-    InvalidateRect(g_head, NULL, FALSE);
+    HeadNew();
+}
+
+// The corners of the channel's picture have the color of what it stands on.
+static void PhotoOn(COLORREF back) {
+    static COLORREF was = CLR_INVALID;
+    if (was != back) FreePicture(&g_ch.photo);
+    was = back;
 }
 
 static void FreeHead() { FreePicture(&g_ch.photo); FreePicture(&g_ch.banner); }
@@ -110,7 +125,8 @@ static void CloseChannel() {
 static void FindChannels() {
     Str q = WindowText(g_query);
     size_t a = q.find_first_not_of(L" \t"), b = q.find_last_not_of(L" \t");
-    if (a == Str::npos) { SetFocus(g_query); return; }
+    if (a == Str::npos) { SetFocus(g_query); Status(L"Type the name of a channel first."); return; }
+    LeaveVideo();
     NavSound();
     CancelSignIn();
     g_notice.clear();
@@ -126,6 +142,7 @@ static void FindChannels() {
 }
 
 static void OnFound(Fetch* f) {
+    Sized as(CONTENT);
     std::vector<FoundChannel> all;
     if (f->ok) all = ReadFoundChannels(f->body);
     if (all.empty() && g_channelTries++ == 0) {
@@ -235,6 +252,7 @@ static Str ListText() {
 static void ShowTabs() {
     for (int t = 0; t < TAB_COUNT; t++)
         SendMessageW(g_tabs[t], BM_SETCHECK, t == g_ch.tab ? BST_CHECKED : BST_UNCHECKED, 0);
+    PaneCheck();
 }
 
 static void AskTab() {
@@ -586,6 +604,7 @@ static void OnChannelPage(Fetch* f) {
 }
 
 static void OnFront(Fetch* f) {
+    Sized as(CONTENT);
     ChannelFront front;
     if (!f->ok || !ReadFront(f->body, &front)) {
         Log(L"No front page of the channel: " + FromUtf8(f->ok ? JsonShape(f->body) : f->error));
@@ -640,7 +659,7 @@ static void OnAbout(Fetch* f) {
 static void OnHeadPicture(Fetch* f, Picture* p) {
     if (f->ok) { p->data.swap(f->body); p->state = PIC_HERE; }
     else { p->state = PIC_FAILED; Log(L"Channel picture: " + FromUtf8(f->error)); }
-    InvalidateRect(p == &g_ch.photo ? g_head : g_list, NULL, FALSE);
+    if (p == &g_ch.photo) HeadNew(); else InvalidateRect(g_list, NULL, FALSE);
 }
 
 // Answers that belong to the channel and not to the list in it.
@@ -703,6 +722,7 @@ static int HeadPass(HDC dc, HDC mem, bool draw) {
         return y;
     }
     if (g_ch.tab != TAB_ABOUT) {
+        if (PaneDrawnOpen()) return y > GAP + S(2) ? y : 0;        // the texts are in the pane
         int top = y;
         SelectObject(dc, g_font);
         SetTextColor(dc, grey);
@@ -742,6 +762,7 @@ static int HeadPass(HDC dc, HDC mem, bool draw) {
 }
 
 static int MeasureHead() {
+    Sized as(CONTENT);
     HDC dc = GetDC(g_list);
     int state = SaveDC(dc), h = HeadPass(dc, NULL, false);
     RestoreDC(dc, state);
@@ -750,6 +771,7 @@ static int MeasureHead() {
 }
 
 static void DrawHead(HDC dc, HDC mem) {
+    Sized as(CONTENT);
     int state = SaveDC(dc);
     HeadPass(dc, mem, true);
     RestoreDC(dc, state);
@@ -847,16 +869,16 @@ static void OnSubscribed(Fetch* f) {
 // ---------------------------------------------------------------- what it looks like
 
 static void DrawChannel(HDC dc, HDC mem, Video& v, const RECT& r) {
-    int y = r.top + (THUMB_H - CHANNEL_PHOTO) / 2 + S(10);
-    DrawPicture(dc, mem, &v.thumb, r.left + (THUMB_W - CHANNEL_PHOTO) / 2, y, CHANNEL_PHOTO, CHANNEL_PHOTO, CHANNEL_PHOTO / 2);
+    int y = r.top + (g_thumbH - CHANNEL_PHOTO) / 2 + S(10);
+    DrawPicture(dc, mem, &v.thumb, r.left + (g_thumbW - CHANNEL_PHOTO) / 2, y, CHANNEL_PHOTO, CHANNEL_PHOTO, CHANNEL_PHOTO / 2);
     y += CHANNEL_PHOTO + S(10);
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, g_bold);
     SetTextColor(dc, ColorOf(SHADE_TEXT));
-    Text(dc, v.title, r.left, y, THUMB_W, g_lineH, DT_SINGLELINE | DT_CENTER);
+    Text(dc, v.title, r.left, y, g_thumbW, g_lineH, DT_SINGLELINE | DT_CENTER);
     SelectObject(dc, g_font);
     SetTextColor(dc, ColorOf(SHADE_GREY));
-    Text(dc, v.channel, r.left, y + g_lineH, THUMB_W, g_lineH, DT_SINGLELINE | DT_CENTER);
+    Text(dc, v.channel, r.left, y + g_lineH, g_thumbW, g_lineH, DT_SINGLELINE | DT_CENTER);
 }
 
 static void PaintHead() {
@@ -864,14 +886,15 @@ static void PaintHead() {
     HDC dc = BeginPaint(g_head, &ps), mem = CreateCompatibleDC(dc);
     RECT rc;
     GetClientRect(g_head, &rc);
-    int state = SaveDC(dc), x = g_ch.own ? 0 : HEAD_PHOTO + S(10), w = rc.right - x, line = g_lineH ? g_lineH : S(14);
-    COLORREF back = ColorOf(SHADE_FACE);
-    FillRect(dc, &rc, BrushOf(SHADE_FACE));
+    int state = SaveDC(dc), x = g_ch.own ? 0 : HEAD_PHOTO + S(10), w = rc.right - x, line = g_textHigh + 1;
+    COLORREF back = ColorOf(SHADE_PAGE);
+    PhotoOn(back);
+    FillRect(dc, &rc, BrushOf(SHADE_PAGE));
     SetBkMode(dc, TRANSPARENT);
     if (!g_ch.own) DrawPicture(dc, mem, &g_ch.photo, 0, (rc.bottom - HEAD_PHOTO) / 2, HEAD_PHOTO, HEAD_PHOTO, HEAD_PHOTO / 2, back);
     int top = (rc.bottom - 2 * line) / 2;
     SelectObject(dc, g_bold);
-    SetTextColor(dc, ColorOf(SHADE_LABEL));
+    SetTextColor(dc, ColorOf(SHADE_TEXT));
     Text(dc, g_ch.name, x, top, w, line, DT_SINGLELINE);
     SelectObject(dc, g_font);
     Str s = Plain(FromUtf8(g_ch.page.info));
@@ -883,19 +906,19 @@ static void PaintHead() {
 }
 
 static LRESULT CALLBACK HeadProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_PAINT && g_head) { PaintHead(); return 0; }
     if (m == WM_ERASEBKGND) return 1;
     return DefWindowProcW(h, m, wp, lp);
 }
 
 // Returns how much of the height it takes, starting at y.
-static int LayoutChannel(int y, int w) {
-    bool show = g_channelOpen && !g_playerView && !g_signing;
+static int LayoutChannel(int left, int y, int w) {
+    bool show = g_channelOpen && !g_playerView && !g_signing && !PaneDrawnOpen();       // else it is in the pane, see pane.h
     if (show) {
-        MoveWindow(g_headBack, T(8), y + S(10), T(84), S(24), TRUE);
-        MoveWindow(g_subscribe, w - T(8) - T(114), y + S(10), T(114), S(24), TRUE);
-        MoveWindow(g_head, T(102), y, w - T(102) - T(8) - T(114) - T(10), CHANNEL_HEAD - S(2), TRUE);
-        int wide[TAB_COUNT], all = 0, count = 0, x = T(8);
+        PutAt(g_subscribe, left + w - T(8) - T(114), y + S(10), T(114), S(24));
+        PutAt(g_head, left + T(10), y, w - T(10) - T(8) - T(114) - T(10), CHANNEL_HEAD - S(2));
+        int wide[TAB_COUNT], all = 0, count = 0, x = left + T(8);
         HDC dc = GetDC(g_main);
         HGDIOBJ old = SelectObject(dc, g_font);
         for (int t = 0; t < TAB_COUNT; t++) {
@@ -911,14 +934,13 @@ static int LayoutChannel(int y, int w) {
         for (int t = 0; t < TAB_COUNT; t++) {
             if (!g_ch.tabs[t].here) continue;
             if (over > 0) wide[t] -= over / count + 1;
-            MoveWindow(g_tabs[t], x, y + CHANNEL_HEAD, wide[t], S(24), TRUE);
+            PutAt(g_tabs[t], x, y + CHANNEL_HEAD, wide[t], S(24));
             x += wide[t] + T(4);
         }
     }
-    for (int t = 0; t < TAB_COUNT; t++) ShowWindow(g_tabs[t], show && g_ch.tabs[t].here ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_headBack, show ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_head, show ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_subscribe, show && !g_ch.own ? SW_SHOW : SW_HIDE);
+    for (int t = 0; t < TAB_COUNT; t++) Show(g_tabs[t], show && g_ch.tabs[t].here);
+    Show(g_head, show);
+    Show(g_subscribe, show && !g_ch.own);
     return !show ? 0 : g_ch.own ? CHANNEL_HEAD : CHANNEL_HEAD + TAB_ROW;
 }
 
@@ -931,7 +953,6 @@ static void CreateFind() {
     wc.lpszClassName = L"TxpHead";
     RegisterClassW(&wc);
     g_find = Child(L"BUTTON", L"Channels", WS_TABSTOP, IDC_FIND);
-    g_headBack = Child(L"BUTTON", L"Back", WS_TABSTOP, IDC_HEADBACK);
     g_head = Child(L"TxpHead", L"", 0, 0);
     g_subscribe = Child(L"BUTTON", L"Subscribe", WS_TABSTOP, IDC_SUBSCRIBE);
     for (int t = 0; t < TAB_COUNT; t++)
@@ -946,7 +967,6 @@ static bool FindCommand(int id) {
     }
     switch (id) {
     case IDC_FIND: FindChannels(); return true;
-    case IDC_HEADBACK: GoBack(); return true;
     case IDC_SUBSCRIBE: PressSubscribe(); return true;
     }
     return false;
@@ -957,7 +977,6 @@ static bool FindKey(WPARAM key, HWND focus) {
     if (g_channelOpen && !g_signing && (key == VK_ESCAPE || (key == VK_BACK && focus == g_list))) { GoBack(); return true; }
     if (key != VK_RETURN) return false;
     if (focus == g_find) return FindCommand(IDC_FIND);
-    if (focus == g_headBack) return FindCommand(IDC_HEADBACK);
     if (focus == g_subscribe) return FindCommand(IDC_SUBSCRIBE);
     for (int t = 0; t < TAB_COUNT; t++) if (focus == g_tabs[t]) return FindCommand(IDC_TAB + t);
     return false;

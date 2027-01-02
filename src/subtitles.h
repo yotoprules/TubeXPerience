@@ -431,6 +431,7 @@ static void SubsTick() {
 }
 
 static LRESULT CALLBACK SubsProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     switch (m) {
     case WM_PAINT: {
         PAINTSTRUCT ps;

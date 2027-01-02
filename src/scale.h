@@ -5,7 +5,16 @@
 // newer that the window follows the screen that it is on, and Vista to 8.1 that it uses the one scaling
 // that they have. So Windows never stretches it, which is what made it blurry.
 
-static int g_dpi = 96;                 // of the screen that the window is on
+//
+// Two sizes are in use at the same time: that of the window, and that of what the zoom makes larger, which are the
+// videos, the comments, Up next and the live chat. S() and the fonts are those of the window unless a Sized says
+// otherwise. Whatever measures, draws or finds something in one of those lists begins with "Sized as(CONTENT);",
+// and what belongs to the window and can be called from there with "Sized as(WINDOW);".
+
+static int g_dpi = 96;                 // of the size that is in use
+static int g_screenDpi = 96;           // of the screen that the window is on
+static int g_zoom = 100;               // in percent, see zoom.h
+static int g_uiSize = 100;             // the size of the window's own parts, from the options
 static int g_systemDpi = 96;           // what Windows' own fonts and sizes are given for
 
 static int S(int n) { return MulDiv(n, g_dpi, 96); }
@@ -18,6 +27,34 @@ static int g_textWide = 1000, g_textHigh;
 static int T(int n) { return MulDiv(S(n), g_textWide, 1000); }
 static int High(int n) { return S(n) > g_textHigh ? S(n) : g_textHigh; }
 
+static HFONT g_font, g_bold, g_large, g_huge;
+
+enum SizeOf { WINDOW, CONTENT };
+struct SizeSet { int dpi, wide, high; HFONT font, bold, large, huge; };
+static SizeSet g_sizes[2] = { { 96, 1000, 0, NULL, NULL, NULL, NULL }, { 96, 1000, 0, NULL, NULL, NULL, NULL } };
+static int g_sizeNow = WINDOW;
+
+static void UseSize(int which) {
+    const SizeSet& s = g_sizes[which];
+    g_sizeNow = which;
+    g_dpi = s.dpi;
+    g_textWide = s.wide;
+    g_textHigh = s.high;
+    g_font = s.font;
+    g_bold = s.bold;
+    g_large = s.large;
+    g_huge = s.huge;
+}
+
+struct Sized {
+    int was;
+    Sized(int which) : was(g_sizeNow) { if (was != which) UseSize(which); }
+    ~Sized() { if (was != g_sizeNow) UseSize(was); }
+};
+
+// A picture that is drawn in both sizes is fetched for the larger one.
+static int Larger(int normal) { return MulDiv(normal, g_sizes[0].dpi > g_sizes[1].dpi ? g_sizes[0].dpi : g_sizes[1].dpi, 96); }
+
 struct Px { int normal; operator int() const { return S(normal); } };
 
 // Functions that only newer versions of Windows have.
@@ -26,23 +63,34 @@ template <class T> static T Newer(const wchar_t* dll, const char* name) {
     return m ? (T)(void*)GetProcAddress(m, name) : NULL;
 }
 
+// A large size that this screen has no room for is made smaller: the window needs LEAST_WIDE.
+enum { LEAST_WIDE = 640 };
+static void SetSizes() {
+    int ui = g_uiSize, room = GetSystemMetrics(SM_CXSCREEN);
+    while (ui > 100 && MulDiv(LEAST_WIDE, MulDiv(g_screenDpi, ui, 100), 96) > room) ui -= 5;
+    g_sizes[WINDOW].dpi = MulDiv(g_screenDpi, ui, 100);
+    g_sizes[CONTENT].dpi = MulDiv(g_sizes[WINDOW].dpi, g_zoom, 100);
+    g_dpi = g_sizes[g_sizeNow].dpi;
+}
+
 static void ReadScale(HWND h) {
     HDC dc = GetDC(NULL);
     g_systemDpi = GetDeviceCaps(dc, LOGPIXELSY);
     ReleaseDC(NULL, dc);
     UINT (WINAPI *ofWindow)(HWND) = Newer<UINT (WINAPI*)(HWND)>(L"user32.dll", "GetDpiForWindow");     // Windows 10
     int dpi = ofWindow ? (int)ofWindow(h) : 0;
-    g_dpi = dpi ? dpi : g_systemDpi;
+    g_screenDpi = dpi ? dpi : g_systemDpi;
+    SetSizes();
 }
 
 // One of Windows' own sizes, which it gives for the main screen.
-static int SystemSize(int what) { return MulDiv(GetSystemMetrics(what), g_dpi, g_systemDpi); }
+static int SystemSize(int what) { return MulDiv(GetSystemMetrics(what), g_screenDpi, g_systemDpi); }
 
 // How large a window must be for its contents to have the size in r.
 static void AddFrame(RECT* r, DWORD style, DWORD ex) {
     BOOL (WINAPI *forDpi)(RECT*, DWORD, BOOL, DWORD, UINT) =
         Newer<BOOL (WINAPI*)(RECT*, DWORD, BOOL, DWORD, UINT)>(L"user32.dll", "AdjustWindowRectExForDpi");
-    if (!forDpi || !forDpi(r, style, FALSE, ex, g_dpi)) AdjustWindowRectEx(r, style, FALSE, ex);
+    if (!forDpi || !forDpi(r, style, FALSE, ex, g_screenDpi)) AdjustWindowRectEx(r, style, FALSE, ex);
 }
 
 // Makes a square picture larger or smaller, each new dot being the average of what it covers.
@@ -86,6 +134,14 @@ static std::string SizedUrl(const std::string& url, int px) {
     char b[16];
     wsprintfA(b, "%d", px);
     return url.substr(0, s) + "=s" + b + "-c-k-c0x00ffffff-no-rj";
+}
+
+// How wide a picture is, as far as its address says. 0 if it does not.
+static int PictureSize(const std::string& url) {
+    static const struct { const char* name; int wide; } THUMBS[] = { { "/mqdefault.jpg", 320 }, { "/hqdefault.jpg", 480 }, { "/hq720.jpg", 1280 } };
+    for (int i = 0; i < 3; i++) if (url.find(THUMBS[i].name) != std::string::npos) return THUMBS[i].wide;
+    size_t s = url.find("=s");
+    return s == std::string::npos ? 0 : atoi(url.c_str() + s + 2);
 }
 
 // The wide picture of a channel, which says how wide it is in its address: "...=w1060-fcrop64=..."

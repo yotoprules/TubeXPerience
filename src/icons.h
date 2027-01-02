@@ -18,7 +18,7 @@ static const Px ICON_SIZE = { 16 };
 static const struct { const wchar_t* text; Icon icon; } BUTTON_ICONS[] = {
     { L"Home", ICON_HOME }, { L"Search", ICON_SEARCH }, { L"Sign in", ICON_SIGN_IN }, { L"Sign out", ICON_SIGN_OUT },
     { L"Cancel", ICON_CANCEL }, { L"X", ICON_CANCEL }, { L"Back", ICON_BACK }, { L"Pause", ICON_PAUSE }, { L"Play", ICON_PLAY },
-    { L"Replay", ICON_REPLAY }, { L"Full screen", ICON_FULL }, { L"Exit", ICON_EXIT_FULL }, { L"Like", ICON_LIKE },
+    { L"Replay", ICON_REPLAY }, { L"Full screen", ICON_FULL }, { L"Large", ICON_VIDEOS }, { L"Small", ICON_VIDEOS }, { L"Exit", ICON_EXIT_FULL }, { L"Like", ICON_LIKE },
     { L"Dislike", ICON_DISLIKE }, { L"Comments", ICON_COMMENTS },
     { L"Live chat", ICON_COMMENTS }, { L"Send", ICON_SEND }, { L"Set up...", ICON_SIGN_IN }, { L"Open file...", ICON_LINK }, { L"Remove", ICON_CANCEL }, { L"Chat in browser", ICON_COMMENTS }, { L"All messages", ICON_SIMILAR },
     { L"Newest messages", ICON_NEWEST }, { L"Newest first", ICON_NEWEST }, { L"Comment", ICON_SEND }, { L"Sending...", ICON_SEND }, { L"Reply", ICON_ANSWER },
@@ -35,11 +35,14 @@ static const struct { const wchar_t* text; Icon icon; } BUTTON_ICONS[] = {
     { L"Live", ICON_LIVE }, { L"Podcasts", ICON_PODCASTS }, { L"Courses", ICON_PLAYLISTS }, { L"Releases", ICON_PLAYLISTS },
 };
 
-struct Dressed { HWND window; bool checked, hot, box; };       // box: a check box, only in dark mode
+// How a button looks: as any other, flat in the toolbar, small in the player's bar, or round there.
+enum ButtonLook { LOOK_PUSH, LOOK_TOOL, LOOK_KEY, LOOK_ROUND };
+struct Dressed { HWND window; bool checked, hot, box; ButtonLook look; bool bare; };       // box: a check box, only in dark mode. bare: without its text
+enum { TIMER_TIP = 82, TIP_MS = 600 };
+static void ShowTip(HWND h);           // see controls.h
+static void HideTip();
 static std::vector<Dressed> g_dressed;
 static WNDPROC g_buttonProc;
-static HTHEME g_buttonTheme;
-static bool g_themeAsked;
 
 static Dressed* FindDressed(HWND h) {
     for (size_t i = 0; i < g_dressed.size(); i++) if (g_dressed[i].window == h) return &g_dressed[i];
@@ -58,11 +61,13 @@ static int IconOf(const Str& s) {
 // All icons are in the program once, large and packed. The size that is needed is made from that.
 enum { ICON_LARGE = 64 };
 
-static void DrawIconAt(HDC dc, int icon, int x, int y, bool grey) {
-    static HDC mem;                    // all of them below each other, and then the grey ones
-    static HBITMAP bmp;
-    static int made;                   // the size that they have there
-    int side = ICON_SIZE;
+static void DrawIconAt(HDC dc, int icon, int x, int y, bool grey, int side = ICON_SIZE) {
+    // All of them below each other, and then the grey ones. made: the size that they have there
+    static struct { HDC mem; HBITMAP bmp; int made; } kept[2];
+    auto& k = kept[side != ICON_SIZE];
+    HDC& mem = k.mem;
+    HBITMAP& bmp = k.bmp;
+    int& made = k.made;
     if (made != side) {
         HRSRC r = FindResourceW(g_inst, MAKEINTRESOURCEW(ICON_DATA), (LPCWSTR)RT_RCDATA);
         const int dots = ICON_LARGE * ICON_LARGE;
@@ -96,6 +101,24 @@ static void DrawIconAt(HDC dc, int icon, int x, int y, bool grey) {
     // The grey ones would be too dark on a dark button, so there the colored ones are made faint.
     BLENDFUNCTION f = { AC_SRC_OVER, 0, (BYTE)(grey && g_dark ? 90 : 255), AC_SRC_ALPHA };
     AlphaBlend(dc, x, y, side, side, mem, 0, (icon + (grey && !g_dark ? ICON_COUNT : 0)) * side, side, side, f);
+}
+
+static RECT g_barAt;                   // the player's bar in the main window, empty if it is not there
+static bool g_toolsShown;              // the toolbar
+static int g_toolLines[2];             // in it
+static HWND g_headSubscribe;
+
+// Draws what is behind a control with round corners or without a background of its own.
+static void PaintBehind(HDC dc, HWND h, int w, int height) {
+    HWND parent = GetParent(h);
+    RECT r, all = { 0, 0, w, height };
+    GetWindowRect(h, &r);
+    MapWindowPoints(NULL, parent, (POINT*)&r, 2);
+    POINT p = { r.left, r.top };
+    if (parent == g_bar) BarBack(dc, r.left, r.top, w);
+    else if (parent == g_main && g_toolsShown && r.top < TOOL_HEIGHT) ToolBack(dc, r.top, w);
+    else if (parent == g_main && PtInRect(&g_barAt, p)) BarBack(dc, r.left - g_barAt.left, r.top - g_barAt.top, w);
+    else FillRect(dc, &all, BrushOf(parent == g_side || parent == g_main ? SHADE_PAGE : SHADE_FACE));
 }
 
 static void DrawBox(HDC dc, const Dressed& b, RECT rc, bool off, bool focus) {
@@ -148,37 +171,53 @@ static LRESULT DrawButton(const DRAWITEMSTRUCT* d) {
         return TRUE;
     }
     // The corners are round, so what is behind the button shows there.
-    FillRect(dc, &rc, BrushOf(GetParent(b->window) == g_side ? SHADE_PAGE : SHADE_FACE));
-    if (!g_themeAsked) { g_themeAsked = true; g_buttonTheme = OpenThemeData(g_main, L"Button"); }
-    if (g_dark) {
-        HPEN edge = CreatePen(PS_SOLID, 1, ColorOf(off ? SHADE_BUTTON : down ? SHADE_MARK : SHADE_LINE));
-        HGDIOBJ pen = SelectObject(dc, edge);
-        SelectObject(dc, BrushOf(off ? SHADE_FACE : down ? SHADE_DOWN : b->hot ? SHADE_HOT : SHADE_BUTTON));
-        RoundRect(dc, 0, 0, w, h, S(5), S(5));
-        SelectObject(dc, pen);
-        DeleteObject(edge);
-    } else if (g_buttonTheme)
-        DrawThemeBackground(g_buttonTheme, dc, BP_PUSHBUTTON, off ? PBS_DISABLED : down ? PBS_PRESSED : b->hot ? PBS_HOT : PBS_NORMAL, &rc, NULL);
-    else
-        DrawFrameControl(dc, &rc, DFC_BUTTON, DFCS_BUTTONPUSH | (down ? DFCS_PUSHED : 0));
-
+    PaintBehind(dc, b->window, w, h);
     Str s = WindowText(b->window);
-    int icon = IconOf(s), push = down && !g_buttonTheme && !g_dark ? 1 : 0;
+    const Skin& look = Look();
+    int icon = IconOf(s), side = b->look == LOOK_TOOL ? S(24) : (int)ICON_SIZE;
+    if (b->look == LOOK_ROUND) {
+        static const struct { const wchar_t* text; int kind; } KINDS[] = { { L"Pause", ROUND_PAUSE }, { L"Replay", ROUND_AGAIN }, { L"Next video", ROUND_NEXT }, { L"Previous video", ROUND_PREVIOUS },
+            { L"Mute", ROUND_SOUND }, { L"Sound on", ROUND_SILENT }, { L"10 seconds back", ROUND_BACK }, { L"10 seconds on", ROUND_ON } };
+        int kind = ROUND_PLAY;
+        for (size_t i = 0; i < sizeof KINDS / sizeof *KINDS; i++) if (s == KINDS[i].text) kind = KINDS[i].kind;
+        RoundButton(dc, w, h, kind, off, b->hot, (d->itemState & ODS_SELECTED) != 0);
+    } else if (b->look == LOOK_TOOL) {
+        if (!off && (down || b->hot)) RoundGrade(dc, rc, S(6), down ? look.buttonOn[0] : look.button[0], down ? look.buttonOn[1] : look.button[1], look.toolLine);
+    } else if (b->look == LOOK_KEY) {
+        const COLORREF* c = down ? look.keyOn : b->hot && !off ? look.keyHot : look.key;
+        RoundGrade(dc, rc, S(6), c[0], c[1], look.keyEdge);
+    } else if (off) RoundGrade(dc, rc, S(6), g_dark ? ColorOf(SHADE_FACE) : RGB(245, 244, 234), g_dark ? ColorOf(SHADE_FACE) : RGB(245, 244, 234), g_dark ? ColorOf(SHADE_BUTTON) : RGB(201, 199, 186));
+    else {
+        RoundGrade(dc, rc, S(6), down ? look.buttonOn[0] : look.button[0], down ? look.buttonOn[1] : look.button[1], look.buttonEdge);
+        if (b->hot && !down) {         // the ring that Windows XP draws around a button under the mouse
+            HPEN pen = CreatePen(PS_SOLID, S(2), look.buttonHot);
+            HGDIOBJ was = SelectObject(dc, pen);
+            SelectObject(dc, GetStockObject(NULL_BRUSH));
+            RoundRect(dc, S(1) + 1, S(1) + 1, w - S(1), h - S(1), S(4), S(4));
+            SelectObject(dc, was);
+            DeleteObject(pen);
+        }
+    }
     if (s == L"X") s.clear();
+    if (b->look == LOOK_ROUND || b->bare) s.clear();
+    // The thumb says it, and only the number has room.
+    if (b->look == LOOK_KEY && s.compare(0, 5, L"Like ") == 0) s.erase(0, 5);
+    if (b->look == LOOK_KEY && s.compare(0, 8, L"Dislike ") == 0) s.erase(0, 8);
     SelectObject(dc, (HFONT)SendMessageW(b->window, WM_GETFONT, 0, 0));
     SIZE size = { 0, 0 };
     if (!s.empty()) GetTextExtentPoint32W(dc, s.c_str(), (int)s.size(), &size);
-    int gap = icon >= 0 && !s.empty() ? S(4) : 0, x = (w - size.cx - gap - (icon >= 0 ? ICON_SIZE : 0)) / 2;
+    if (b->look == LOOK_ROUND) icon = -1;
+    int gap = icon >= 0 && !s.empty() ? S(4) : 0, x = (w - size.cx - gap - (icon >= 0 ? side : 0)) / 2;
     if (x < S(4)) x = S(4);
     if (icon >= 0) {
-        if (s.empty()) x = (w - ICON_SIZE) / 2;
-        DrawIconAt(dc, icon, x + push, (h - ICON_SIZE) / 2 + push, off);
-        x += ICON_SIZE + gap;
+        if (s.empty()) x = (w - side) / 2;
+        DrawIconAt(dc, icon, x, (h - side) / 2, off, side);
+        x += side + gap;
     }
     if (!s.empty()) {
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, ColorOf(off ? SHADE_OFF : SHADE_LABEL));
-        RECT t = { x + push, push, w - S(3), h + push };
+        SetTextColor(dc, off ? ColorOf(SHADE_OFF) : b->look == LOOK_KEY ? look.keyText : ColorOf(SHADE_LABEL));
+        RECT t = { x, 0, w - S(3), h };
         DrawTextW(dc, s.c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     if ((d->itemState & ODS_FOCUS) && !(d->itemState & ODS_NOFOCUSRECT)) {
@@ -195,6 +234,7 @@ static LRESULT DrawButton(const DRAWITEMSTRUCT* d) {
 }
 
 static LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     Dressed* b = FindDressed(h);
     if (b) switch (m) {
     case WM_ERASEBKGND: return 1;
@@ -211,9 +251,21 @@ static LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             TRACKMOUSEEVENT t = { sizeof t, TME_LEAVE, h, 0 };
             TrackMouseEvent(&t);
             InvalidateRect(h, NULL, FALSE);
+            if (b->bare || b->look == LOOK_KEY) SetTimer(h, TIMER_TIP, TIP_MS, NULL);
         }
         break;
+    case WM_TIMER:
+        if (wp != TIMER_TIP) break;
+        KillTimer(h, TIMER_TIP);
+        if (b->hot) ShowTip(h);
+        return 0;
+    case WM_SHOWWINDOW: case WM_LBUTTONDOWN:
+        KillTimer(h, TIMER_TIP);
+        HideTip();
+        break;
     case WM_MOUSELEAVE:
+        KillTimer(h, TIMER_TIP);
+        HideTip();
         b->hot = false;
         InvalidateRect(h, NULL, FALSE);
         break;
@@ -230,12 +282,6 @@ static LRESULT CALLBACK ButtonProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_NCDESTROY:
         g_dressed.erase(g_dressed.begin() + (b - &g_dressed[0]));
         break;
-    case WM_THEMECHANGED:
-        if (g_buttonTheme) CloseThemeData(g_buttonTheme);
-        g_buttonTheme = NULL;
-        g_themeAsked = false;
-        InvalidateRect(h, NULL, FALSE);
-        break;
     }
     return CallWindowProcW(g_buttonProc, h, m, wp, lp);
 }
@@ -247,11 +293,19 @@ static BOOL CALLBACK DressButton(HWND h, LPARAM) {
     if (lstrcmpiW(cls, L"Button") != 0 || FindDressed(h)) return TRUE;
     bool box = g_dark && type == BS_AUTOCHECKBOX && !(style & BS_PUSHLIKE);
     if (!box && type != BS_PUSHBUTTON && type != BS_DEFPUSHBUTTON && !(type == BS_CHECKBOX && (style & BS_PUSHLIKE))) return TRUE;
-    Dressed b = { h, box && SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED, false, box };
+    Dressed b = { h, box && SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED, false, box, LOOK_PUSH, false };
     g_dressed.push_back(b);
     SetWindowLongW(h, GWL_STYLE, (style & ~(BS_TYPEMASK | BS_PUSHLIKE)) | BS_OWNERDRAW);
     g_buttonProc = (WNDPROC)(INT_PTR)SetWindowLongW(h, GWL_WNDPROC, (LONG)(INT_PTR)ButtonProc);
     return TRUE;
+}
+
+static void Dress(HWND h, ButtonLook look, bool bare) {
+    Dressed* b = FindDressed(h);
+    if (!b || (b->look == look && b->bare == bare)) return;
+    b->look = look;
+    b->bare = bare;
+    InvalidateRect(h, NULL, FALSE);
 }
 
 // Takes over every push button that a window has by now, also those further inside. The windows that

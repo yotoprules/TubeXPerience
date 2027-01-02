@@ -34,8 +34,8 @@ static int BandAt(int y) {
 static int BandColumn(int c, int w) {  // its left edge, in the middle between two videos
     if (c <= 0) return 0;
     if (c >= g_columns) return w;
-    int gap = (w - g_columns * THUMB_W) / (g_columns + 1);
-    return gap + c * (THUMB_W + gap) - gap / 2;
+    int gap = (w - g_columns * g_thumbW) / (g_columns + 1);
+    return gap + c * (g_thumbW + gap) - gap / 2;
 }
 
 static void CheckBands(int w) {
@@ -107,6 +107,7 @@ static void FinishBands(int from, int to, int height) {
 
 // Something looks different now: a part of the window, also above or below what is visible, or all of the list.
 static void BandsChanged(const RECT* r) {
+    Sized as(CONTENT);
     for (size_t i = 0; i < g_bands.size(); i++) {
         int top = BandTop(g_bands[i].row) - g_scroll;
         if (!r) { g_bands[i].ready = 0; continue; }
@@ -118,6 +119,7 @@ static void BandsChanged(const RECT* r) {
 
 // A picture has come. What is drawn already gets it, without drawing the texts again.
 static void BandsPicture(const RECT& r) {
+    Sized as(CONTENT);
     RECT rc;
     GetClientRect(g_list, &rc);
     CheckBands(rc.right);
@@ -140,7 +142,7 @@ static void PaintBands() {
     GetClientRect(g_list, &rc);
     if (c.right > c.left && c.bottom > c.top) {
         CheckBands(rc.right);
-        if (!g_stepping && !g_glide.on) BandsChanged(&c);
+        if (!g_stepping && !g_cardLeaves && !g_glide.on) BandsChanged(&c);
         FinishBands(c.top + g_scroll, c.bottom + g_scroll, rc.bottom);
         LONGLONG start = Micros();
         HDC back = CreateCompatibleDC(dc);
@@ -150,18 +152,22 @@ static void PaintBands() {
             if (!b) continue;
             int top = BandTop(row) - g_scroll, from = top > c.top ? top : c.top, to = top + g_itemH < c.bottom ? top + g_itemH : c.bottom;
             SelectObject(back, b->picture);
-            BitBlt(dc, c.left, from, c.right - c.left, to - from, back, c.left, from - top, SRCCOPY);
+            RECT part = { c.left, from, c.right, to };
+            if (!CardPut(g_list, part, b->picture, c.left, from - top))
+                BitBlt(dc, c.left, from, c.right - c.left, to - from, back, c.left, from - top, SRCCOPY);
         }
         RestoreDC(back, state);
         DeleteDC(back);
         g_spent.copy += (int)(Micros() - start);
     }
     EndPaint(g_list, &ps);
+    if (!g_inStep && !CardsMove()) CardShow(NULL);
     if (!g_glide.on) SetTimer(g_list, TIMER_BANDS, 15, NULL);
 }
 
 // Before a step to y: finishes what will come into view.
 static void BandsBefore(int y, const RECT& rc) {
+    Sized as(CONTENT);
     int d = y - g_scroll;
     CheckBands(rc.right);
     g_stepping = true;
@@ -173,6 +179,7 @@ static void BandsBefore(int y, const RECT& rc) {
 
 // Draws more of what is around the window, for so many microseconds, first of all where the list is going.
 static void BandsAhead(int time) {
+    Sized as(CONTENT);
     KillTimer(g_list, TIMER_BANDS);
     if (!UseBands() || !IsWindowVisible(g_list) || g_videos.empty()) { DropBands(); return; }
     LONGLONG start = Micros();
@@ -201,8 +208,9 @@ static void BandsAhead(int time) {
 // After a step, when the monitor has what it needs, there is time for the rest until the next one: the scroll bar,
 // which takes Windows longer than the step itself, or else the bands.
 static void AfterStep() {
+    Sized as(CONTENT);
     LONGLONG start = Micros();
-    if (g_barDue) SetBar(&g_glide, g_list, g_barNext);
+    if (g_barDue) SetBar(&g_glide, g_list, g_barNext, true);
     g_barDue = false;
     int left = g_frameLong / 3 - (int)(Micros() - start);
     if (left <= 0) return;

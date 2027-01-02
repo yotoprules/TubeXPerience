@@ -25,9 +25,31 @@ static void AskAccount(FetchKind kind, const Request& r) {
     Ask(f, true);
 }
 
+static std::vector<Video> ReadWebHistory(const std::string& json, std::string* mark);     // see watched.h
+static void AddWatched(std::vector<Video>& videos);
+
+// With only the cookies, the website is asked for a page if it does not come as a TV's. Its lists look different.
+static int g_siteList = -1;            // the list that it was asked for, see g_listSerial
+static std::string SiteRequest(const std::string& more) {
+    static const char* const NAMES[] = { "FEwhat_to_watch", "FEsubscriptions", "VL" WATCH_LATER };
+    return more.empty() ? std::string("\"browseId\":\"") + NAMES[g_page] + "\"" : "\"continuation\":\"" + more + "\"";
+}
+
+static bool CanAskSite() {
+    return AccountByCookies() && g_siteList != g_listSerial && !OwnPage() && !g_channelOpen && g_page >= 0 && g_page <= PAGE_LATER;
+}
+
+static void ReadPage(const std::string& json, bool start) {
+    if (g_siteList != g_listSerial) { PageNow().read(json, start); return; }
+    std::string mark;
+    std::vector<Video> videos = ReadWebHistory(json, &mark);
+    AddWatched(videos);
+    if (!mark.empty()) g_more.insert(g_more.begin(), mark);
+}
+
 static void AskTvList(FetchKind kind, const std::string& more, bool second) {
     const Page& p = PageNow();
-    Request r = p.read == ReadHistory ? HistoryRequest(more, second) :
+    Request r = g_siteList == g_listSerial ? WebsiteAsk("browse", Country(), SiteRequest(more)) : p.read == ReadHistory ? HistoryRequest(more, second) :
                 TvPageRequest(Country(), p.browse, more.empty() ? p.mask : p.more, more, second);
     Fetch* f = new Fetch;
     f->kind = kind;
@@ -89,6 +111,7 @@ static void ShowAccount() {
     InvalidateRect(g_account, NULL, FALSE);
     ShowSubscribe();
     ShowPages();
+    Layout();
 }
 
 static void UseChannel(const Channel& c) {
@@ -130,7 +153,8 @@ static void StartSignIn() {
     Layout();
 }
 
-static void SignOut() {
+// cookies: those of the website go too.
+static void SignOut(bool cookies = true) {
     g_accountSerial++;
     g_tokenAsked = false;
     g_waiting = 0;
@@ -140,7 +164,7 @@ static void SignOut() {
     DropEdits(L"you signed out");
     g_sideStale = true;
     AccountForget();
-    WebsiteForget();
+    if (cookies) WebsiteForget();
     g_channels.clear();
     FreePicture(&g_photo);
     g_photo = NewPicture("");
@@ -149,6 +173,7 @@ static void SignOut() {
 
 static void PressSignIn() {
     if (g_signing) { CancelSignIn(); return; }
+    LeaveVideo();
     if (!AccountSignedIn()) { StartSignIn(); return; }
     if (MessageBoxW(g_main, L"Sign out of YouTube on this PC?", L"TubeXPerience",
                     MB_YESNO | MB_ICONQUESTION) != IDYES) return;
@@ -186,21 +211,44 @@ static void OnCode(Fetch* f) {
     InvalidateRect(g_codeView, NULL, FALSE);
 }
 
+// After this, the account is asked for its channels, and then for its start page.
+static void BeginAccount() {
+    Log(L"Signed in");
+    g_sideStale = true;
+    g_freshSignIn = true;
+    EndSignInView();
+    UseChannel(Channel());
+    g_channelsAgain = false;
+    g_searched = false;
+    // The list waits for the channels, because each channel has its own recommendations.
+    SetPage(PAGE_RECOMMENDED);
+    BeginList(FETCH_TV_HOME);
+    WhenTokenReady(WAIT_CHANNELS);
+}
+
+// With the cookies that were just kept, and without a code.
+static void SignInWithCookies() {
+    Log(L"Signing in with only the cookies of the website");
+    LeaveVideo();
+    SignOut(false);
+    AccountUseCookies();
+    BeginAccount();
+}
+
+static void CookiesRunOut() {
+    bool fresh = g_freshSignIn, home = g_feed == FETCH_TV_HOME;
+    g_freshSignIn = false;
+    Log(L"The cookies are not a sign-in any more");
+    SignOut();
+    Str why = fresh ? L"YouTube does not accept these cookies. " : L"The sign-in of your browser has run out, please sign in again. ";
+    if (!g_playerView && (home || g_page >= 0)) OpenPublicHome(why); else Status(why);
+}
+
 static void OnPoll(Fetch* f) {
     std::string error;
     TokenAnswer a = ReadToken(f->body, true, &error);
     if (a == TOKEN_OK) {
-        Log(L"Signed in");
-        g_sideStale = true;
-        g_freshSignIn = true;
-        EndSignInView();
-        UseChannel(Channel());
-        g_channelsAgain = false;
-        g_searched = false;
-        // The list waits for the channels, because each channel has its own recommendations.
-        SetPage(PAGE_RECOMMENDED);
-        BeginList(FETCH_TV_HOME);
-        WhenTokenReady(WAIT_CHANNELS);
+        BeginAccount();
         return;
     }
     if (a == TOKEN_REFUSED) {
@@ -249,6 +297,7 @@ static void OnToken(Fetch* f) {
 }
 
 static void OnChannels(Fetch* f) {
+    if (AccountByCookies() && (f->status == 401 || (f->ok && WebsiteLoggedOut(f->body)))) { CookiesRunOut(); return; }
     std::vector<Channel> all;
     if (f->ok) all = ReadChannels(f->body);
     if (all.empty() && !g_channelsAgain) {
@@ -407,7 +456,7 @@ static void ReadHome(const std::string& json, bool start) {
 
 static void OnTvHome(Fetch* f) {
     if (HistoryAgain(f)) return;
-    if (f->ok) PageNow().read(f->body, true);
+    if (f->ok) ReadPage(f->body, true);
     if (g_videos.empty() && g_homeTries++ == 0) {
         Log(L"No videos from the first server: " + FromUtf8(f->ok ? JsonShape(f->body) : f->error));
         if (f->status == 401) TokenDrop();
@@ -416,6 +465,13 @@ static void OnTvHome(Fetch* f) {
         return;
     }
     Str error = FromUtf8(f->ok ? JsonShape(f->body) : f->error);
+    if (g_videos.empty() && CanAskSite()) {
+        Log(L"Nothing as a TV, asking as the website: " + error);
+        g_siteList = g_listSerial;
+        g_more.clear();
+        AskTvList(FETCH_TV_HOME, "", false);
+        return;
+    }
     if (g_videos.empty()) {
         Log(L"No videos for the account: " + error);
         g_more.clear();
@@ -433,7 +489,7 @@ static void OnTvHome(Fetch* f) {
 static void OnMore(Fetch* f) {
     size_t before = g_videos.size();
     if (!g_more.empty()) g_more.erase(g_more.begin());
-    if (f->ok) PageNow().read(f->body, false);
+    if (f->ok) ReadPage(f->body, false);
     else { Log(L"No further videos: " + FromUtf8(f->error)); if (f->status == 401) TokenDrop(); g_more.clear(); }
     static int empty;                  // YouTube could go on sending parts without videos
     if (g_videos.size() > before) empty = 0;
@@ -454,8 +510,10 @@ static void PaintAccount() {
     RECT rc;
     GetClientRect(g_account, &rc);
     int state = SaveDC(dc), x = PHOTO + S(8), w = rc.right - x, line = g_lineH ? g_lineH : S(14);
-    COLORREF back = ColorOf(SHADE_FACE);
-    FillRect(dc, &rc, BrushOf(SHADE_FACE));
+    COLORREF a = Look().tool[0], b = Look().tool[1];
+    COLORREF back = RGB((GetRValue(a) + GetRValue(b)) / 2, (GetGValue(a) + GetGValue(b)) / 2, (GetBValue(a) + GetBValue(b)) / 2);
+    PaintBehind(dc, g_account, rc.right, rc.bottom);
+    w -= S(16);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, ColorOf(SHADE_LABEL));
     if (AccountSignedIn()) {
@@ -466,12 +524,15 @@ static void PaintAccount() {
         Text(dc, name.empty() ? L"YouTube account" : name, x, top, w, line, DT_SINGLELINE);
         SelectObject(dc, g_font);
         SetTextColor(dc, ColorOf(SHADE_SIGNED));
-        Text(dc, g_channels.size() > 1 ? L"Signed in, switch..." : L"Signed in", x, top + line, w, line, DT_SINGLELINE);
-    } else {
-        Picture none = NewPicture("");
-        DrawPicture(dc, mem, &none, 0, S(2), PHOTO, PHOTO, PHOTO / 2, back);
-        SelectObject(dc, g_font);
-        Text(dc, L"Not signed in", x, 0, w, rc.bottom, DT_SINGLELINE | DT_VCENTER);
+        Text(dc, L"Signed in", x, top + line, w, line, DT_SINGLELINE);
+        if (w > 0) {                   // the arrow that says that there is a menu
+            int mx = rc.right - S(8), my = rc.bottom / 2;
+            POINT p[] = { { mx - S(4), my - S(2) }, { mx + S(4), my - S(2) }, { mx, my + S(2) } };
+            SelectObject(dc, GetStockObject(DC_BRUSH));
+            SelectObject(dc, GetStockObject(NULL_PEN));
+            SetDCBrushColor(dc, ColorOf(SHADE_LABEL));
+            Polygon(dc, p, 3);
+        }
     }
     RestoreDC(dc, state);
     DeleteDC(mem);
@@ -480,7 +541,7 @@ static void PaintAccount() {
 
 static void PickChannel() {
     if (!AccountSignedIn()) return;
-    enum { WEBSITE = 9999 };
+    enum { WEBSITE = 9999, LEAVE };
     HMENU menu = CreatePopupMenu();
     for (size_t i = 0; g_channels.size() > 1 && i < g_channels.size(); i++) {
         Str name = Plain(FromUtf8(g_channels[i].name)), safe;
@@ -489,11 +550,14 @@ static void PickChannel() {
     }
     if (g_channels.size() > 1) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING | (WebsiteSignedIn() ? MF_CHECKED : 0), WEBSITE, L"Website sign-in...");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING, LEAVE, L"Sign out");
     RECT rc;
     GetWindowRect(g_account, &rc);
     size_t i = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, rc.left, rc.bottom, 0, g_main, NULL);
     DestroyMenu(menu);
     if (i == WEBSITE) { OpenCookies(); return; }
+    if (i == LEAVE) { PressSignIn(); return; }
     // The list can have changed while the menu was open.
     if (!i || i > g_channels.size() || g_channels[i - 1].page == AccountChannel().page) return;
     Channel c = g_channels[i - 1];
@@ -504,10 +568,12 @@ static void PickChannel() {
     DropEdits(L"you changed the channel");
     g_sideStale = true;
     UseChannel(c);
+    LeaveVideo();
     OpenPage(g_page < 0 || g_channelOpen ? (int)PAGE_RECOMMENDED : g_page);
 }
 
 static LRESULT CALLBACK AccountProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_PAINT && g_account) { PaintAccount(); return 0; }
     if (m == WM_ERASEBKGND) return 1;
     if (m == WM_LBUTTONUP) { PickChannel(); return 0; }
@@ -515,11 +581,43 @@ static LRESULT CALLBACK AccountProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
-static int CodeLine(HDC dc, HFONT font, COLORREF color, const Str& s, int y, int w) {
+static void CopyText(const Str& s);    // see menu.h for these
+static void OpenWeb(const Str& address);
+
+// The address and the code on the sign-in page can be clicked.
+enum CodeSpot { SPOT_NONE, SPOT_ADDRESS, SPOT_CODE, SPOT_COOKIES, SPOTS };
+static RECT g_codeSpots[SPOTS];
+static std::string g_codeCopied;       // the code that is on the clipboard
+
+static CodeSpot CodeSpotAt(HWND h) {
+    POINT p;
+    GetCursorPos(&p);
+    ScreenToClient(h, &p);
+    for (int i = SPOT_ADDRESS; i < SPOTS; i++) if (PtInRect(&g_codeSpots[i], p)) return (CodeSpot)i;
+    return SPOT_NONE;
+}
+
+static void PressCodeSpot(HWND h) {
+    CodeSpot s = CodeSpotAt(h);
+    if (s == SPOT_ADDRESS) OpenWeb(L"https://www." + FromUtf8(g_code.address));
+    if (s == SPOT_COOKIES) OpenCookies();
+    if (s == SPOT_CODE) {
+        CopyText(FromUtf8(g_code.code));
+        g_codeCopied = IsClipboardFormatAvailable(CF_UNICODETEXT) && GetClipboardOwner() == g_main ? g_code.code : std::string();
+        InvalidateRect(h, NULL, FALSE);
+    }
+}
+
+// spot: gets the place of the text itself, if given.
+static int CodeLine(HDC dc, HFONT font, COLORREF color, const Str& s, int y, int w, RECT* spot = NULL) {
     SelectObject(dc, font);
     SetTextColor(dc, color);
     RECT r = { S(16), y, w - S(16), y };
     DrawTextW(dc, s.c_str(), -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+    if (spot) {
+        int wide = r.right - r.left;
+        SetRect(spot, (w - wide) / 2, r.top, (w - wide) / 2 + wide, r.bottom);
+    }
     r.left = S(16);
     r.right = w - S(16);
     DrawTextW(dc, s.c_str(), -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_CENTER);
@@ -527,13 +625,17 @@ static int CodeLine(HDC dc, HFONT font, COLORREF color, const Str& s, int y, int
 }
 
 static LRESULT CALLBACK CodeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     if (m == WM_ERASEBKGND) return 1;
+    if (m == WM_LBUTTONUP) { PressCodeSpot(h); return 0; }
+    if (m == WM_SETCURSOR && LOWORD(lp) == HTCLIENT && CodeSpotAt(h)) { SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_HAND)); return TRUE; }
     if (m != WM_PAINT) return DefWindowProcW(h, m, wp, lp);
+    ZeroMemory(g_codeSpots, sizeof g_codeSpots);
     PAINTSTRUCT ps;
     HDC to = BeginPaint(h, &ps), dc = CreateCompatibleDC(to);
     RECT rc;
     GetClientRect(h, &rc);
-    int w = rc.right, y = rc.bottom > S(420) ? rc.bottom / 2 - S(190) : S(12), state = SaveDC(dc);
+    int w = rc.right, y = rc.bottom > S(460) ? rc.bottom / 2 - S(210) : S(12), state = SaveDC(dc);
     HBITMAP bmp = CreateCompatibleBitmap(to, w, rc.bottom);
     SelectObject(dc, bmp);
     FillRect(dc, &rc, BrushOf(SHADE_PAGE));
@@ -541,18 +643,25 @@ static LRESULT CALLBACK CodeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY);
     y = CodeLine(dc, g_large, dark, L"Sign in to YouTube", y, w) + S(24);
     if (!g_codeError.empty())
-        CodeLine(dc, g_font, dark, g_codeError + L".\nPress Cancel, then Sign in to try again.", y, w);
+        y = CodeLine(dc, g_font, dark, g_codeError + L".\nPress Cancel, then Sign in to try again.", y, w);
     else if (g_code.code.empty())
-        CodeLine(dc, g_font, grey, L"Getting a code...", y, w);
+        y = CodeLine(dc, g_font, grey, L"Getting a code...", y, w);
     else {
-        y = CodeLine(dc, g_font, grey, L"1. On your phone or another PC, open", y, w) + S(4);
-        y = CodeLine(dc, g_large, dark, FromUtf8(g_code.address), y, w) + S(20);
-        y = CodeLine(dc, g_font, grey, L"2. Type in this code", y, w) + S(4);
-        y = CodeLine(dc, g_huge, dark, FromUtf8(g_code.code), y, w) + S(20);
+        y = CodeLine(dc, g_font, grey, L"1. Open this page on your phone or another PC, or click it to open it here", y, w) + S(4);
+        LOGFONTW line;
+        GetObjectW(g_large, sizeof line, &line);
+        line.lfUnderline = TRUE;
+        HFONT link = CreateFontIndirectW(&line);
+        y = CodeLine(dc, link, ColorOf(SHADE_LINK), FromUtf8(g_code.address), y, w, &g_codeSpots[SPOT_ADDRESS]) + S(20);
+        SelectObject(dc, g_font);
+        DeleteObject(link);
+        y = CodeLine(dc, g_font, grey, g_codeCopied == g_code.code ? L"2. Type in this code. It is copied, so you can also paste it" : L"2. Type in this code, or click it to copy it", y, w) + S(4);
+        y = CodeLine(dc, g_huge, dark, FromUtf8(g_code.code), y, w, &g_codeSpots[SPOT_CODE]) + S(20);
         y = CodeLine(dc, g_font, grey, L"3. Choose your account and allow access. Google calls this program \"YouTube on TV\".", y, w) + S(28);
-        CodeLine(dc, g_font, grey, L"This page closes by itself when you are done. The code works for another " +
+        y = CodeLine(dc, g_font, grey, L"This page closes by itself when you are done. The code works for another " +
                  Num(g_codeMinutes) + (g_codeMinutes == 1 ? L" minute." : L" minutes."), y, w);
     }
+    CodeLine(dc, g_font, ColorOf(SHADE_LINK), L"Sign in with a browser's cookies instead, without a code", y + S(24), w, &g_codeSpots[SPOT_COOKIES]);
     BitBlt(to, 0, 0, w, rc.bottom, dc, 0, 0, SRCCOPY);
     RestoreDC(dc, state);
     DeleteObject(bmp);

@@ -48,11 +48,10 @@ static void CreateFilters() {
     }
 }
 
-// Returns how much of the height it takes, starting at y. pages: what the row of pages above it takes. If there is
-// room at the end of that row, the filters go there.
-static int LayoutFilters(int y, int width, int pages) {
+// Returns how much of the height it takes, starting at y.
+static int LayoutFilters(int left, int y) {
     g_filtersShown = FiltersWanted();
-    int wide[FILTER_COUNT], all = 0, x = S(8);
+    int wide[FILTER_COUNT], x = left + S(10);
     HDC dc = GetDC(g_main);
     HGDIOBJ old = SelectObject(dc, g_font);
     for (int i = 0; i < FILTER_COUNT; i++) {
@@ -63,18 +62,15 @@ static int LayoutFilters(int y, int width, int pages) {
             if (s.cx > wide[i]) wide[i] = s.cx;
         }
         wide[i] += GetSystemMetrics(SM_CXVSCROLL) + S(16);
-        all += wide[i] + S(6);
     }
     SelectObject(dc, old);
     ReleaseDC(g_main, dc);
-    bool beside = pages && PagesRight() + S(8) + all <= width;
-    if (beside) { x = PagesRight() + S(8); y -= pages; }
     for (int i = 0; i < FILTER_COUNT; i++) {
-        MoveWindow(g_filter[i], x, y + S(1), wide[i], S(220), TRUE);       // the height is for the open list
+        PutAt(g_filter[i], x, y + S(5), wide[i], S(220));       // the height is for the open list
         x += wide[i] + S(6);
-        ShowWindow(g_filter[i], g_filtersShown ? SW_SHOW : SW_HIDE);
+        Show(g_filter[i], g_filtersShown);
     }
-    return g_filtersShown && !beside ? PAGE_ROW : 0;
+    return g_filtersShown ? PAGE_ROW : 0;
 }
 
 // Call it when g_filters has changed, or what the list is.
@@ -287,6 +283,7 @@ static void PaintSuggestions(HWND h) {
 }
 
 static LRESULT CALLBACK SuggestProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    Sized as(WINDOW);
     int at = (GET_Y_LPARAM(lp) - 1) / SuggestRow();
     switch (m) {
     case WM_PAINT: PaintSuggestions(h); return 0;

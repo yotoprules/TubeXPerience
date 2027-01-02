@@ -53,6 +53,7 @@ static void ClearChat() {
 static COLORREF FromHex(unsigned c) { return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); }
 
 static ChatLine MakeChatLine(const ChatText& t) {
+    Sized as(CONTENT);
     ChatLine l;
     l.id = t.id;
     l.author = t.author;
@@ -109,6 +110,7 @@ static void MeasureChatLine(HDC dc, ChatLine* l, int w) {
 }
 
 static int MeasureChat(int w) {
+    Sized as(CONTENT);
     static int measuredWidth;
     HDC dc = GetDC(g_sideList);
     int state = SaveDC(dc), y = S(4);
@@ -165,12 +167,14 @@ static void DrawChatLine(HDC dc, HDC mem, ChatLine& l, int y, int w) {
 }
 
 static void InvalidateChat(int top, int bottom) {
+    Sized as(CONTENT);
     RECT r = { 0, top - g_sideScroll, SideWidth(), bottom - g_sideScroll };
     DrawAgain(&g_sideGlide, g_sideList, &r);
 }
 
 // Takes the first messages off the list. What is in view stays where it is.
 static void TrimChat() {
+    Sized as(CONTENT);
     size_t n = g_chat.size(), most = g_chatFollow ? MOST_CHAT : MOST_CHAT_READING;
     if (n < most + 20) return;
     n -= most;
@@ -188,6 +192,7 @@ static void ToNewestChat() { SideBy(g_sideAll); }
 
 // Shows the first so many of those that are waiting.
 static void ShowChat(size_t n) {
+    Sized as(CONTENT);
     if (!n) return;
     int was = g_sideAll;
     bool old = false, follow = g_chatFollow;       // old: something that is already there has changed
@@ -276,6 +281,7 @@ static void OnChatMark(Fetch* f) {
     Log(!f->ok ? L"No answer about the live chat: " + FromUtf8(f->error) : g_chatMark.empty() ? Str(L"No live chat") : Str(L"Has a live chat"));
     if (g_chatMark.empty()) { SideChanged(); return; }
     SetWindowTextW(g_commentsButton, L"Live chat");
+    if (PageOn()) Layout();            // its button comes into the bar
     if (g_sideMode == SIDE_COMMENTS) SetSideMode(SIDE_CHAT);
 }
 
@@ -320,6 +326,7 @@ static void PressChatAll() {
 
 // The button to the newest message takes room from the line of text, but only while it is there.
 static void PlaceChatNote() {
+    Sized as(WINDOW);
     RECT rc, line;
     GetClientRect(g_side, &rc);
     GetWindowRect(g_chatText, &line);
@@ -331,7 +338,7 @@ static void PlaceChatNote() {
 
 static void ShowChatWriting() {
     Str name = Plain(FromUtf8(AccountChannel().name));
-    Str s = !g_chatNote.empty() ? g_chatNote : !AccountSignedIn() ? Str(L"To chat, press Back and sign in.") :
+    Str s = !g_chatNote.empty() ? g_chatNote : !AccountSignedIn() ? Str(L"To chat, sign in first.") :
             name.empty() ? Str(L"Write in the chat") : L"Write as " + name;
     SetWindowTextW(g_chatText, s.c_str());
     SetWindowTextW(g_chatSend, g_chatSending ? L"Sending..." : g_chatWeb ? L"Set up..." : L"Send");

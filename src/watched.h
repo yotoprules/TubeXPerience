@@ -171,7 +171,8 @@ static bool HistoryAgain(Fetch* f) {
     Log(Str(L"Watch history from the website, with ") + (site ? L"its cookies: " : L"the app's sign-in: ") +
         (out ? Str(L"not signed in") : !f->ok ? FromUtf8(f->error) : Num((int)videos.size()) + L" videos, " +
          Num((int)f->body.size() / 1024) + L" KB, " + (mark.empty() ? L"no mark" : L"with a mark") +
-         (videos.empty() ? L": " + FromUtf8(JsonShape(f->body)) : Str())));
+         (AccountChannel().page.empty() ? L", main channel" : L", extra channel") +
+         (videos.empty() || mark.empty() ? L": " + FromUtf8(JsonShape(f->body)) : Str())));
     g_historySure = true;
     if (site) {
         if (!videos.empty() || !mark.empty()) return false;

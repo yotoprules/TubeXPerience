@@ -23,6 +23,7 @@ struct InfoOwner {
 static std::vector<InfoOwner> g_infoOwners;
 static std::vector<InfoPiece> g_infoPieces;
 static Str g_infoTitle, g_infoLine;
+static bool g_infoBare;                 // without the title and the channel, which the page has above the video
 static int g_infoTitleH, g_infoLineY, g_infoLineH, g_infoWidth;      // g_infoWidth: 0 if it must be laid out again
 
 static void FreeOwnerPhotos() { for (size_t i = 0; i < g_infoOwners.size(); i++) FreePicture(&g_infoOwners[i].photo); }
@@ -57,11 +58,17 @@ static void FillInfo() {
         o.name = Rich(FromUtf8(from.name));
         o.subs = Plain(FromUtf8(from.subscribers));
         o.id = from.id;
-        o.photo = NewPicture(SizedUrl(from.photo, INFO_PHOTO));
+        o.photo = NewPicture(SizedUrl(from.photo, Larger(INFO_PHOTO.normal)));
         SetRectEmpty(&o.at);
         g_infoOwners.push_back(o);
     }
     g_infoWidth = 0;
+}
+
+// The photo of the channel is also above the video, which the zoom does not make larger.
+static void FitUnpacked(Picture* p, int w) {
+    BITMAP b;
+    if (p->bitmap && GetObjectW(p->bitmap, sizeof b, &b) && b.bmWidth != w) FreePicture(p);
 }
 
 static int PieceWidth(HDC dc, const Str& s) {
@@ -191,18 +198,22 @@ static int PutLine(HDC dc, const Str& s, int y, int right) {
 static int MeasureInfo(int w) {
     if (!g_watchHere) return 0;
     static int height;
-    if (g_infoWidth == w) return height;
+    if (g_infoWidth == w && g_infoBare == PageOn()) return height;
     HDC dc = GetDC(g_sideList);
     int state = SaveDC(dc), right = w - S(10), room = right - INFO_LEFT, y = S(6);
     SelectObject(dc, g_bold);
-    g_infoTitleH = WrappedHeight(dc, g_infoTitle, room);
-    y += g_infoTitleH + S(6);
+    g_infoBare = PageOn();
+    g_infoTitleH = g_infoBare ? 0 : WrappedHeight(dc, g_infoTitle, room);
+    if (!g_infoBare) y += g_infoTitleH + S(6);
     SelectObject(dc, g_font);
     g_textH = TextHeight(dc);
     g_infoLineY = y;
     g_infoLineH = g_infoLine.empty() ? 0 : WrappedHeight(dc, g_infoLine, room);
     y += g_infoLineH + S(10);
+    if (g_infoBare) y -= S(4) + S(6);
     for (size_t i = 0; i < g_infoOwners.size(); i++) {
+        SetRectEmpty(&g_infoOwners[i].at);
+        if (g_infoBare) continue;
         SetRect(&g_infoOwners[i].at, INFO_LEFT, y, right, y + INFO_PHOTO);
         y += INFO_PHOTO + S(8);
     }
@@ -223,20 +234,22 @@ static int MeasureInfo(int w) {
     return height = y;
 }
 
-static void DrawInfo(HDC dc, HDC mem, int w, const RECT& clip) {
+// up: where its top is in the window.
+static void DrawInfo(HDC dc, HDC mem, int w, const RECT& clip, int up) {
     if (!g_watchHere) return;
-    int up = -g_sideScroll, room = w - S(10) - INFO_LEFT;
+    int room = w - S(10) - INFO_LEFT;
     COLORREF dark = ColorOf(SHADE_TEXT), grey = ColorOf(SHADE_GREY), link = ColorOf(SHADE_LINK);
     SelectObject(dc, g_bold);
     SetTextColor(dc, dark);
-    Text(dc, g_infoTitle, INFO_LEFT, S(6) + up, room, g_infoTitleH, DT_WORDBREAK);
+    if (!g_infoBare) Text(dc, g_infoTitle, INFO_LEFT, S(6) + up, room, g_infoTitleH, DT_WORDBREAK);
     SelectObject(dc, g_font);
     SetTextColor(dc, grey);
     Text(dc, g_infoLine, INFO_LEFT, g_infoLineY + up, room, g_infoLineH, DT_WORDBREAK);
-    for (size_t i = 0; i < g_infoOwners.size(); i++) {
+    for (size_t i = 0; i < g_infoOwners.size() && !g_infoBare; i++) {
         InfoOwner& o = g_infoOwners[i];
         int x = INFO_LEFT + INFO_PHOTO + S(10), y = o.at.top + up;
         if (y + INFO_PHOTO <= clip.top || y >= clip.bottom) continue;
+        FitUnpacked(&o.photo, INFO_PHOTO);
         DrawPicture(dc, mem, &o.photo, INFO_LEFT, y, INFO_PHOTO, INFO_PHOTO, INFO_PHOTO / 2);
         int top = y + (INFO_PHOTO - (o.subs.empty() ? 1 : 2) * g_lineH) / 2;
         SelectObject(dc, g_font);
@@ -305,8 +318,11 @@ static std::vector<size_t> InfoChannels() {
 static void ShowInfoButtons() {
     std::vector<size_t> all = InfoChannels();
     bool on = all.size() == 1 && AccountSignedIn() && g_watch.owners[all[0]].sub.subscribed;
-    SetWindowTextW(g_infoTools[0], SubscribeBusy() ? L"Wait..." : all.size() > 1 ? L"Subscribe..." : on ? L"Unsubscribe" : L"Subscribe");
-    EnableWindow(g_infoTools[0], !all.empty() && !SubscribeBusy());
+    HWND both[] = { g_infoTools[0], g_headSubscribe };
+    for (int i = 0; i < 2; i++) {
+        SetWindowTextW(both[i], SubscribeBusy() ? L"Wait..." : all.size() > 1 ? L"Subscribe..." : on ? L"Unsubscribe" : L"Subscribe");
+        EnableWindow(both[i], !all.empty() && !SubscribeBusy());
+    }
 }
 
 static void PressInfoSubscribe() {
@@ -323,7 +339,7 @@ static void PressInfoSubscribe() {
             AppendMenuW(menu, MF_STRING | (AccountSignedIn() && o.sub.subscribed ? MF_CHECKED : 0), i + 1, shown.c_str());
         }
         RECT r;
-        GetWindowRect(g_infoTools[0], &r);
+        GetWindowRect(PageOn() ? g_headSubscribe : g_infoTools[0], &r);
         int serial = g_sideSerial;
         pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, r.left, r.bottom, 0, g_main, NULL);
         DestroyMenu(menu);
